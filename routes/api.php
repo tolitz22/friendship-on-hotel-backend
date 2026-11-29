@@ -318,6 +318,8 @@ Route::prefix('v1')->group(function (): void {
 
             Route::middleware('hotel.admin')->group(function (): void {
                 // Tax preview is explicitly nonposting; approval does not touch guest balances.
+                Route::get('/finance/verified-night-batches', [\App\Http\Controllers\Api\VerifiedNightBatchController::class, 'index'])->middleware('throttle:30,1');
+                Route::post('/finance/verified-night-batches', [\App\Http\Controllers\Api\VerifiedNightBatchController::class, 'store'])->middleware('throttle:5,1');
                 Route::get('/bookings/{booking}/folio-night-entries', [FolioNightAssessmentController::class, 'nights'])
                     ->whereNumber('booking');
                 Route::get('/bookings/{booking}/folio-night-assessments', [FolioNightAssessmentController::class, 'index'])
