@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Domain\Reservations;
 
 use App\Models\Hotel;
+use App\Services\Finance\BookingTaxChargeActivation;
+use App\Services\Finance\BookingTaxPreviewService;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -79,10 +82,26 @@ final class ReservationExtensionService
                 throw new HttpException(409, 'The room rate currency differs from the guest folio currency.');
             }
 
+            $activation = app(BookingTaxChargeActivation::class);
+            $hasTaxEvidence = Schema::hasTable('folio_night_tax_charge_evidence')
+                && DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotel->id)
+                    ->where('reservation_record_id', $bookingId)->exists();
+            // Do not silently mix legacy and tax-aware charges on the same folio,
+            // including after a rollout rollback.
+            $taxRequired = $hasTaxEvidence || $activation->requested((int) $hotel->id);
+            $taxState = null;
+            if ($taxRequired) {
+                abort_unless($hasTaxEvidence && $activation->requested((int) $hotel->id), 409,
+                    'Tax-aware extension requires an active tax-aware booking and hotel activation. Ask finance to review.');
+                $preview = app(BookingTaxPreviewService::class)->preview((int) $hotel->id, $rate);
+                $taxState = $activation->describe((int) $hotel->id, $rate, $preview);
+                abort_unless($taxState['writesEnabled'], 409, 'Tax charging is not ready for every added night.');
+            }
             $result = [
                 'previousCheckOut' => $departure, 'checkOut' => $stay->departure,
                 'nights' => count($rate['nights']), 'nightlyMinor' => $rate['nightlyMinor'],
-                'subtotalMinor' => $rate['roomSubtotalMinor'], 'currency' => $rate['currency'],
+                'subtotalMinor' => $taxState['plan']['grossMinor'] ?? $rate['roomSubtotalMinor'], 'currency' => $rate['currency'],
+                ...($taxState === null ? [] : ['taxChargePlan' => $taxState]),
                 'saved' => isset($input['expectedNightlyMinor']) || isset($input['expectedQuoteToken']),
                 ...($dynamic ? ['quoteToken' => $rate['quoteToken'], 'nightlyRates' => $rate['nightlyRates']] : []),
             ];
@@ -94,14 +113,21 @@ final class ReservationExtensionService
                 throw new HttpException(409, 'The room rate changed. Check availability and review the new amount.');
             }
 
+            $taxCharge = $activation->reviewedPlan((int) $hotel->id, $rate, $input['taxReviewToken'] ?? null);
+            abort_if(($taxCharge !== null) !== $taxRequired, 409, 'Tax activation changed. Review the extension again.');
             $timestamps = ['created_at' => now(), 'updated_at' => now()];
             foreach ($rate['nights'] as $index => $night) {
-                DB::table('folio_entries')->insert([
+                $taxNight = $taxCharge['plan']['roomNightCharges'][$index] ?? null;
+                abort_if($taxNight !== null && $taxNight['date'] !== $night, 422, 'Tax charge date does not match extension night.');
+                $entryId = DB::table('folio_entries')->insertGetId([
                     ...$timestamps, 'hotel_id' => $hotel->id, 'folio_id' => $folio->id,
                     'entry_type' => 'room_night', 'description' => 'Stay extension · '.$night,
-                    'stay_date' => $night, 'amount_minor' => $dynamic ? $rate['nightlyRates'][$index]['amountMinor'] : $rate['nightlyMinor'],
+                    'stay_date' => $night, 'amount_minor' => $taxNight['amountMinor'] ?? ($dynamic ? $rate['nightlyRates'][$index]['amountMinor'] : $rate['nightlyMinor']),
                     'rate_plan_id' => $rateId, 'actor_id' => $actor,
                 ]);
+                if ($taxNight !== null) {
+                    $activation->record((int) $hotel->id, $bookingId, (int) $folio->id, (int) $entryId, $taxNight, $input['taxReviewToken']);
+                }
             }
             $booking->check_out = $stay->departure;
             $booking->save();
