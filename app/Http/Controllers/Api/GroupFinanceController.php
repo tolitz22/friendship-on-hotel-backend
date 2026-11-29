@@ -67,10 +67,12 @@ final class GroupFinanceController
                     'reference' => $row->reference, 'priced' => false];
                 continue;
             }
-            $summary = $accounting->summaryFor((object) [
+            $folio = (object) [
                 'id' => $row->folio_id, 'hotel_id' => $hotel->id, 'currency' => $row->currency,
                 'reservation_record_id' => $row->booking_id,
-            ]);
+            ];
+            $summary = $accounting->summaryFor($folio);
+            $tax = app(\App\Services\Finance\GroupRoomTaxSummary::class)->forFolio($folio, (int) $summary['roomSubtotalMinor']);
             $verifiedAllocated = (int) DB::table('folio_settlement_allocations as alloc')
                 ->join('folio_settlement_verifications as verify', function ($join): void {
                     $join->on('verify.payment_record_id', '=', 'alloc.payment_record_id')
@@ -151,7 +153,8 @@ final class GroupFinanceController
                     'verifiedAllocatedMinor' => 0,
                     'verifiedGroupPayerAllocatedMinor' => 0, 'unallocatedNetChargesMinor' => 0,
                     'balanceAfterRecordedPaymentsMinor' => 0,
-                    'pricedFolioCount' => 0];
+                    'pricedFolioCount' => 0,
+                    'recordedRoomTax' => ['grossMinor' => 0, 'netMinor' => 0, 'vatMinor' => 0, 'coveredFolioCount' => 0, 'reviewFolioCount' => 0]];
             }
             $net = (int) $summary['netRecordedChargesMinor'];
             $totals[$currency]['netRecordedChargesMinor'] += $net;
@@ -167,9 +170,16 @@ final class GroupFinanceController
             $totals[$currency]['verifiedGroupPayerAllocatedMinor'] += $groupAllocated;
             $totals[$currency]['unallocatedNetChargesMinor'] += $net - $verifiedAllocated;
             $totals[$currency]['pricedFolioCount']++;
+            if ($tax['status'] === 'recorded') {
+                foreach (['grossMinor', 'netMinor', 'vatMinor'] as $key) $totals[$currency]['recordedRoomTax'][$key] += $tax[$key];
+                $totals[$currency]['recordedRoomTax']['coveredFolioCount']++;
+            } elseif ($tax['status'] === 'requires_review') {
+                $totals[$currency]['recordedRoomTax']['reviewFolioCount']++;
+            }
             $individual[] = [
                 'bookingId' => (string) $row->booking_id, 'reference' => $row->reference,
                 'folioId' => (string) $row->folio_id, 'priced' => true, 'currency' => $currency,
+                'recordedRoomTax' => $tax,
                 'netRecordedChargesMinor' => $net,
                 'pendingReviewPaymentsMinor' => $pendingAmount,
                 'recordedPaymentsMinor' => $recordedAmount,
