@@ -29,6 +29,16 @@ final class ActiveFolioChargeReader
             return $base->get(['amount_minor']);
         }
 
+        $mode = $revision->revision_mode ?? 'full';
+        if (!in_array($mode, ['full', 'tax_delta'], true)) {
+            throw new HttpException(409, 'Unknown pricing revision mode.');
+        }
+        $delta = $mode === 'tax_delta';
+        $retained = $delta ? (int) $revision->retained_subtotal_minor : 0;
+        if ($delta && !Schema::hasColumn('reservation_pricing_revision_nights', 'replacement_entry_id')) {
+            throw new HttpException(409, 'Tax delta revision requires materialized replacement charges.');
+        }
+
         $nights = DB::table('reservation_pricing_revision_nights')
             ->where('revision_id', $revision->id);
         $reversed = (clone $nights)->where('kind', 'reversal')
@@ -37,10 +47,11 @@ final class ActiveFolioChargeReader
             ->get(['amount_minor']);
         $originalRows = (clone $base)->where('entry_type', 'room_night')
             ->whereIn('id', $reversed)->get(['amount_minor']);
-        if ($reversed->isEmpty() || $originalRows->count() !== $reversed->count()
-            || $replacement->isEmpty()
-            || (int) $originalRows->sum('amount_minor') !== (int) $revision->original_subtotal_minor
-            || (int) $replacement->sum('amount_minor') !== (int) $revision->replacement_subtotal_minor) {
+        if ((!$delta && ($reversed->isEmpty() || $replacement->isEmpty()))
+            || ($delta && $reversed->isEmpty() && $replacement->isEmpty())
+            || $originalRows->count() !== $reversed->count()
+            || (int) $originalRows->sum('amount_minor') + $retained !== (int) $revision->original_subtotal_minor
+            || (int) $replacement->sum('amount_minor') + $retained !== (int) $revision->replacement_subtotal_minor) {
             throw new HttpException(409, 'Pricing revision records require financial review.');
         }
 
@@ -62,6 +73,28 @@ final class ActiveFolioChargeReader
                 || (int) $entry->rate_plan_id !== (int) $detail->rate_plan_id
                 || (int) $entry->amount_minor !== (int) $detail->amount_minor) {
                 throw new HttpException(409, 'Replacement accounting entry does not match its revision.');
+            }
+        }
+
+        if ($delta) {
+            if ($materialized->count() !== $details->count() || $ids->unique()->count() !== $ids->count()) {
+                throw new HttpException(409, 'Tax delta replacements must each have a unique materialized entry.');
+            }
+            $old = new StayPeriod($revision->old_check_in, $revision->old_check_out);
+            $new = new StayPeriod($revision->new_check_in, $revision->new_check_out);
+            $removed = (clone $base)->whereIn('id', $reversed)->get();
+            $kept = (clone $base)->where('entry_type', 'room_night')
+                ->whereNotIn('id', $reversed)->whereNotIn('id', $ids)
+                ->where('stay_date', '>=', max($old->arrival, $new->arrival))
+                ->where('stay_date', '<', min($old->departure, $new->departure))->get();
+            $oldDates = $removed->pluck('stay_date')->concat($kept->pluck('stay_date'));
+            $newDates = $canonical->pluck('stay_date')->concat($kept->pluck('stay_date'));
+            if ($oldDates->count() !== $old->nights() || $oldDates->unique()->count() !== $oldDates->count()
+                || $newDates->count() !== $new->nights() || $newDates->unique()->count() !== $newDates->count()
+                || $removed->contains(fn ($e) => !$old->containsNight($e->stay_date) || $new->containsNight($e->stay_date))
+                || $canonical->contains(fn ($e) => !$new->containsNight($e->stay_date) || $old->containsNight($e->stay_date))
+                || (int) $kept->sum('amount_minor') !== $retained) {
+                throw new HttpException(409, 'Tax delta retained, removed or added room nights do not reconcile.');
             }
         }
 
