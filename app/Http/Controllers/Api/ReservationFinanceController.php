@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Domain\Reservations\RoomRateQuoteService;
+use App\Domain\Reservations\ActiveFolioEntryScope;
+use App\Domain\Reservations\ActiveFolioChargeReader;
+use Illuminate\Support\Facades\Schema;
 use App\Domain\Reservations\StayPeriod;
 use App\Models\Hotel;
 use App\Services\Finance\BookingTaxPreviewService;
@@ -114,8 +117,15 @@ final class ReservationFinanceController
             ]);
         }
 
-        $entries = DB::table('folio_entries')->where('hotel_id', $hotel->id)
-            ->where('folio_id', $folio->id)->orderBy('stay_date')->get();
+        $entryQuery = DB::table('folio_entries')->where('hotel_id', $hotel->id)->where('folio_id', $folio->id);
+        $hasDelta = Schema::hasColumn('reservation_pricing_revisions', 'revision_mode')
+            && DB::table('reservation_pricing_revisions')->where('hotel_id', $hotel->id)
+                ->where('folio_id', $folio->id)->where('revision_mode', 'tax_delta')->exists();
+        if ($hasDelta) {
+            app(ActiveFolioChargeReader::class)->amounts($folio);
+            $entryQuery = ActiveFolioEntryScope::apply($entryQuery);
+        }
+        $entries = $entryQuery->orderBy('stay_date')->get();
         $subtotal = $entries->sum('amount_minor');
 
         return response()->json([
