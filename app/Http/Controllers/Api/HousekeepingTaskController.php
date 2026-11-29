@@ -486,6 +486,11 @@ final class HousekeepingTaskController
         $id=DB::transaction(function () use ($hotel,$request,$data): int {
             app(\App\Domain\Reservations\ReadinessWriteGuard::class)->lockHotel($hotel);
             if (!empty($data['roomQuickRequest'])) {
+                $occupied = DB::table('reservation_records')->where('hotel_id', $hotel->id)
+                    ->where('assigned_room_id', $data['roomId'])->where('lifecycle_state', 'checked_in')->exists();
+                if ($data['type'] !== ($occupied ? 'stayover' : 'checkout_clean')) {
+                    throw ValidationException::withMessages(['type'=>['Room occupancy changed. Refresh before requesting cleaning.']]);
+                }
                 $tasks = $this->scoped($hotel)->where('t.room_id', $data['roomId']);
                 if ((clone $tasks)->whereIn('t.status', ['todo', 'in_progress'])->exists()
                     || ($data['type'] === 'checkout_clean' && $this->pendingInspection(clone $tasks)->exists())) {
