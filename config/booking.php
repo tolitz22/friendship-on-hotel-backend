@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 return [
+    'tax_delta_amendments_enabled' => (bool) env('BOOKING_TAX_DELTA_AMENDMENTS_ENABLED', false),
     // Do not enable until folio, amendments, cancellation and accounting acceptance pass.
     'tax_charge_writes_enabled' => (bool) env('BOOKING_TAX_CHARGE_WRITES_ENABLED', false),
     'tax_charge_hotel_ids' => env('BOOKING_TAX_CHARGE_HOTEL_IDS', ''),
