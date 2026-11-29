@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace App\Domain\Reservations;
 
 use App\Models\Hotel;
+use App\Services\Finance\BookingTaxChargeActivation;
+use App\Services\Finance\BookingTaxChargePlan;
+use App\Services\Finance\BookingTaxPreviewService;
+use App\Services\Finance\TaxAwareAmendmentPlan;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -39,13 +44,12 @@ final class ReservationAmendmentService
 
             $priced = DB::table('reservation_folios')->where('hotel_id', $hotel->id)
                 ->where('reservation_record_id', $bookingId)->exists();
-            if ($priced) {
-                $taxAware = \Illuminate\Support\Facades\Schema::hasTable('folio_night_tax_charge_evidence')
-                    && DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotel->id)
-                        ->where('reservation_record_id', $bookingId)->exists();
-                abort_if($taxAware || app(\App\Services\Finance\BookingTaxChargeActivation::class)->requested((int) $hotel->id),
-                    409, 'Tax-aware date amendments require a reviewed correction workflow that preserves original nightly tax evidence.');
-            }
+            $taxAware = $priced && Schema::hasTable('folio_night_tax_charge_evidence')
+                && DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotel->id)
+                    ->where('reservation_record_id', $bookingId)->exists();
+            $taxRequested = app(BookingTaxChargeActivation::class)->requested((int) $hotel->id);
+            abort_if($priced && ($taxAware || $taxRequested) && (!$preview || !$taxAware), 409,
+                'Tax-aware date amendments require a reviewed correction workflow that preserves original nightly tax evidence.');
             $pricedCommit = ! $preview && $priced;
             $revisionId = null;
             if ($pricedCommit && (!config('booking.priced_amendments_enabled', false)
@@ -118,6 +122,28 @@ final class ReservationAmendmentService
                     ? app(BookingDynamicQuoteService::class)->quote($hotel, (int) $booking->room_type_id, (int) $planIds->first(), $newStay, $original['corporateCode'] ?? null, $original['promoCode'] ?? null)
                     : app(RoomRateQuoteService::class)->quote($hotel, (int) $booking->room_type_id, (int) $planIds->first(), $newStay);
                 abort_if($rate['currency'] !== $folio->currency, 409, 'The new rate currency differs from the guest folio.');
+                $taxDelta = null;
+                if ($taxAware) {
+                    try {
+                        $planner = new TaxAwareAmendmentPlan();
+                        $addedQuote = $planner->addedQuote($oldStay, $rate);
+                        $added = [];
+                        if ($addedQuote['nightlyRates'] !== []) {
+                            $taxPreview = app(BookingTaxPreviewService::class)->preview((int) $hotel->id, $addedQuote);
+                            $added = (new BookingTaxChargePlan())->build($addedQuote, $taxPreview)['roomNightCharges'];
+                        }
+                        $proof = DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotel->id)
+                            ->where('reservation_record_id', $bookingId)->where('folio_id', $folio->id)->get();
+                        $taxDelta = $planner->build($oldStay, $newStay, $entries->map(function ($entry) use ($bookingId) {
+                            $entry->reservation_record_id = $bookingId;
+                            return $entry;
+                        }), $proof, $added);
+                        $rate['roomSubtotalMinor'] = $taxDelta['proposedGrossMinor'];
+                        $rate['nightlyRates'] = $taxDelta['nightlyRates'];
+                    } catch (\InvalidArgumentException $e) {
+                        throw new HttpException(409, $e->getMessage());
+                    }
+                }
                 $oldSubtotal = (int) $entries->sum('amount_minor');
                 $summary = $folioService->summaryFor($folio);
                 $clock = DB::table('financial_business_clocks')->where('hotel_id', $hotel->id)->first();
@@ -136,9 +162,10 @@ final class ReservationAmendmentService
                     'policyTerms' => $rate['policyTerms'] ?? null, 'currentFolioSummary' => $summary,
                     'closedPeriodAffected' => $closed,
                     'accountingAlreadyAssessed' => $assessed,
-                    'requiresFinancialCorrection' => $closed || $assessed,
+                    'requiresFinancialCorrection' => $closed || $assessed || $taxAware,
+                    ...($taxDelta === null ? [] : ['taxAmendmentPlan' => $taxDelta, 'taxAmendmentWriteBlocked' => true]),
                     'pricedSaveAvailable' => (bool) config('booking.priced_amendments_enabled', false)
-                        && !$closed && !$assessed
+                        && !$closed && !$assessed && !$taxAware
                         && \Illuminate\Support\Facades\Schema::hasTable('reservation_pricing_revisions')
                         && !DB::table('reservation_pricing_revisions')
                             ->where('hotel_id', $hotel->id)->where('reservation_record_id', $bookingId)->exists(),
