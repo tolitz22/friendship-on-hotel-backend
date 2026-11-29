@@ -100,6 +100,22 @@ final class TaxDeltaFolioReaderTest extends TestCase
         self::assertEquals([12,13], ActiveFolioEntryScope::apply(DB::table('folio_entries'))->orderBy('id')->pluck('id')->all());
     }
 
+    public function test_altered_reversal_amount_blocks_financial_read(): void
+    {
+        $folio = $this->fixture(true, true);
+        DB::table('reservation_pricing_revision_nights')->where('kind', 'reversal')->update(['amount_minor' => 1]);
+        $this->expectException(HttpException::class);
+        (new ActiveFolioChargeReader())->amounts($folio);
+    }
+
+    public function test_altered_reversal_date_blocks_financial_read(): void
+    {
+        $folio = $this->fixture(true, true);
+        DB::table('reservation_pricing_revision_nights')->where('kind', 'reversal')->update(['stay_date' => '2026-12-02']);
+        $this->expectException(HttpException::class);
+        (new ActiveFolioChargeReader())->amounts($folio);
+    }
+
     public function test_altered_retained_charge_blocks_financial_read(): void
     {
         $folio = $this->fixture(true, true);
