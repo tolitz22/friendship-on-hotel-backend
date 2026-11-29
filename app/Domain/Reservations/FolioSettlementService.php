@@ -187,6 +187,9 @@ final class FolioSettlementService
                 }
                 return ['id' => (string) $existing->id, 'replayed' => true];
             }
+            // A group payer allocation changes settlement only, never gross
+            // room charges or VAT. Validate existing evidence before allocating.
+            app(\App\Services\Finance\TaxAwareDispositionGuard::class)->assertIntact($folio);
             $payment = $this->payment($hotel, $folio, $paymentId);
             $verified = DB::table('folio_settlement_verifications')
                 ->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)
