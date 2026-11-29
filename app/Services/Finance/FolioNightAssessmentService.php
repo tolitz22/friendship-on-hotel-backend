@@ -65,6 +65,38 @@ final class FolioNightAssessmentService
         }, 3);
     }
 
+    /**
+     * Prepare a standard (no statutory benefit) assessment using recorded
+     * evidence rather than a manually selected current tax policy.
+     * Only the current business night is eligible, so future amendments do
+     * not become locked merely because a room was booked.
+     */
+    public function prepareVerified(int $hotelId, int $bookingId, int $entryId, int $actorId): array
+    {
+        return DB::transaction(function () use ($hotelId, $bookingId, $entryId, $actorId): array {
+            if (!config('financial_accounting.enable_verified_tax_assessment', false)
+                || !app(BookingTaxChargeActivation::class)->requested($hotelId)
+                || !app(BookingTaxChargeActivation::class)->ready()) {
+                throw ValidationException::withMessages(['activation' => 'Verified tax assessment preparation is not activated for this hotel.']);
+            }
+            $clock = $this->lockClock($hotelId);
+            $entry = $this->context($hotelId, $entryId, true);
+            if ((int) $entry->reservation_record_id !== $bookingId
+                || $entry->stay_date !== CarbonImmutable::parse($clock->business_date)->toDateString()
+                || !in_array($entry->lifecycle_state, ['checked_in', 'checked_out'], true)) {
+                throw ValidationException::withMessages(['folio_entry_id' => 'An occupied or completed stay for the current business night is required.']);
+            }
+            $proof = DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotelId)
+                ->where('reservation_record_id', $bookingId)->where('folio_entry_id', $entryId)->first();
+            if ($proof === null) {
+                throw ValidationException::withMessages(['folio_entry_id' => 'Recorded gross charge evidence is required.']);
+            }
+            // prepare() validates the policy, evidence, exact amounts and
+            // idempotent fingerprint while holding the same locks.
+            return $this->prepare($hotelId, $entryId, (int) $proof->tax_policy_id, $actorId);
+        }, 3);
+    }
+
     public function approve(int $hotelId, int $assessmentId, int $reviewerId): array
     {
         return DB::transaction(function () use ($hotelId, $assessmentId, $reviewerId): array {
