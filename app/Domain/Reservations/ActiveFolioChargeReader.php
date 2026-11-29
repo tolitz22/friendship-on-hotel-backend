@@ -77,6 +77,25 @@ final class ActiveFolioChargeReader
         }
 
         if ($delta) {
+            $reversalDetails = (clone $nights)->where('kind', 'reversal')->get();
+            $removedById = (clone $base)->where('entry_type', 'room_night')->whereIn('id', $reversed)->get()->keyBy('id');
+            if ($reversalDetails->count() !== $reversed->count()
+                || $reversed->unique()->count() !== $reversed->count()
+                || (clone $nights)->whereNotIn('kind', ['reversal', 'replacement'])->exists()) {
+                throw new HttpException(409, 'Tax delta reversal identity is invalid.');
+            }
+            foreach ($reversalDetails as $detail) {
+                $entry = $removedById->get($detail->original_entry_id);
+                if ($entry === null || $entry->stay_date !== $detail->stay_date
+                    || (int) $entry->rate_plan_id !== (int) $detail->rate_plan_id
+                    || (int) $entry->amount_minor !== (int) $detail->amount_minor
+                    || $detail->replacement_entry_id !== null) {
+                    throw new HttpException(409, 'Reversed accounting entry does not match its revision.');
+                }
+            }
+            if ($details->contains(fn ($detail) => $detail->original_entry_id !== null)) {
+                throw new HttpException(409, 'Replacement entry must not identify an original charge.');
+            }
             if ($materialized->count() !== $details->count() || $ids->unique()->count() !== $ids->count()) {
                 throw new HttpException(409, 'Tax delta replacements must each have a unique materialized entry.');
             }
