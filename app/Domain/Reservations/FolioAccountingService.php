@@ -143,6 +143,9 @@ final class FolioAccountingService
                 }
                 return ['id' => (string) $previous->id, 'replayed' => true];
             }
+            if ($input['kind'] === 'credit' && app(\App\Services\Finance\TaxAwareDispositionGuard::class)->applies($folio)) {
+                throw new HttpException(409, 'Tax-aware room charge credits require an independently reviewed tax correction.');
+            }
             $id = DB::table('folio_adjustments')->insertGetId([
                 'hotel_id' => $hotel->id,
                 'folio_id' => $folio->id,
@@ -420,6 +423,8 @@ final class FolioAccountingService
     public function cancelUnpaidPriced(Hotel $hotel, int $bookingId, int $actor): array
     {
         return DB::transaction(function () use ($hotel, $bookingId, $actor): array {
+            app(ReadinessWriteGuard::class)->lockHotel($hotel);
+            DB::table('financial_business_clocks')->where('hotel_id', $hotel->id)->lockForUpdate()->first();
             $snapshot = DB::table('reservation_records')->where('hotel_id', $hotel->id)
                 ->where('id', $bookingId)->first();
             abort_unless($snapshot !== null, 404);
@@ -438,6 +443,7 @@ final class FolioAccountingService
 
             $folio = $this->findFolio($hotel, $bookingId, true);
             $this->assertNotSigned($hotel, $folio);
+            app(\App\Services\Finance\TaxAwareDispositionGuard::class)->assertUnpaidCancellation($folio);
             if (Schema::hasTable('reservation_pricing_revisions')
                 && DB::table('reservation_pricing_revisions')->where('hotel_id', $hotel->id)
                     ->where('folio_id', $folio->id)->exists()) {
