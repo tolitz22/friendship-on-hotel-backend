@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 return [
+    // Do not enable until folio, amendments, cancellation and accounting acceptance pass.
+    'tax_charge_writes_enabled' => (bool) env('BOOKING_TAX_CHARGE_WRITES_ENABLED', false),
+    'tax_charge_hotel_ids' => env('BOOKING_TAX_CHARGE_HOTEL_IDS', ''),
     'dynamic_pricing_enabled' => env('BOOKING_DYNAMIC_PRICING_ENABLED', false),
     // Enable only after priced amendment accounting regression and acceptance.
     'priced_amendments_enabled' => env('BOOKING_PRICED_AMENDMENTS_ENABLED', false),
