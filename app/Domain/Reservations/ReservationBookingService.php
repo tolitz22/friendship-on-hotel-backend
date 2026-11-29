@@ -198,6 +198,10 @@ final class ReservationBookingService
                 throw new HttpException(409, 'Priced reservations require a financial reversal policy before cancellation.');
             }
 
+            if ($noShow && $priced) {
+                $folio = app(FolioAccountingService::class)->findFolio($hotel, (int) $record->id, true);
+                app(\App\Services\Finance\TaxAwareDispositionGuard::class)->assertIntact($folio);
+            }
             if ($noShow) {
                 $cutoff = NoShowWorkflow::eligibleAt($hotel, $record->check_in);
                 if (now()->lessThan($cutoff)) {
