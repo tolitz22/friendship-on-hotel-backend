@@ -6,6 +6,7 @@ namespace App\Domain\Reservations;
 
 use App\Models\Hotel;
 use App\Services\Finance\BookingTaxSnapshotService;
+use App\Services\Finance\BookingTaxChargeActivation;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -39,6 +40,9 @@ final class ReservationBookingService
             $fingerprintFields['dynamicQuoteToken'] = $data['dynamicQuoteToken'];
             $fingerprintFields['corporateCode'] = $data['corporateCode'] ?? null;
             $fingerprintFields['promoCode'] = $data['promoCode'] ?? null;
+        }
+        if (isset($data['taxReviewToken'])) {
+            $fingerprintFields['taxReviewToken'] = $data['taxReviewToken'];
         }
         $fingerprint = hash('sha256', json_encode($fingerprintFields, JSON_THROW_ON_ERROR));
 
@@ -90,6 +94,9 @@ final class ReservationBookingService
                 $quote = $dynamic;
             }
 
+            $taxActivation = app(BookingTaxChargeActivation::class);
+            $taxCharge = $taxActivation->reviewedPlan((int) $hotel->id, $quote, $data['taxReviewToken'] ?? null);
+
             $id = DB::table('reservation_records')->insertGetId([
                 'hotel_id' => $hotel->id,
                 'room_type_id' => $type->id,
@@ -121,21 +128,26 @@ final class ReservationBookingService
                     'created_at' => now(), 'updated_at' => now(),
                 ]);
                 foreach ($quote['nights'] as $index => $night) {
-                    DB::table('folio_entries')->insert([
+                    $taxNight = $taxCharge['plan']['roomNightCharges'][$index] ?? null;
+                    abort_if($taxNight !== null && $taxNight['date'] !== $night, 422, 'Tax charge date does not match the booked night.');
+                    $entryId = DB::table('folio_entries')->insertGetId([
                         'folio_id' => $folioId, 'hotel_id' => $hotel->id,
                         'entry_type' => 'room_night',
                         'description' => 'Room night '.$night,
-                        'amount_minor' => $dynamic === null ? $quote['nightlyMinor'] : $dynamic['nightlyRates'][$index]['amountMinor'],
+                        'amount_minor' => $taxNight['amountMinor'] ?? ($dynamic === null ? $quote['nightlyMinor'] : $dynamic['nightlyRates'][$index]['amountMinor']),
                         'rate_plan_id' => $data['ratePlanId'],
                         'stay_date' => $night,
                         'actor_id' => $actorId,
                         'created_at' => now(), 'updated_at' => now(),
                     ]);
+                    if ($taxNight !== null) {
+                        $taxActivation->record((int) $hotel->id, (int) $id, (int) $folioId, (int) $entryId, $taxNight, $data['taxReviewToken']);
+                    }
                 }
             }
 
             if ($quote !== null) {
-                app(BookingTaxSnapshotService::class)->capture((int) $hotel->id, (int) $id, $actorId, $quote);
+                app(BookingTaxSnapshotService::class)->capture((int) $hotel->id, (int) $id, $actorId, $quote, $taxCharge['preview'] ?? null, $taxCharge !== null);
             }
 
             if ($dynamic !== null) {
