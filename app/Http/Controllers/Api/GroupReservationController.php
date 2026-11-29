@@ -212,6 +212,7 @@ final class GroupReservationController
             'rooms.*.guestId' => ['required', 'integer', 'min:1'],
             'rooms.*.roomTypeId' => ['required', 'integer', 'min:1'],
             'rooms.*.ratePlanId' => ['nullable', 'integer', 'min:1'],
+            'rooms.*.taxReviewToken' => ['sometimes', 'required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
             'rooms.*.dynamicQuoteToken' => ['sometimes', 'required', 'string', 'regex:/^[a-f0-9]{64}$/'],
             'rooms.*.corporateCode' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
             'rooms.*.promoCode' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
@@ -240,6 +241,7 @@ final class GroupReservationController
             'rooms' => array_map(static fn (array $room): array => [
                 'guestId' => (int) $room['guestId'], 'roomTypeId' => (int) $room['roomTypeId'],
                 'ratePlanId' => isset($room['ratePlanId']) ? (int) $room['ratePlanId'] : null,
+                ... (isset($room['taxReviewToken']) ? ['taxReviewToken' => $room['taxReviewToken']] : []),
                 ... (isset($room['dynamicQuoteToken']) ? [
                     'dynamicQuoteToken' => $room['dynamicQuoteToken'],
                     'corporateCode' => $room['corporateCode'] ?? null,
@@ -260,6 +262,14 @@ final class GroupReservationController
                     throw new HttpException(409, 'Group request key was already used with different details.');
                 }
                 return $this->present((int) $hotel->id, (int) $existing->id, true);
+            }
+
+            $taxRequired = app(\App\Services\Finance\BookingTaxChargeActivation::class)->requested((int) $hotel->id);
+            foreach ($data['rooms'] as $room) {
+                abort_if($taxRequired && (!isset($room['taxReviewToken']) || !isset($room['ratePlanId'])), 422,
+                    'Review tax-aware charges for every room before confirming the group.');
+                abort_if(!$taxRequired && isset($room['taxReviewToken']), 422,
+                    'Tax charge activation changed. Review the entire group again.');
             }
 
             // Acquire type locks in deterministic order, before booking any room.
@@ -313,7 +323,8 @@ final class GroupReservationController
                     'roomTypeId' => (int) $room['roomTypeId'],
                     'checkIn' => $data['checkIn'], 'checkOut' => $data['checkOut'],
                     ... (isset($room['ratePlanId']) ? ['ratePlanId' => (int) $room['ratePlanId']] : []),
-                    ... (isset($room['dynamicQuoteToken']) ? [
+                    ... (isset($room['taxReviewToken']) ? ['taxReviewToken' => $room['taxReviewToken']] : []),
+                ... (isset($room['dynamicQuoteToken']) ? [
                         'dynamicQuoteToken' => $room['dynamicQuoteToken'],
                         'corporateCode' => $room['corporateCode'] ?? null,
                         'promoCode' => $room['promoCode'] ?? null,
