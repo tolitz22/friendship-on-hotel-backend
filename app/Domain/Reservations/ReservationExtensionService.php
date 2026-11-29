@@ -66,7 +66,7 @@ final class ReservationExtensionService
                 throw new HttpException(409, 'The current room has a booking conflict or maintenance block on an added night.');
             }
 
-            $rateId = DB::table('folio_entries')->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)
+            $rateId = ActiveFolioEntryScope::apply(DB::table('folio_entries'))->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)
                 ->where('entry_type', 'room_night')->where('stay_date', '<', $departure)
                 ->orderByDesc('stay_date')->value('rate_plan_id');
             if ($rateId === null) {
