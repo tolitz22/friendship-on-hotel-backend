@@ -224,9 +224,16 @@ final class FolioNightCorrectionService
             throw ValidationException::withMessages(['evidenceReference' => 'Verified benefit evidence reference required.']);
         }
         try {
-            return (new FolioNightTaxAllocation())->calculate(
-                (int) $assessment->gross_minor, $policy->classification, $policy->price_mode,
-                (int) $policy->rate_bps, $benefitKind, $eligibleGrossMinor
+            $entry = (object) [
+                'id' => $assessment->folio_entry_id,
+                'hotel_id' => $assessment->hotel_id,
+                'reservation_record_id' => $assessment->reservation_record_id,
+                'folio_id' => $assessment->folio_id,
+                'stay_date' => $assessment->stay_date,
+                'amount_minor' => $assessment->gross_minor,
+            ];
+            return (new FolioNightGrossTaxAllocation())->forEntry(
+                $entry, $policy, $benefitKind, $eligibleGrossMinor
             );
         } catch (\InvalidArgumentException $exception) {
             throw ValidationException::withMessages(['allocation' => $exception->getMessage()]);
