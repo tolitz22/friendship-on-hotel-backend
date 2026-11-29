@@ -59,6 +59,18 @@ final class FolioNightAssessmentController
         )], 201);
     }
 
+    public function prepareVerified(Request $request, Hotel $hotel, string $booking,
+        FolioNightAssessmentService $service): JsonResponse
+    {
+        $data = $request->validate([
+            'folioEntryId' => ['required', 'integer', 'min:1'],
+            'standardTreatmentAcknowledged' => ['required', 'accepted'],
+        ]);
+        return response()->json(['data' => $service->prepareVerified(
+            (int) $hotel->id, (int) $booking, (int) $data['folioEntryId'], (int) $request->user()->id
+        )], 201);
+    }
+
     public function approve(Request $request, Hotel $hotel, string $booking, string $assessment,
         FolioNightAssessmentService $service): JsonResponse
     {
