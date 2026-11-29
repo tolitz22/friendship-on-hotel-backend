@@ -48,9 +48,16 @@ final class ReservationAmendmentService
                 && DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotel->id)
                     ->where('reservation_record_id', $bookingId)->exists();
             $taxRequested = app(BookingTaxChargeActivation::class)->requested((int) $hotel->id);
-            abort_if($priced && ($taxAware || $taxRequested) && (!$preview || !$taxAware), 409,
+            abort_if($priced && $taxRequested && !$taxAware, 409,
                 'Tax-aware date amendments require a reviewed correction workflow that preserves original nightly tax evidence.');
+            $taxDeltaEnabled = $taxAware && $taxRequested
+                && app(BookingTaxChargeActivation::class)->ready()
+                && config('booking.tax_delta_amendments_enabled', false)
+                && Schema::hasColumn('reservation_pricing_revisions', 'revision_mode')
+                && Schema::hasColumn('reservation_pricing_revisions', 'retained_subtotal_minor')
+                && Schema::hasColumn('reservation_pricing_revision_nights', 'replacement_entry_id');
             $pricedCommit = ! $preview && $priced;
+            abort_if($pricedCommit && $taxAware && !$taxDeltaEnabled, 409, 'Tax-aware date amendment writes are disabled.');
             $revisionId = null;
             if ($pricedCommit && (!config('booking.priced_amendments_enabled', false)
                 || !is_string($reviewFingerprint) || !preg_match('/^[a-f0-9]{64}$/D', $reviewFingerprint))) {
@@ -112,6 +119,13 @@ final class ReservationAmendmentService
                 $folioService = app(FolioAccountingService::class);
                 $folio = $folioService->findFolio($hotel, $bookingId, true);
                 $folioService->assertNotSigned($hotel, $folio);
+                // Hold the clock before recomputing new tax policies. The same
+                // transaction holds the inventory, booking and folio locks.
+                $taxClock = $taxAware ? DB::table('financial_business_clocks')->where('hotel_id', $hotel->id)->lockForUpdate()->first() : null;
+                $taxFinancialActivity = $taxAware && (
+                    DB::table('folio_payment_records')->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)->exists()
+                    || DB::table('folio_adjustments')->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)->exists());
+
                 $entries = ActiveFolioEntryScope::apply(DB::table('folio_entries'))->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)
                     ->where('entry_type', 'room_night')->orderBy('stay_date')->orderBy('id')->get();
                 $planIds = $entries->pluck('rate_plan_id')->unique()->values();
@@ -153,6 +167,7 @@ final class ReservationAmendmentService
                     ->where('status', 'completed')->where('business_date', '>=', $earliest)->where('business_date', '<', $latest)->exists();
                 $assessed = DB::table('financial_folio_night_assessments')
                     ->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)->exists();
+                $taxBlocked = $taxAware && (!$taxDeltaEnabled || $taxFinancialActivity || $taxClock === null || $taxClock->status !== 'open');
                 $review = [
                     'id' => (string) $bookingId, 'oldCheckIn' => $booking->check_in, 'oldCheckOut' => $booking->check_out,
                     'checkIn' => $newStay->arrival, 'checkOut' => $newStay->departure, 'currency' => $folio->currency,
@@ -162,10 +177,10 @@ final class ReservationAmendmentService
                     'policyTerms' => $rate['policyTerms'] ?? null, 'currentFolioSummary' => $summary,
                     'closedPeriodAffected' => $closed,
                     'accountingAlreadyAssessed' => $assessed,
-                    'requiresFinancialCorrection' => $closed || $assessed || $taxAware,
-                    ...($taxDelta === null ? [] : ['taxAmendmentPlan' => $taxDelta, 'taxAmendmentWriteBlocked' => true]),
+                    'requiresFinancialCorrection' => $closed || $assessed || $taxFinancialActivity,
+                    ...($taxDelta === null ? [] : ['taxAmendmentPlan' => $taxDelta, 'taxAmendmentWriteBlocked' => $taxBlocked]),
                     'pricedSaveAvailable' => (bool) config('booking.priced_amendments_enabled', false)
-                        && !$closed && !$assessed && !$taxAware
+                        && !$closed && !$assessed && !$taxBlocked
                         && \Illuminate\Support\Facades\Schema::hasTable('reservation_pricing_revisions')
                         && !DB::table('reservation_pricing_revisions')
                             ->where('hotel_id', $hotel->id)->where('reservation_record_id', $bookingId)->exists(),
@@ -192,6 +207,7 @@ final class ReservationAmendmentService
                     return ['id' => (string) $bookingId, 'checkIn' => $newStay->arrival,
                         'checkOut' => $newStay->departure, 'unchanged' => true, 'saved' => false];
                 }
+                abort_unless($review['pricedSaveAvailable'], 409, 'This pricing revision requires financial review or activation.');
                 $revisionId = app(ReservationPricingRevisionService::class)->record($hotel, $actor, $bookingId, $review);
             }
 
