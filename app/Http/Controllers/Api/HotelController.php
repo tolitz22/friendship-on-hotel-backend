@@ -77,6 +77,43 @@ class HotelController
         return $this->show($hotel->refresh());
     }
 
+    public function logo(Request $request, Hotel $hotel): JsonResponse
+    {
+        return response()->json(['data' => $hotel->logo_data]);
+    }
+
+    public function updateLogo(Request $request, Hotel $hotel): JsonResponse
+    {
+        $validated = $request->validate(['logo' => ['present', 'nullable', 'string', 'max:699100']]);
+        $logo = $validated['logo'];
+        if ($logo !== null) {
+            if (!preg_match('~^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$~D', $logo, $matches)) {
+                throw ValidationException::withMessages(['logo' => ['Choose a PNG, JPEG or WebP image.']]);
+            }
+            $bytes = base64_decode($matches[2], true);
+            $info = $bytes === false ? false : @getimagesizefromstring($bytes);
+            if (!$info || strlen($bytes) > 524288 || $info['mime'] !== 'image/'.$matches[1] || $info[0] > 2048 || $info[1] > 2048) {
+                throw ValidationException::withMessages(['logo' => ['Logo must be a valid image up to 512 KB and 2048 pixels per side.']]);
+            }
+            $logo = 'data:'.$info['mime'].';base64,'.base64_encode($bytes);
+        }
+        DB::transaction(function () use ($request, $hotel, $logo): void {
+            $locked = Hotel::whereKey($hotel->id)->lockForUpdate()->firstOrFail();
+            if ($locked->logo_data === $logo) return;
+            $before = $locked->logo_data === null ? null : hash('sha256', $locked->logo_data);
+            $locked->logo_data = $logo;
+            $locked->save();
+            DB::table('catalog_audit_logs')->insert([
+                'hotel_id' => $hotel->id, 'actor_id' => $request->user()->id,
+                'subject_type' => 'hotel', 'subject_id' => $hotel->id,
+                'changes_before' => json_encode(['logoHash' => $before], JSON_THROW_ON_ERROR),
+                'changes_after' => json_encode(['logoHash' => $logo === null ? null : hash('sha256', $logo)], JSON_THROW_ON_ERROR),
+                'created_at' => now(),
+            ]);
+        }, 3);
+        return response()->json(['data' => $logo]);
+    }
+
     public function show(Hotel $hotel): JsonResponse
     {
         return response()->json(['data' => [
