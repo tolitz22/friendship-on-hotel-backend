@@ -1,0 +1,80 @@
+name: Tax financial regression
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/Services/Finance/**'
+      - 'app/Domain/Reservations/**'
+      - 'app/Http/Controllers/Api/**'
+      - 'routes/**'
+      - 'config/**'
+      - 'database/migrations/**'
+      - 'tests/**'
+      - 'composer.*'
+      - '.github/workflows/tax-financial-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, pdo_mysql, pdo_pgsql
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - name: PHP syntax checks
+        run: find app/Services/Finance app/Domain/Reservations database/migrations -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Focused regression suite
+        run: php artisan test --filter='(BookingTax|FolioNight|TaxAwareAmendment|TaxDeltaFolioReader|TaxSummaryReport|TaxFinancialLifecycle|PhilippineTaxCalculator)'
+      - name: Full backend suite
+        run: php artisan test
+  migration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [mysql, pgsql]
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: pms_test
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h localhost -ptest" --health-interval=10s --health-timeout=5s --health-retries=10
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: pms_test
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U postgres" --health-interval=10s --health-timeout=5s --health-retries=10
+    env:
+      APP_ENV: testing
+      APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      DB_CONNECTION: ${{ matrix.db }}
+      DB_HOST: 127.0.0.1
+      DB_PORT: ${{ matrix.db == 'mysql' && '3306' || '5432' }}
+      DB_DATABASE: pms_test
+      DB_USERNAME: ${{ matrix.db == 'mysql' && 'root' || 'postgres' }}
+      DB_PASSWORD: test
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_mysql, pdo_pgsql
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - run: php artisan migrate --force
+      - run: php artisan migrate:status
