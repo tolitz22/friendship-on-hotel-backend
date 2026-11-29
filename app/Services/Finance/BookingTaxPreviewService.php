@@ -42,8 +42,15 @@ final class BookingTaxPreviewService
         $rows = [];
         $base = $tax = $total = 0;
         $calculator = new PhilippineTaxCalculator();
+        $seen = [];
         foreach ($rates as $rate) {
-            $date = $rate['date'];
+            $date = $rate['date'] ?? null;
+            $amount = $rate['amountMinor'] ?? null;
+            $parsed = is_string($date) ? \DateTimeImmutable::createFromFormat('!Y-m-d', $date) : false;
+            if (!$parsed || $parsed->format('Y-m-d') !== $date || isset($seen[$date]) || !is_int($amount)) {
+                return ['status' => 'unavailable', 'previewOnly' => true, 'reason' => 'invalid_policy_or_amount'];
+            }
+            $seen[$date] = true;
             $matches = [];
             foreach ($policies as $policy) {
                 if ($policy->effective_from <= $date && ($policy->effective_until === null || $policy->effective_until >= $date)) {
@@ -56,7 +63,7 @@ final class BookingTaxPreviewService
             }
             $policy = $matches[0];
             try {
-                $line = $calculator->calculate((int) $rate['amountMinor'], $policy->classification, $policy->price_mode, (int) $policy->rate_bps);
+                $line = $calculator->calculate($amount, $policy->classification, $policy->price_mode, (int) $policy->rate_bps);
             } catch (InvalidArgumentException) {
                 return ['status' => 'unavailable', 'previewOnly' => true, 'reason' => 'invalid_policy_or_amount', 'date' => $date];
             }
