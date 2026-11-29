@@ -107,13 +107,26 @@ final class TaxTransactionReportService
                 ->get(['c.id', 'c.journal_id', 'j.business_date', 'c.vat_minor', 'c.room_revenue_minor', 'c.folio_credit_minor']);
             $journalIds = $kind === 'sales' ? array_filter([$row->source_journal_id, $row->vat_journal_id, $row->benefit_journal_id]) : [$id];
             $journalIds = array_values(array_unique(array_merge($journalIds, $corrections->take(100)->pluck('journal_id')->all())));
+            // Include direct reversals of linked journals through the report end date.
+            $reversalIds = DB::table('financial_posting_journals')->where('hotel_id', $hotelId)
+                ->whereIn('reverses_journal_id', $journalIds)->where('business_date', '<=', $filter['to'])->pluck('id')->all();
+            $journalIds = array_values(array_unique(array_merge($journalIds, $reversalIds)));
+            $linkedAssessment = $assessmentId === null ? null : DB::table('financial_folio_night_assessments as a')
+                ->leftJoin('reservation_records as r', function ($join) {
+                    $join->on('r.id', '=', 'a.reservation_record_id')->on('r.hotel_id', '=', 'a.hotel_id');
+                })
+                ->where('a.hotel_id', $hotelId)->where('a.id', $assessmentId)
+                ->first(['a.id', 'a.reservation_record_id', 'r.reference', 'a.tax_policy_id', 'a.stay_date']);
             $journals = DB::table('financial_posting_journals')->where('hotel_id', $hotelId)
                 ->whereIn('id', $journalIds)->where('business_date', '<=', $filter['to'])->orderBy('id')->get();
             $lines = DB::table('financial_posting_lines')->whereIn('journal_id', $journals->pluck('id'))
                 ->orderBy('journal_id')->orderBy('line_number')->limit(2001)->get();
             if ($lines->count() > 2000) throw ValidationException::withMessages(['detail' => 'Journal detail exceeds the safe display limit. Use the accounting ledger.']);
             $byJournal = $lines->groupBy('journal_id');
-            return ['kind' => $kind, 'row' => $data, 'correctionsTruncated' => $corrections->count() > 100,
+            return ['kind' => $kind, 'row' => $data, 'linkedAssessment' => $linkedAssessment === null ? null : [
+                'id' => (string) $linkedAssessment->id, 'bookingId' => (string) $linkedAssessment->reservation_record_id,
+                'reference' => $linkedAssessment->reference, 'taxPolicyId' => (string) $linkedAssessment->tax_policy_id,
+                'stayDate' => $linkedAssessment->stay_date], 'correctionsTruncated' => $corrections->count() > 100,
                 'corrections' => $corrections->take(100)->map(fn ($c) => ['id' => (string) $c->id,
                     'journalId' => (string) $c->journal_id, 'businessDate' => $c->business_date,
                     'vatMinor' => (int) $c->vat_minor, 'netMinor' => (int) $c->room_revenue_minor,
