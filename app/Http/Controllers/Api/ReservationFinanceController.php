@@ -8,7 +8,7 @@ use App\Domain\Reservations\RoomRateQuoteService;
 use App\Domain\Reservations\StayPeriod;
 use App\Models\Hotel;
 use App\Services\Finance\BookingTaxPreviewService;
-use App\Services\Finance\BookingTaxChargePlan;
+use App\Services\Finance\BookingTaxChargeActivation;
 use App\Services\Finance\BookingTaxSnapshotService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -87,20 +87,7 @@ final class ReservationFinanceController
         );
         if ($request->boolean('includeTaxPreview')) {
             $quote['taxPreview'] = app(BookingTaxPreviewService::class)->preview((int) $hotel->id, $quote);
-            if ($quote['taxPreview']['status'] === 'available') {
-                try {
-                    $planner = app(BookingTaxChargePlan::class);
-                    $plan = $planner->build($quote, $quote['taxPreview']);
-                    $quote['taxChargePlan'] = [
-                        'activationStatus' => 'staged',
-                        'writesEnabled' => false,
-                        'reviewToken' => $planner->reviewToken((int) $hotel->id, $quote, $plan),
-                        'plan' => $plan,
-                    ];
-                } catch (\InvalidArgumentException $exception) {
-                    $quote['taxChargePlan'] = ['activationStatus' => 'blocked', 'writesEnabled' => false];
-                }
-            }
+            $quote['taxChargePlan'] = app(BookingTaxChargeActivation::class)->describe((int) $hotel->id, $quote, $quote['taxPreview']);
         }
         return response()->json(['data' => $quote]);
     }
