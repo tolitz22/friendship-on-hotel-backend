@@ -7,6 +7,8 @@ namespace App\Http\Controllers\Api;
 use App\Domain\Reservations\ActiveFolioEntryScope;
 use App\Models\Hotel;
 use App\Services\Finance\FolioNightAssessmentService;
+use App\Services\Finance\BookingTaxChargeActivation;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,11 +23,34 @@ final class FolioNightAssessmentController
         $entries = ActiveFolioEntryScope::apply(DB::table('folio_entries'))->where('hotel_id', $hotel->id)
             ->where('folio_id', $folio->id)->where('entry_type', 'room_night')
             ->orderBy('stay_date')->get(['id', 'stay_date', 'amount_minor']);
-        return response()->json(['data' => $entries->map(fn ($entry) => [
+        $proof = Schema::hasTable('folio_night_tax_charge_evidence')
+            ? DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotel->id)
+                ->where('reservation_record_id', (int) $booking)->where('folio_id', $folio->id)
+                ->whereIn('folio_entry_id', $entries->pluck('id'))->get()->keyBy('folio_entry_id')
+            : collect();
+        $activation = app(BookingTaxChargeActivation::class);
+        $enabled = config('financial_accounting.enable_verified_tax_assessment', false)
+            && $activation->requested((int) $hotel->id) && $activation->ready();
+        $clock = $enabled ? DB::table('financial_business_clocks')->where('hotel_id', $hotel->id)->first() : null;
+        $occupied = $enabled && DB::table('reservation_records')->where('hotel_id', $hotel->id)
+            ->where('id', (int) $booking)->whereIn('lifecycle_state', ['checked_in', 'checked_out'])->exists();
+        return response()->json(['data' => $entries->map(function ($entry) use ($proof, $clock, $occupied) {
+            $evidence = $proof->get($entry->id);
+            $eligible = $evidence !== null && $occupied && $clock?->status === 'open'
+                && (string) $clock->business_date === (string) $entry->stay_date;
+            return [
             'id' => (string) $entry->id,
             'stayDate' => $entry->stay_date,
             'amountMinor' => (int) $entry->amount_minor,
-        ])->values()]);
+            'verifiedPreparationAvailable' => $eligible,
+            'recordedTaxEvidence' => $evidence === null ? null : [
+                'taxPolicyId' => (string) $evidence->tax_policy_id,
+                'baseMinor' => (int) $evidence->base_minor,
+                'vatMinor' => (int) $evidence->tax_minor,
+                'grossMinor' => (int) $evidence->gross_minor,
+            ],
+            ];
+        })->values()]);
     }
 
     public function index(Hotel $hotel, string $booking, FolioNightAssessmentService $service): JsonResponse
