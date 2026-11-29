@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 return [
+    'enable_verified_tax_batches' => (bool) env('FINANCE_ENABLE_VERIFIED_TAX_BATCHES', false),
     // Explicit staff review only; no automatic scheduler posting.
     'enable_verified_tax_assessment' => (bool) env('FINANCE_ENABLE_VERIFIED_TAX_ASSESSMENT', false),
     // Enable only after no-show journal migration and acceptance for existing folios.
