@@ -111,6 +111,10 @@ final class RefundRequestService
 
     private function assertNoShowEligibility(Hotel $hotel, int $bookingId, int $paymentId, int $amount, ?int $requestId = null): void
     {
+        $folio = app(FolioAccountingService::class)->findFolio($hotel, $bookingId);
+        $state = (string) DB::table('reservation_records')->where('hotel_id', $hotel->id)
+            ->where('id', $bookingId)->value('lifecycle_state');
+        app(\App\Services\Finance\TaxAwareDispositionGuard::class)->assertRefundPath($folio, $state);
         if (!DB::table('reservation_records')->where('hotel_id', $hotel->id)
             ->where('id', $bookingId)->where('lifecycle_state', 'no_show')->exists()) {
             return;
