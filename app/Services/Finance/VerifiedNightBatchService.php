@@ -32,7 +32,7 @@ final class VerifiedNightBatchService
         $rows = $this->candidates($hotelId, (string) $date, $actorId, $action)
             ->where('e.id', '>', $after)->orderBy('e.id')->limit(self::LIMIT + 1)->get();
         return ['enabled' => true, 'businessDate' => $date,
-            'rows' => $rows->take(self::LIMIT)->map(fn ($r) => $this->present($r))->values()->all(),
+            'rows' => $rows->take(self::LIMIT)->map(fn ($r) => $this->present($r, $hotelId, $actorId, $action))->values()->all(),
             'nextAfter' => $rows->count() > self::LIMIT ? (string) $rows[self::LIMIT - 1]->entry_id : null];
     }
 
@@ -63,6 +63,8 @@ final class VerifiedNightBatchService
             $query->whereNull('a.id');
         } else {
             $query->where('a.benefit_kind', 'none')->where('a.folio_credit_minor', 0)
+                ->whereColumn('a.folio_id', 'f.id')->whereColumn('a.reservation_record_id', 'r.id')
+                ->whereColumn('a.stay_date', 'e.stay_date')->where('a.eligible_gross_minor', 0)
                 ->whereColumn('a.tax_policy_id', 't.tax_policy_id')->whereColumn('a.gross_minor', 't.gross_minor')
                 ->whereColumn('a.vat_minor', 't.tax_minor')->whereColumn('a.room_revenue_minor', 't.base_minor')
                 ->whereColumn('a.payable_minor', 't.gross_minor')
@@ -82,17 +84,17 @@ final class VerifiedNightBatchService
         return $query;
     }
 
-    private function present(object $row): array
+    private function present(object $row, int $hotelId, int $actorId, string $action): array
     {
         return ['entryId' => (string) $row->entry_id, 'bookingId' => (string) $row->booking_id,
             'reference' => $row->reference, 'stayDate' => $row->stay_date,
             'grossMinor' => (int) $row->amount_minor, 'netMinor' => (int) $row->base_minor,
             'vatMinor' => (int) $row->tax_minor, 'assessmentId' => $row->assessment_id === null ? null : (string) $row->assessment_id,
             'preparedBy' => $row->prepared_by === null ? null : (string) $row->prepared_by,
-            'reviewToken' => hash('sha256', json_encode([(string) $row->entry_id, (string) $row->booking_id,
+            'reviewToken' => hash_hmac('sha256', json_encode([$hotelId, $actorId, $action, (string) $row->entry_id, (string) $row->booking_id,
                 $row->stay_date, (int) $row->amount_minor, (int) $row->base_minor, (int) $row->tax_minor,
                 (string) $row->tax_policy_id, $row->review_token, $row->assessment_id,
-                $row->assessment_status, $row->prepared_by, $row->payload_sha256, $row->source_journal_id], JSON_THROW_ON_ERROR))];
+                $row->assessment_status, $row->prepared_by, $row->payload_sha256, $row->source_journal_id], JSON_THROW_ON_ERROR), (string) config('app.key'))];
     }
 
     public function execute(int $hotelId, int $actorId, string $date, string $action, array $items): array
@@ -111,7 +113,7 @@ final class VerifiedNightBatchService
                 ->orderBy('e.id')->get()->keyBy('entry_id');
             foreach ($items as $item) {
                 $row = $rows->get($item['entryId']);
-                if ($row === null || !hash_equals($this->present($row)['reviewToken'], $item['reviewToken'])) {
+                if ($row === null || !hash_equals($this->present($row, $hotelId, $actorId, $action)['reviewToken'], $item['reviewToken'])) {
                     throw ValidationException::withMessages(['items' => 'A selected room night changed or is no longer eligible. Reload the queue.']);
                 }
             }
