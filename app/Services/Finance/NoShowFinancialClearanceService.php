@@ -30,6 +30,7 @@ final class NoShowFinancialClearanceService
             $accounting = app(FolioAccountingService::class);
             $folio = $accounting->findFolio($hotel, $bookingId, true);
             $accounting->assertNotSigned($hotel, $folio);
+            app(TaxAwareDispositionGuard::class)->assertIntact($folio);
             $review = DB::table('no_show_financial_reviews')->where('hotel_id', $hotel->id)
                 ->where('reservation_record_id', $bookingId)->where('folio_id', $folio->id)
                 ->where('id', $reviewId)->lockForUpdate()->first();
