@@ -8,6 +8,7 @@ use App\Domain\Reservations\BookingDynamicQuoteService;
 use App\Domain\Reservations\StayPeriod;
 use App\Models\Hotel;
 use App\Services\Finance\BookingTaxPreviewService;
+use App\Services\Finance\BookingTaxChargePlan;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -29,6 +30,20 @@ final class BookingDynamicQuoteController
         // Attach after token generation: preview is not a booked charge or a quote-token input.
         if ($request->boolean('includeTaxPreview')) {
             $quote['taxPreview'] = app(BookingTaxPreviewService::class)->preview((int) $hotel->id, $quote);
+            if ($quote['taxPreview']['status'] === 'available') {
+                try {
+                    $planner = app(BookingTaxChargePlan::class);
+                    $plan = $planner->build($quote, $quote['taxPreview']);
+                    $quote['taxChargePlan'] = [
+                        'activationStatus' => 'staged',
+                        'writesEnabled' => false,
+                        'reviewToken' => $planner->reviewToken((int) $hotel->id, $quote, $plan),
+                        'plan' => $plan,
+                    ];
+                } catch (\InvalidArgumentException $exception) {
+                    $quote['taxChargePlan'] = ['activationStatus' => 'blocked', 'writesEnabled' => false];
+                }
+            }
         }
         return response()->json(['data' => $quote]);
     }
