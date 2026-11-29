@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace App\Domain\Reservations;
 
 use App\Models\Hotel;
+use App\Services\Finance\BookingTaxChargeActivation;
+use App\Services\Finance\BookingTaxChargePlan;
+use App\Services\Finance\BookingTaxPreviewService;
+use App\Services\Finance\TaxAwareAmendmentPlan;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -30,8 +35,15 @@ final class ReservationPricingRevisionService
         $taxAware = \Illuminate\Support\Facades\Schema::hasTable('folio_night_tax_charge_evidence')
             && DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotel->id)
                 ->where('reservation_record_id', $bookingId)->exists();
-        abort_if($taxAware || app(\App\Services\Finance\BookingTaxChargeActivation::class)->requested((int) $hotel->id),
-            409, 'Tax-aware date amendments require a reviewed correction workflow that preserves original nightly tax evidence.');
+        $activation = app(BookingTaxChargeActivation::class);
+        $delta = $taxAware ? ($review['taxAmendmentPlan'] ?? null) : null;
+        abort_if(($taxAware && (!is_array($delta) || !$activation->requested((int) $hotel->id)
+            || !$activation->ready() || !config('booking.tax_delta_amendments_enabled', false)
+            || !Schema::hasColumn('reservation_pricing_revisions', 'revision_mode')
+            || !Schema::hasColumn('reservation_pricing_revisions', 'retained_subtotal_minor')
+            || !Schema::hasColumn('reservation_pricing_revision_nights', 'replacement_entry_id')))
+            || (!$taxAware && ($activation->requested((int) $hotel->id) || isset($review['taxAmendmentPlan']))),
+            409, 'Tax-aware amendment is not enabled or lacks verified evidence.');
 
         $accounting = app(FolioAccountingService::class);
         $folio = $accounting->findFolio($hotel, $bookingId, true);
@@ -59,6 +71,12 @@ final class ReservationPricingRevisionService
         $oldStay = new StayPeriod($booking->check_in, $booking->check_out);
         $newStay = new StayPeriod($review['checkIn'], $review['checkOut']);
         $clock = DB::table('financial_business_clocks')->where('hotel_id', $hotel->id)->lockForUpdate()->first();
+        if ($taxAware && ($clock === null || $clock->status !== 'open'
+            || !($review['pricedSaveAvailable'] ?? false) || ($review['taxAmendmentWriteBlocked'] ?? true)
+            || DB::table('folio_payment_records')->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)->exists()
+            || DB::table('folio_adjustments')->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)->exists())) {
+            throw new HttpException(409, 'Tax-aware amendments with payments, adjustments or a closed clock need financial review.');
+        }
         $earliest = min($oldStay->arrival, $newStay->arrival);
         $latest = max($oldStay->departure, $newStay->departure);
         if (($review['requiresFinancialCorrection'] ?? true)
@@ -113,6 +131,48 @@ final class ReservationPricingRevisionService
             throw new HttpException(409, 'Nightly charge totals do not match the reviewed amounts.');
         }
 
+        $retainedSubtotal = 0;
+        $writeEntries = $entries;
+        $writeNights = $nights;
+        if ($taxAware) {
+            try {
+                // Verify every original entry and recalculate only added dates
+                // while the clock lock is still held.
+                $proof = DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotel->id)
+                    ->where('reservation_record_id', $bookingId)->where('folio_id', $folio->id)->get();
+                $added = [];
+                if ($delta['added'] !== []) {
+                    $rates = array_map(fn ($line) => ['date' => $line['date'], 'amountMinor' => $line['enteredMinor']], $delta['added']);
+                    $quote = ['currency' => $folio->currency, 'nightlyRates' => $rates,
+                        'roomSubtotalMinor' => array_sum(array_column($rates, 'amountMinor'))];
+                    $added = (new BookingTaxChargePlan())->build($quote,
+                        app(BookingTaxPreviewService::class)->preview((int) $hotel->id, $quote))['roomNightCharges'];
+                }
+                $verified = (new TaxAwareAmendmentPlan())->build($oldStay, $newStay,
+                    $entries->map(function ($entry) use ($bookingId) {
+                        $entry->reservation_record_id = $bookingId;
+                        return $entry;
+                    }), $proof, $added);
+                if ($verified !== $delta || $verified['nightlyRates'] !== $nights) {
+                    throw new \InvalidArgumentException('Tax amendment evidence changed. Review again.');
+                }
+                $retainedSubtotal = array_sum(array_column($verified['retained'], 'amountMinor'));
+                $removedIds = array_column($verified['removed'], 'entryId');
+                $writeEntries = $entries->filter(fn ($entry) => in_array((string) $entry->id, $removedIds, true));
+                $writeNights = array_map(fn ($line) => [...$line, 'source' => 'tax_aware_added'], $verified['added']);
+                if ($writeEntries->isEmpty() && $writeNights === []) {
+                    throw new \InvalidArgumentException('No nightly charge changes to record.');
+                }
+                $references = $entries->map(fn ($entry) => 'folio-entry-'.(int) $entry->id)->all();
+                if (DB::table('financial_posting_journals')->where('hotel_id', $hotel->id)
+                    ->whereIn('source_reference', $references)->exists()) {
+                    throw new \InvalidArgumentException('Existing room-night accounting requires independent correction.');
+                }
+            } catch (\InvalidArgumentException $e) {
+                throw new HttpException(409, $e->getMessage());
+            }
+        }
+
         $revision = DB::table('reservation_pricing_revisions')->insertGetId([
             'hotel_id' => $hotel->id, 'reservation_record_id' => $bookingId,
             'folio_id' => $folio->id, 'actor_id' => $actor,
@@ -120,9 +180,10 @@ final class ReservationPricingRevisionService
             'old_check_in' => $oldStay->arrival, 'old_check_out' => $oldStay->departure,
             'new_check_in' => $newStay->arrival, 'new_check_out' => $newStay->departure,
             'original_subtotal_minor' => $original, 'replacement_subtotal_minor' => $replacement,
+            ...($taxAware ? ['revision_mode' => 'tax_delta', 'retained_subtotal_minor' => $retainedSubtotal] : []),
             'created_at' => now(),
         ]);
-        foreach ($entries as $entry) {
+        foreach ($writeEntries as $entry) {
             DB::table('reservation_pricing_revision_nights')->insert([
                 'revision_id' => $revision, 'original_entry_id' => $entry->id,
                 'rate_plan_id' => $entry->rate_plan_id, 'stay_date' => $entry->stay_date,
@@ -130,7 +191,7 @@ final class ReservationPricingRevisionService
                 'created_at' => now(),
             ]);
         }
-        foreach ($nights as $night) {
+        foreach ($writeNights as $night) {
             $entryId = DB::table('folio_entries')->insertGetId([
                 'hotel_id' => $hotel->id, 'folio_id' => $folio->id,
                 'entry_type' => 'room_night', 'pricing_generation' => $revision,
@@ -139,6 +200,9 @@ final class ReservationPricingRevisionService
                 'rate_plan_id' => $plans->first(), 'actor_id' => $actor,
                 'created_at' => now(), 'updated_at' => now(),
             ]);
+            if ($taxAware) {
+                $activation->record((int) $hotel->id, $bookingId, (int) $folio->id, (int) $entryId, $night, $fingerprint);
+            }
             DB::table('reservation_pricing_revision_nights')->insert([
                 'replacement_entry_id' => $entryId,
                 'revision_id' => $revision, 'rate_plan_id' => $plans->first(),
@@ -146,6 +210,11 @@ final class ReservationPricingRevisionService
                 'amount_minor' => $night['amountMinor'], 'rate_source' => $night['source'],
                 'created_at' => now(),
             ]);
+        }
+
+        if ($taxAware) {
+            // Exercise the same reader used by billing before committing.
+            app(ActiveFolioChargeReader::class)->amounts($folio);
         }
 
         return (int) $revision;
