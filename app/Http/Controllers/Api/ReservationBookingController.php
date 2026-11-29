@@ -20,6 +20,7 @@ final class ReservationBookingController
             'guestId' => ['required', 'integer', 'min:1'],
             'roomTypeId' => ['required', 'integer', 'min:1'],
             'ratePlanId' => ['sometimes', 'integer', 'min:1'],
+            'taxReviewToken' => ['sometimes', 'string', 'regex:/^[a-f0-9]{64}$/'],
             'dynamicQuoteToken' => ['sometimes', 'string', 'regex:/^[a-f0-9]{64}$/'],
             'corporateCode' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/', 'prohibits:promoCode'],
             'promoCode' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/', 'prohibits:corporateCode'],
