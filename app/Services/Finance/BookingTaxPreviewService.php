@@ -61,7 +61,8 @@ final class BookingTaxPreviewService
                 return ['status' => 'unavailable', 'previewOnly' => true, 'reason' => 'invalid_policy_or_amount', 'date' => $date];
             }
             $rows[] = ['date' => $date, 'policyId' => (string) $policy->id,
-                'priceMode' => $line['price_mode'], 'rateBps' => $line['rate_bps'],
+                'classification' => $line['classification'], 'priceMode' => $line['price_mode'], 'rateBps' => $line['rate_bps'],
+                'enteredMinor' => (int) $rate['amountMinor'],
                 'baseMinor' => $line['base_minor'], 'taxMinor' => $line['tax_minor'], 'totalMinor' => $line['total_minor']];
             $base += $line['base_minor'];
             $tax += $line['tax_minor'];
