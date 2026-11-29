@@ -131,6 +131,7 @@ Route::prefix('v1')->group(function (): void {
                 Route::post('/conversations/{conversation}/read', [\App\Http\Controllers\Api\StaffMessageController::class, 'read'])->whereNumber('conversation')->middleware('throttle:120,1,pms-post-conversations-id-read');
             });
             Route::get('/', [HotelController::class, 'show']);
+            Route::get('/logo', [HotelController::class, 'logo']);
             Route::get('/room-types', [RoomCatalogController::class, 'roomTypes']);
             Route::get('/rooms', [RoomCatalogController::class, 'rooms']);
             Route::get('/room-calendar', RoomCalendarController::class)->middleware('hotel.permission:reservation.read');
@@ -380,6 +381,7 @@ Route::prefix('v1')->group(function (): void {
                 Route::post('/approval-requests/{approval}/review', [ManagerApprovalController::class, 'review'])
                     ->whereNumber('approval')->middleware('throttle:20,1');
                 Route::patch('/', [HotelController::class, 'update']);
+                Route::put('/logo', [HotelController::class, 'updateLogo'])->middleware('throttle:10,1');
                 Route::get('/operational-exceptions', OperationalExceptionsController::class);
                 Route::get('/business-audit', \App\Http\Controllers\Api\BusinessAuditController::class)->middleware('throttle:60,1');
                 Route::get('/subscription-capacity', \App\Http\Controllers\Api\HotelSubscriptionCapacityController::class)->middleware('throttle:30,1,pms-hotel-capacity');
