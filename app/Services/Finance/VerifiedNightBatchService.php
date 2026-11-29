@@ -49,6 +49,9 @@ final class VerifiedNightBatchService
             ->where('r.hotel_id', $hotelId)->where('t.hotel_id', $hotelId)
             ->whereColumn('t.folio_id', 'f.id')->whereColumn('t.reservation_record_id', 'r.id')
             ->whereColumn('t.stay_date', 'e.stay_date')->whereColumn('t.gross_minor', 'e.amount_minor')
+            ->where('t.base_minor', '>', 0)->where('t.tax_minor', '>=', 0)
+            ->whereRaw('t.base_minor + t.tax_minor = t.gross_minor')
+            ->where('e.amount_minor', '<=', 1000000000000)
             ->where('f.currency', 'PHP')->where('e.entry_type', 'room_night')->where('e.stay_date', $date)
             ->where('r.check_in', '<=', $date)->where('r.check_out', '>', $date)
             ->whereIn('r.lifecycle_state', ['checked_in', 'checked_out'])
@@ -111,6 +114,9 @@ final class VerifiedNightBatchService
             }
             $rows = $this->candidates($hotelId, $date, $actorId, $action)->whereIn('e.id', $ids)
                 ->orderBy('e.id')->get()->keyBy('entry_id');
+            if ($rows->count() !== count($ids)) {
+                throw ValidationException::withMessages(['items' => 'A selected room night is no longer eligible. Reload the queue.']);
+            }
             foreach ($items as $item) {
                 $row = $rows->get($item['entryId']);
                 if ($row === null || !hash_equals($this->present($row, $hotelId, $actorId, $action)['reviewToken'], $item['reviewToken'])) {
