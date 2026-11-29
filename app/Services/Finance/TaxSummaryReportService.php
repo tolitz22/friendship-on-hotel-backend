@@ -16,27 +16,16 @@ final class TaxSummaryReportService
             // Lock does not create or alter any accounting records.
             $clock = DB::table('financial_business_clocks')->where('hotel_id', $hotelId)->lockForUpdate()->first();
 
-            $sales = DB::table('financial_folio_night_assessments as a')
-                ->join('financial_posting_journals as j', 'j.id', '=', 'a.source_journal_id')
-                ->leftJoin('financial_tax_policies as p', function ($join) {
-                    $join->on('p.id', '=', 'a.tax_policy_id')->on('p.hotel_id', '=', 'a.hotel_id');
-                })
-                ->where('a.hotel_id', $hotelId)->where('j.hotel_id', $hotelId)
-                ->where('a.status', 'approved')->where('j.currency', 'PHP')
-                ->where('j.source_type', 'folio_deferred')->whereNull('j.reverses_journal_id')
-                ->whereBetween('j.business_date', [$from, $to])
-                ->selectRaw("CASE WHEN a.benefit_kind <> 'none' THEN 'statutory_benefit' ELSE COALESCE(p.classification, 'unclassified') END as classification,
+            $sales = $this->salesQuery($hotelId, $from, $to)
+                ->selectRaw(self::CLASSIFICATION." as classification,
                     COUNT(*) as night_count, SUM(a.gross_minor) as gross, SUM(a.folio_credit_minor) as credits,
                     SUM(a.room_revenue_minor) as net, SUM(a.vat_minor) as vat, SUM(a.payable_minor) as payable")
-                ->groupByRaw("CASE WHEN a.benefit_kind <> 'none' THEN 'statutory_benefit' ELSE COALESCE(p.classification, 'unclassified') END")
+                ->groupByRaw(self::CLASSIFICATION)
                 ->get();
 
             // Include every VAT_PAYABLE movement, including reversals and
             // remittances if recorded. Never infer tax collected from payments.
-            $ledger = DB::table('financial_posting_journals as j')
-                ->join('financial_posting_lines as l', 'l.journal_id', '=', 'j.id')
-                ->where('j.hotel_id', $hotelId)->where('j.currency', 'PHP')
-                ->where('l.account_code', 'VAT_PAYABLE');
+            $ledger = $this->ledgerQuery($hotelId);
             $opening = (clone $ledger)->where('j.business_date', '<', $from)
                 ->selectRaw('COALESCE(SUM(l.credit_minor), 0) as credits, COALESCE(SUM(l.debit_minor), 0) as debits')->first();
             $movements = (clone $ledger)->whereBetween('j.business_date', [$from, $to])
@@ -62,6 +51,29 @@ final class TaxSummaryReportService
                 ...$result,
             ];
         }, 3);
+    }
+
+    public const CLASSIFICATION = "CASE WHEN a.benefit_kind <> 'none' THEN 'statutory_benefit' WHEN p.classification IN ('vat_standard','vat_zero','vat_exempt','non_vat') THEN p.classification ELSE 'unclassified' END";
+
+    public function salesQuery(int $hotelId, string $from, string $to): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('financial_folio_night_assessments as a')
+                ->join('financial_posting_journals as j', 'j.id', '=', 'a.source_journal_id')
+                ->leftJoin('financial_tax_policies as p', function ($join) {
+                    $join->on('p.id', '=', 'a.tax_policy_id')->on('p.hotel_id', '=', 'a.hotel_id');
+                })
+                ->where('a.hotel_id', $hotelId)->where('j.hotel_id', $hotelId)
+                ->where('a.status', 'approved')->where('j.currency', 'PHP')
+                ->where('j.source_type', 'folio_deferred')->whereNull('j.reverses_journal_id')
+                ->whereBetween('j.business_date', [$from, $to]);
+    }
+
+    public function ledgerQuery(int $hotelId): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('financial_posting_journals as j')
+                ->join('financial_posting_lines as l', 'l.journal_id', '=', 'j.id')
+                ->where('j.hotel_id', $hotelId)->where('j.currency', 'PHP')
+                ->where('l.account_code', 'VAT_PAYABLE');
     }
 
     public function summarize(iterable $sales, iterable $movements, int $opening): array
