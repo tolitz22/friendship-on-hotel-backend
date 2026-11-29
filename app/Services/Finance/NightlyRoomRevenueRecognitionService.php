@@ -103,6 +103,19 @@ final class NightlyRoomRevenueRecognitionService
                 ]);
             }
 
+            if ($linked !== null && Schema::hasTable('folio_night_tax_charge_evidence')
+                && DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotelId)
+                    ->where('folio_entry_id', $linked->folio_entry_id)->exists()) {
+                // Do not trust a journal ID alone; verify original amounts and
+                // identities before recognizing the approved net room revenue.
+                (new FolioNightJournalIntegrity())->verify($hotelId, $linked);
+                if (!DB::table('reservation_records')->where('hotel_id', $hotelId)
+                    ->where('id', $linked->reservation_record_id)
+                    ->whereIn('lifecycle_state', ['checked_in', 'checked_out'])->exists()) {
+                    throw ValidationException::withMessages(['source_journal_id' => 'Verified tax revenue requires an occupied or completed stay.']);
+                }
+            }
+
             $existing = DB::table('financial_room_revenue_recognitions')
                 ->where('hotel_id', $hotelId)->where('source_journal_id', $sourceJournalId)
                 ->where('stay_date', $stayDate)->first();
