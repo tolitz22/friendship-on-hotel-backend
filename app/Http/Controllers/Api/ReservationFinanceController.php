@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 use App\Domain\Reservations\RoomRateQuoteService;
 use App\Domain\Reservations\StayPeriod;
 use App\Models\Hotel;
+use App\Services\Finance\BookingTaxPreviewService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -78,10 +79,14 @@ final class ReservationFinanceController
             'checkIn' => ['required', 'date_format:Y-m-d'],
             'checkOut' => ['required', 'date_format:Y-m-d', 'after:checkIn'],
         ]);
-        return response()->json(['data' => $quotes->quote(
+        $quote = $quotes->quote(
             $hotel, (int) $input['roomTypeId'], (int) $input['ratePlanId'],
             new StayPeriod($input['checkIn'], $input['checkOut'])
-        )]);
+        );
+        if ($request->boolean('includeTaxPreview')) {
+            $quote['taxPreview'] = app(BookingTaxPreviewService::class)->preview((int) $hotel->id, $quote);
+        }
+        return response()->json(['data' => $quote]);
     }
 
     public function folio(Hotel $hotel, string $booking): JsonResponse
