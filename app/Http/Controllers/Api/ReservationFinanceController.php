@@ -8,6 +8,7 @@ use App\Domain\Reservations\RoomRateQuoteService;
 use App\Domain\Reservations\StayPeriod;
 use App\Models\Hotel;
 use App\Services\Finance\BookingTaxPreviewService;
+use App\Services\Finance\BookingTaxSnapshotService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -87,6 +88,13 @@ final class ReservationFinanceController
             $quote['taxPreview'] = app(BookingTaxPreviewService::class)->preview((int) $hotel->id, $quote);
         }
         return response()->json(['data' => $quote]);
+    }
+
+    public function taxSnapshot(Hotel $hotel, string $booking, BookingTaxSnapshotService $snapshots): JsonResponse
+    {
+        abort_unless(DB::table('reservation_records')->where('hotel_id', $hotel->id)
+            ->where('id', $booking)->exists(), 404);
+        return response()->json(['data' => $snapshots->find((int) $hotel->id, (int) $booking)]);
     }
 
     public function folio(Hotel $hotel, string $booking): JsonResponse
