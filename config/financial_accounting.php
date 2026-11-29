@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    // Explicit staff review only; no automatic scheduler posting.
+    'enable_verified_tax_assessment' => (bool) env('FINANCE_ENABLE_VERIFIED_TAX_ASSESSMENT', false),
     // Enable only after no-show journal migration and acceptance for existing folios.
     'enable_no_show_closing_integrity' => (bool) env('FINANCE_ENABLE_NO_SHOW_CLOSING_INTEGRITY', false),
     // Keep fee reversal posting off until atomic folio and replacement integration passes acceptance.
