@@ -34,7 +34,8 @@ final class NoShowFinancialReviewService
                 ->where('folio_id', $folio->id)->where('reservation_record_id', $bookingId)->latest('id')->first();
             $revisionNights = $revision === null ? collect() : DB::table('reservation_pricing_revision_nights')
                 ->where('revision_id', $revision->id)->where('kind', 'replacement')->orderBy('stay_date')->get();
-            $effectiveNights = $revision === null ? $nights : $revisionNights;
+            app(\App\Services\Finance\TaxAwareDispositionGuard::class)->assertIntact($folio);
+            $effectiveNights = $revision === null || ($revision->revision_mode ?? 'full') === 'tax_delta' ? $nights : $revisionNights;
             $subtotal = (int) $effectiveNights->sum('amount_minor');
             $firstNight = (int) ($effectiveNights->first()->amount_minor ?? 0);
             $kind = $terms['noShowKind'] ?? null;
