@@ -27,6 +27,12 @@ final class ReservationPricingRevisionService
             ->where('id', $bookingId)->lockForUpdate()->first();
         abort_unless($booking !== null, 404);
 
+        $taxAware = \Illuminate\Support\Facades\Schema::hasTable('folio_night_tax_charge_evidence')
+            && DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotel->id)
+                ->where('reservation_record_id', $bookingId)->exists();
+        abort_if($taxAware || app(\App\Services\Finance\BookingTaxChargeActivation::class)->requested((int) $hotel->id),
+            409, 'Tax-aware date amendments require a reviewed correction workflow that preserves original nightly tax evidence.');
+
         $accounting = app(FolioAccountingService::class);
         $folio = $accounting->findFolio($hotel, $bookingId, true);
         $accounting->assertNotSigned($hotel, $folio);
