@@ -93,6 +93,17 @@ final class ReservationExtensionService
             if ($taxRequired) {
                 abort_unless($hasTaxEvidence && $activation->requested((int) $hotel->id), 409,
                     'Tax-aware extension requires an active tax-aware booking and hotel activation. Ask finance to review.');
+                $missingEvidence = ActiveFolioEntryScope::apply(DB::table('folio_entries'))
+                    ->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)->where('entry_type', 'room_night')
+                    ->whereNotExists(function ($q) use ($hotel, $bookingId, $folio): void {
+                        $q->selectRaw('1')->from('folio_night_tax_charge_evidence as tax')
+                            ->where('tax.hotel_id', $hotel->id)->where('tax.reservation_record_id', $bookingId)
+                            ->where('tax.folio_id', $folio->id)
+                            ->whereColumn('tax.folio_entry_id', 'folio_entries.id')
+                            ->whereColumn('tax.stay_date', 'folio_entries.stay_date')
+                            ->whereColumn('tax.gross_minor', 'folio_entries.amount_minor');
+                    })->exists();
+                abort_if($missingEvidence, 409, 'Existing room nights have incomplete gross tax evidence. Ask finance to review.');
                 $preview = app(BookingTaxPreviewService::class)->preview((int) $hotel->id, $rate);
                 $taxState = $activation->describe((int) $hotel->id, $rate, $preview);
                 abort_unless($taxState['writesEnabled'], 409, 'Tax charging is not ready for every added night.');
