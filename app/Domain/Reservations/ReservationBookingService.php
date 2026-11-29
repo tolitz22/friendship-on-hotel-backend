@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Reservations;
 
 use App\Models\Hotel;
+use App\Services\Finance\BookingTaxSnapshotService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -131,6 +132,10 @@ final class ReservationBookingService
                         'created_at' => now(), 'updated_at' => now(),
                     ]);
                 }
+            }
+
+            if ($quote !== null) {
+                app(BookingTaxSnapshotService::class)->capture((int) $hotel->id, (int) $id, $actorId, $quote);
             }
 
             if ($dynamic !== null) {
