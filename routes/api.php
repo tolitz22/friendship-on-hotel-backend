@@ -324,6 +324,8 @@ Route::prefix('v1')->group(function (): void {
                     ->whereNumber('booking');
                 Route::post('/bookings/{booking}/folio-night-assessments', [FolioNightAssessmentController::class, 'prepare'])
                     ->whereNumber('booking')->middleware('throttle:10,1');
+                Route::post('/bookings/{booking}/folio-night-assessments/prepare-verified', [FolioNightAssessmentController::class, 'prepareVerified'])
+                    ->whereNumber('booking')->middleware('throttle:10,1');
                 Route::post('/bookings/{booking}/folio-night-assessments/{assessment}/approve', [FolioNightAssessmentController::class, 'approve'])
                     ->whereNumber('booking')->whereNumber('assessment')->middleware('throttle:10,1');
                 Route::post('/bookings/{booking}/folio-night-assessments/{assessment}/recognize', [FolioNightAssessmentController::class, 'recognize'])
