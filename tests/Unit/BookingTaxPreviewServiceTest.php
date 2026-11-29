@@ -48,4 +48,15 @@ final class BookingTaxPreviewServiceTest extends TestCase
         self::assertSame(530000, $result['totalMinor']);
         self::assertTrue($result['previewOnly']);
     }
+    public function test_dynamic_rates_are_calculated_per_night(): void
+    {
+        $result = (new BookingTaxPreviewService())->calculateRates([
+            ['date' => '2026-12-01', 'amountMinor' => 250000],
+            ['date' => '2026-12-02', 'amountMinor' => 300000],
+        ], [$this->policy('exclusive')]);
+        self::assertSame(550000, $result['baseMinor']);
+        self::assertSame(66000, $result['taxMinor']);
+        self::assertSame(616000, $result['totalMinor']);
+        self::assertSame(36000, $result['nights'][1]['taxMinor']);
+    }
 }
