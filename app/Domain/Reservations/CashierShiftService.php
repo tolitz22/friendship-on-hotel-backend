@@ -447,6 +447,26 @@ final class CashierShiftService
                 'supplierPaymentCount' => $calc['supplierPaymentCount'],
                 'unconfirmedReceiptCount' => $calc['unconfirmedReceiptCount'],
             ]);
+            // The admin membership is also used for manager access. Only
+            // balanced, fully reviewed drawers qualify for automatic closure.
+            $autoReconcile = $expected >= 0 && $variance === 0
+                && $calc['unconfirmedReceiptCount'] === 0
+                && $calc['unreviewedExpenseCashReturnCount'] === 0
+                && DB::table('hotel_memberships')->where('hotel_id', $hotel->id)
+                    ->where('user_id', $actor)->where('role', 'admin')
+                    ->where('is_active', true)->exists();
+            if ($autoReconcile) {
+                $autoNote = 'Automatically reconciled on manager/admin shift closure; balanced cash count, not an independent review.';
+                DB::table('cashier_shifts')->where('hotel_id', $hotel->id)->where('id', $id)->update([
+                    'status' => 'reconciled', 'reviewed_by' => $actor,
+                    'manager_note' => $autoNote, 'reconciled_at' => now(), 'updated_at' => now(),
+                ]);
+                $this->event($hotel, $id, $actor, 'reconciled', [
+                    'note' => $autoNote, 'varianceMinor' => $variance,
+                    'unconfirmedReceiptCount' => $calc['unconfirmedReceiptCount'],
+                    'automatic' => true, 'independentReview' => false,
+                ]);
+            }
             return $this->present($hotel, $this->shift($hotel, $id), true);
         }, 3);
     }
