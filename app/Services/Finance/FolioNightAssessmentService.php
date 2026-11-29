@@ -252,7 +252,7 @@ final class FolioNightAssessmentService
             ->where('e.hotel_id', $hotelId)->where('f.hotel_id', $hotelId)
             ->where('r.hotel_id', $hotelId)->where('e.id', $entryId)
             ->where('e.entry_type', 'room_night')
-            ->select('e.id', 'e.folio_id', 'e.amount_minor', 'e.stay_date',
+            ->select('e.id', 'e.hotel_id', 'e.folio_id', 'e.amount_minor', 'e.stay_date',
                 'f.currency', 'f.reservation_record_id', 'r.lifecycle_state',
                 'r.check_in', 'r.check_out');
         $entry = $lock ? $query->lockForUpdate()->first() : $query->first();
@@ -313,9 +313,8 @@ final class FolioNightAssessmentService
                 'Evidence reference must be omitted when no benefit is applied.']);
         }
         try {
-            return (new FolioNightTaxAllocation())->calculate(
-                (int) $entry->amount_minor, $policy->classification,
-                $policy->price_mode, (int) $policy->rate_bps, $benefitKind, $eligibleGrossMinor
+            return (new FolioNightGrossTaxAllocation())->forEntry(
+                $entry, $policy, $benefitKind, $eligibleGrossMinor
             );
         } catch (\InvalidArgumentException $exception) {
             throw ValidationException::withMessages(['allocation' => $exception->getMessage()]);
