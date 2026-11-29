@@ -153,12 +153,16 @@ final class FolioNightAssessmentService
 
             $posting = new FinancialJournalPostingService();
             $gross = (int) $assessment->gross_minor;
+            try {
+                $journalPlan = (new FolioNightJournalPlan())->build($gross,
+                    (int) $assessment->folio_credit_minor, (int) $assessment->vat_minor,
+                    (int) $assessment->room_revenue_minor, (int) $assessment->payable_minor);
+            } catch (\InvalidArgumentException $e) {
+                throw ValidationException::withMessages(['allocation' => $e->getMessage()]);
+            }
             $sourceId = $posting->post($hotelId, 'folio-night-source-'.$context->id,
                 'folio_deferred', $sourceReference, 'Deferred source for existing room-night folio entry',
-                [
-                    ['account_code' => 'AR', 'debit_minor' => $gross, 'credit_minor' => 0],
-                    ['account_code' => 'DEFERRED_ROOM_REV', 'debit_minor' => 0, 'credit_minor' => $gross],
-                ], $reviewerId);
+                $journalPlan['source'], $reviewerId);
 
             $benefitJournalId = null;
             $credit = (int) $assessment->folio_credit_minor;
@@ -174,10 +178,7 @@ final class FolioNightAssessmentService
                 $benefitJournalId = $posting->post($hotelId, 'folio-night-benefit-'.$assessmentId,
                     'folio_benefit', (string) $assessmentId,
                     'Approved guest benefit on existing room night',
-                    [
-                        ['account_code' => 'DEFERRED_ROOM_REV', 'debit_minor' => $credit, 'credit_minor' => 0],
-                        ['account_code' => 'AR', 'debit_minor' => 0, 'credit_minor' => $credit],
-                    ], $reviewerId);
+                    $journalPlan['benefit'], $reviewerId);
             }
 
             $vatJournalId = null;
@@ -186,10 +187,7 @@ final class FolioNightAssessmentService
                 $vatJournalId = $posting->post($hotelId, 'folio-night-vat-'.$assessmentId,
                     'vat_liability', (string) $assessmentId,
                     'Manager-reviewed VAT allocation for existing room night',
-                    [
-                        ['account_code' => 'DEFERRED_ROOM_REV', 'debit_minor' => $vat, 'credit_minor' => 0],
-                        ['account_code' => 'VAT_PAYABLE', 'debit_minor' => 0, 'credit_minor' => $vat],
-                    ], $reviewerId);
+                    $journalPlan['vat'], $reviewerId);
             }
             DB::table('financial_folio_night_assessments')->where('id', $assessmentId)->update([
                 'status' => 'approved', 'reviewed_by' => $reviewerId,
