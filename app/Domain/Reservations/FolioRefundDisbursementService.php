@@ -130,6 +130,10 @@ final class FolioRefundDisbursementService
 
     private function assertNoShowRefundStillEligible(Hotel $hotel, int $bookingId, object $refund): void
     {
+        $folio = app(FolioAccountingService::class)->findFolio($hotel, $bookingId);
+        $state = (string) DB::table('reservation_records')->where('hotel_id', $hotel->id)
+            ->where('id', $bookingId)->value('lifecycle_state');
+        app(\App\Services\Finance\TaxAwareDispositionGuard::class)->assertRefundPath($folio, $state);
         if (!DB::table('reservation_records')->where('hotel_id', $hotel->id)
             ->where('id', $bookingId)->where('lifecycle_state', 'no_show')->exists()) {
             return;
@@ -137,7 +141,8 @@ final class FolioRefundDisbursementService
 
         $review = app(NoShowRefundEligibility::class)->review($hotel, $bookingId, (int) $refund->id);
         $limits = array_column($review['payments'], 'maximumRequestMinor', 'paymentId');
-        if ((int) $refund->amount_minor > ($limits[(string) $refund->payment_record_id] ?? 0)) {
+        if (!$review['canRequestRefund'] || (int) $refund->amount_minor < 1
+            || (int) $refund->amount_minor > ($limits[(string) $refund->payment_record_id] ?? 0)) {
             throw ValidationException::withMessages(['refund' => 'Refund exceeds the current verified excess deposit.']);
         }
     }
