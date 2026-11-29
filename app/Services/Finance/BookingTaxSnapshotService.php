@@ -12,10 +12,11 @@ final class BookingTaxSnapshotService
      * Called only when a new priced reservation is created, inside the same
      * booking transaction. No update or recalculation of an existing snapshot.
      */
-    public function capture(int $hotelId, int $bookingId, int $actorId, array $quote): void
+    public function capture(int $hotelId, int $bookingId, int $actorId, array $quote, ?array $preview = null, bool $chargesRecorded = false): void
     {
-        $preview = app(BookingTaxPreviewService::class)->preview($hotelId, $quote);
+        $preview ??= app(BookingTaxPreviewService::class)->preview($hotelId, $quote);
         $snapshot = $this->payload($quote, $preview);
+        if ($chargesRecorded) $snapshot['chargeStatus'] = 'gross_recorded';
         DB::table('booking_tax_snapshots')->insert([
             'hotel_id' => $hotelId,
             'reservation_record_id' => $bookingId,
