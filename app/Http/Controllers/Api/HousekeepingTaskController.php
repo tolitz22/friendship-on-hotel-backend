@@ -477,6 +477,7 @@ final class HousekeepingTaskController
             'assignedUserId'=>['sometimes','nullable','integer','min:1'],
             'dueAt'=>['sometimes','nullable','date_format:Y-m-d H:i:s'],
             'note'=>['sometimes','nullable','string','max:2000'],
+            'roomQuickRequest'=>['sometimes','boolean'],
         ]);
         if (!$hotel->rooms()->whereKey($data['roomId'])->exists()) {
             throw ValidationException::withMessages(['roomId'=>['Select a room belonging to this hotel.']]);
@@ -484,6 +485,13 @@ final class HousekeepingTaskController
         TaskStaffAccess::verifyAssignee($hotel,isset($data['assignedUserId'])?(int)$data['assignedUserId']:null,'housekeeping');
         $id=DB::transaction(function () use ($hotel,$request,$data): int {
             app(\App\Domain\Reservations\ReadinessWriteGuard::class)->lockHotel($hotel);
+            if (!empty($data['roomQuickRequest'])) {
+                $tasks = $this->scoped($hotel)->where('t.room_id', $data['roomId']);
+                if ((clone $tasks)->whereIn('t.status', ['todo', 'in_progress'])->exists()
+                    || ($data['type'] === 'checkout_clean' && $this->pendingInspection(clone $tasks)->exists())) {
+                    throw ValidationException::withMessages(['roomId'=>['This room already has cleaning or final inspection work. Refresh and open the existing task.']]);
+                }
+            }
             $id=DB::table('housekeeping_tasks')->insertGetId([
                 'hotel_id'=>$hotel->id, 'room_id'=>$data['roomId'], 'type'=>$data['type'],
                 'status'=>'todo', 'assigned_to'=>$data['assignedTo']??null,
