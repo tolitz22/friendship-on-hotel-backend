@@ -30,7 +30,7 @@ jobs:
       - name: PHP syntax checks
         run: find app/Services/Finance app/Domain/Reservations database/migrations -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: Focused regression suite
-        run: php artisan test --filter='(BookingTax|FolioNight|TaxAwareAmendment|TaxDeltaFolioReader|TaxSummaryReport|TaxFinancialLifecycle|PhilippineTaxCalculator)'
+        run: php artisan test --filter='(BookingTax|FolioNight|TaxAwareAmendment|TaxDeltaFolioReader|TaxSummaryReport|TaxFinancialLifecycle|TaxAwareDispositionGuard|GroupRoomTaxSummary|PhilippineTaxCalculator)'
       - name: Full backend suite
         run: php artisan test
   migration:
