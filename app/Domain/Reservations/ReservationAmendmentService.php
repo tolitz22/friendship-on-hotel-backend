@@ -39,6 +39,13 @@ final class ReservationAmendmentService
 
             $priced = DB::table('reservation_folios')->where('hotel_id', $hotel->id)
                 ->where('reservation_record_id', $bookingId)->exists();
+            if ($priced) {
+                $taxAware = \Illuminate\Support\Facades\Schema::hasTable('folio_night_tax_charge_evidence')
+                    && DB::table('folio_night_tax_charge_evidence')->where('hotel_id', $hotel->id)
+                        ->where('reservation_record_id', $bookingId)->exists();
+                abort_if($taxAware || app(\App\Services\Finance\BookingTaxChargeActivation::class)->requested((int) $hotel->id),
+                    409, 'Tax-aware date amendments require a reviewed correction workflow that preserves original nightly tax evidence.');
+            }
             $pricedCommit = ! $preview && $priced;
             $revisionId = null;
             if ($pricedCommit && (!config('booking.priced_amendments_enabled', false)
