@@ -34,11 +34,11 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 | QA14-001 | Messaging/push/storage | P1 | Safe local doubles | Auth, ordering, retry and storage behavior pass | Not started | NOT STARTED | — | — |
 | QA15-001 | Desktop/mobile UX | P1 | Browser viewports | Critical workflows usable | Mock matrix passed and real cookie smoke passed. Live workflow viewport coverage pending. | IN PROGRESS | Playwright | QA-DEF-005 |
 | QA16-001 | Dual-engine concurrency/recovery | P0 | PostgreSQL/MySQL QA DBs | Real lock/race tests pass | Opt-in row-lock test passed on both engines. Full per-file suites and operation races pending. | IN PROGRESS | Local engines | QA-BLK-001 |
-| QA17-001 | Seven-day simulation | P0 | Persistent synthetic hotel | Seven legitimate closes/reconciliations | Not started | NOT STARTED | — | — |
+| QA17-001 | Seven-day simulation | P0 | Persistent synthetic hotel | Seven legitimate closes/reconciliations | Cashier and closing portion passed seven consecutive dates with independent variance journal checks. Remaining master scenarios are open. | IN PROGRESS | SevenBusinessDayClosingTest on SQLite | — |
 | QA18-001 | Local performance | P1 | Isolated workloads | Measurements recorded, no integrity loss | Not started | NOT STARTED | — | — |
 | QA19-001 | Final local regression | P0 | Earlier gates complete | All mandatory local gates pass | Not started | NOT STARTED | — | — |
 | QA20-001 | Deployed/external acceptance | P0 | Explicit authorization/access | External evidence collected | No deployment authorization; deliberately untouched | BLOCKED | Railway/Grafana/professional UAT | QA-BLK-002 |
 
 ## Status counts
 
-PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 12; NOT STARTED 7; N/A 0.
+PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 13; NOT STARTED 6; N/A 0.
