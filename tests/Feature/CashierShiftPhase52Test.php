@@ -208,12 +208,12 @@ it('still requires independent approval for a balanced front desk shift', functi
         ->assertJsonPath('data.reviewedBy', (string) $fx['manager']->id);
 });
 
-it('links an actual priced folio cash payment once and requires review before balanced reconciliation', function (): void {
+it('links an actual priced folio cash payment once and requires review before balanced reconciliation', function (string $cashierRole): void {
     $fx = cashier52Hotel();
     $hotel = $fx['hotel'];
     $base = '/api/v1/hotels/'.$hotel->id;
     $manager = $fx['manager'];
-    $cashier = $fx['cashier'];
+    $cashier = $cashierRole === 'admin' ? cashier52User($hotel, 'admin') : $fx['cashier'];
     Sanctum::actingAs($manager, ['hotel:read','hotel:write']);
     $rateId = $this->postJson($base.'/rate-plans', [
         'roomTypeId' => $fx['type']->id,
@@ -229,7 +229,7 @@ it('links an actual priced folio cash payment once and requires review before ba
         'checkOut' => now()->addDays(11)->toDateString(),
     ])->assertCreated()->json('data.id');
 
-    Sanctum::actingAs($cashier, ['hotel:read','booking:write']);
+    Sanctum::actingAs($cashier, $cashierRole === 'admin' ? ['hotel:read','hotel:write','booking:write'] : ['hotel:read','booking:write']);
     $shift = $this->postJson($base.'/cashier-shifts', ['openingFloatMinor' => 5000])
         ->assertCreated()->json('data.id');
     $endpoint = $base.'/cashier-shifts/'.$shift.'/bookings/'.$booking.'/cash-receipts';
@@ -251,7 +251,15 @@ it('links an actual priced folio cash payment once and requires review before ba
 
     $this->postJson($base.'/cashier-shifts/'.$shift.'/close', [
         'countedCashMinor' => 15000,
-    ])->assertOk()->assertJsonPath('data.varianceMinor', 0);
+    ])->assertOk()->assertJsonPath('data.varianceMinor', 0)
+        ->assertJsonPath('data.status', 'submitted')
+        ->assertJsonPath('data.unconfirmedReceiptCount', 1)
+        ->assertJsonPath('data.reviewedBy', null);
+    if ($cashierRole === 'admin') {
+        $this->postJson($base.'/cashier-shifts/'.$shift.'/reconcile', [
+            'decision' => 'reconcile', 'note' => 'Cannot self approve unreviewed receipts',
+        ])->assertForbidden();
+    }
 
     Sanctum::actingAs($manager, ['hotel:read','hotel:write']);
     $this->postJson($base.'/cashier-shifts/'.$shift.'/reconcile', [
@@ -270,7 +278,7 @@ it('links an actual priced folio cash payment once and requires review before ba
     expect(DB::table('cashier_shift_events')->where('shift_id', $shift)
         ->orderBy('id')->pluck('event')->all())
         ->toBe(['opened','cash_received','submitted','reconciled']);
-});
+ })->with(['front desk cashier' => 'front_desk', 'admin cashier' => 'admin']);
 
 it('shows only the signed-in cashier\'s open shift even when a manager can list every employee', function (): void {
     $fx = cashier52Hotel();
