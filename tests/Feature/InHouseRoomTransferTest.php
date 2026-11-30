@@ -31,7 +31,7 @@ it('transfers an in-house booking only to a ready same-category room and preserv
     $this->travelTo(new DateTimeImmutable('2026-12-11T09:00:00+08:00'));
     $this->postJson($path.'/transfer-room',$payload)->assertStatus(409);
     app(\App\Domain\Reservations\RoomReadinessService::class)->inspect($hotel, (int) $b->id, (int) $admin->id,
-        ['cleaningVerified' => true,'safetyVerified' => true,'amenitiesVerified' => true,'inspectorNote' => 'Ready for room transfer']);
+        ['cleaningVerified' => true,'safetyVerified' => true,'amenitiesVerified' => true,'note' => 'Ready for room transfer']);
     $before = DB::table('reservation_folios')->where('hotel_id',$hotel->id)->get()->all();
     $task = $this->postJson($path.'/transfer-room',$payload)->assertOk()
         ->assertJsonPath('data.roomId',(string) $b->id)->json('data.housekeepingTaskId');
