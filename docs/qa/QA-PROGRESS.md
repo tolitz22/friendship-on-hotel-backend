@@ -40,6 +40,12 @@
 | Isolated full engine suites | IN PROGRESS. The initial shared-schema runs failed where minimal-schema tests tried to drop migrated tables with dependents, then cascaded. PostgreSQL follows the per-file wipe and test pattern in `scripts/run-isolated-db-tests.sh`. MySQL runs the migrated tests together and the nine schema-changing files individually to avoid remigrating for each normal file. |
 | Targeted backend operational regressions | PASS, 46 tests and 579 assertions covering cashier variance, early check-in guard, transfer, cash checkout, financial diagnostics and cookie authorization. |
 | Local fixture onboarding and booking | PASS for catalogue setup, business date initialization, and first future priced reservation. Both the API and independent PostgreSQL count/subtotal agree. Remaining QA-03 and QA-04 scenarios are open. |
+| SQLite baseline rerun after the initial seven-day test | PASS, 756 passed and 7,433 assertions. One opt-in skip and one Windows symlink warning. The expanded seven-day test passed separately with 179 assertions. |
+| Local real mobile cashier | PASS for the 390px balanced drawer flow on frontend `3762dfd`. Browser and PostgreSQL agreed on 51,234 centavos and zero variance. |
+| Existing race matrix | PASS, all 28 repository race commands completed on each of PostgreSQL 16.11 and MySQL 8.4.13. See [database concurrency evidence](QA-DATABASE-CONCURRENCY.md) for scope. |
+| MySQL compatibility baseline | PASS, 755 tests and 7,306 assertions, one separately exercised opt-in skip, and one Windows symlink warning. The migrated group and all nine isolated files returned exit 0. This baseline began before the seven-day test was added. |
+| Settlement-enabled engine suite | PASS on both engines, 10 tests and 59 assertions per engine under `FINANCE_ENABLE_VERIFIED_SETTLEMENT=true`. |
+| Real browser six-width layout | PASS for Front Desk, Guest Billing, Cashier Shifts and Daily Closing at 360, 390, 430, 768, 1024 and 1440px on frontend `3580a09`. |
 
 ## Isolation and safety
 
