@@ -173,3 +173,30 @@ it('cannot use an early-arrival approval to displace a preceding guest in the sa
         ->toBe('pending');
     expect(DB::table('reservation_early_check_ins')->count())->toBe(0);
 });
+
+
+it('blocks day-early approval for a priced booking until the added night is priced through a reviewed amendment', function (): void {
+    $fx = earlyArrivalFixture();
+    $today = now('Asia/Manila')->toDateString();
+    $tomorrow = now('Asia/Manila')->addDay()->toDateString();
+    Sanctum::actingAs($fx['manager'], ['hotel:read', 'hotel:write']);
+    $rate = $this->postJson($fx['base'].'/rate-plans', [
+        'roomTypeId' => $fx['type']->id, 'name' => 'Early arrival rate', 'nightlyMinor' => 112000,
+    ])->assertCreated()->json('data.id');
+    $booking = $this->postJson($fx['base'].'/bookings', [
+        'idempotencyKey' => 'ea-priced-'.uniqid(), 'guestId' => $fx['guest']->id,
+        'roomTypeId' => $fx['type']->id, 'ratePlanId' => $rate,
+        'checkIn' => $tomorrow, 'checkOut' => now('Asia/Manila')->addDays(3)->toDateString(),
+    ])->assertCreated()->json('data.id');
+    $this->patchJson($fx['base'].'/bookings/'.$booking.'/assign-room', [
+        'roomId' => $fx['room']->id,
+    ])->assertOk();
+    Sanctum::actingAs($fx['reception'], ['hotel:read','booking:write']);
+    $this->postJson($fx['base'].'/bookings/'.$booking.'/approval-requests', [
+        'idempotencyKey' => 'ea-priced-request-'.uniqid(), 'action' => 'early_check_in',
+        'reason' => 'Guest arrived a day before the priced stay.',
+    ])->assertStatus(409);
+    $this->assertDatabaseHas('reservation_records', ['id' => $booking, 'check_in' => $tomorrow, 'lifecycle_state' => 'confirmed']);
+    $this->assertDatabaseMissing('reservation_early_check_ins', ['reservation_record_id' => $booking]);
+    $this->assertDatabaseMissing('manager_approval_requests', ['reservation_record_id' => $booking, 'action' => 'early_check_in']);
+});

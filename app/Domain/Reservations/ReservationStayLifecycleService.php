@@ -53,6 +53,10 @@ final class ReservationStayLifecycleService
             $early = $operation === 'check_in' && $hotelDate < $record->check_in;
             $earlyApproval = null;
             if ($early) {
+                if (DB::table('reservation_folios')->where('hotel_id', $hotel->id)
+                    ->where('reservation_record_id', $bookingId)->exists()) {
+                    throw new HttpException(409, 'Review and save a priced stay amendment for the extra night before checking in.');
+                }
                 // Only the manager approval service can supply this ID.
                 // Public check-in always calls transition without an approval.
                 if ($earlyApprovalId === null

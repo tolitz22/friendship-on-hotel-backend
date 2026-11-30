@@ -294,6 +294,8 @@ Route::prefix('v1')->group(function (): void {
             Route::post('/cashier-shifts', [CashierShiftController::class, 'open'])->middleware('hotel.permission:cashier.write')->middleware('throttle:20,1');
             Route::post('/cashier-shifts/{shift}/bookings/{booking}/cash-receipts', [CashierShiftController::class, 'receive'])
                 ->whereNumber('shift')->whereNumber('booking')->middleware('hotel.permission:cashier.write')->middleware('throttle:30,1');
+            Route::post('/cashier-shifts/{shift}/recount', [CashierShiftController::class, 'recount'])
+                ->whereNumber('shift')->middleware('hotel.permission:cashier.write')->middleware('throttle:20,1');
             Route::post('/cashier-shifts/{shift}/close', [CashierShiftController::class, 'close'])
                 ->whereNumber('shift')->middleware('hotel.permission:cashier.write')->middleware('throttle:20,1');
 
@@ -384,6 +386,8 @@ Route::prefix('v1')->group(function (): void {
                     ->middleware('throttle:30,1');
                 Route::post('/occupancy-verifications/{verification}/review', [OccupancyVerificationController::class, 'review'])
                     ->whereNumber('verification')->middleware('throttle:20,1');
+                Route::post('/cashier-shifts/{shift}/approve-recount', [CashierShiftController::class, 'approveRecount'])
+                    ->whereNumber('shift')->middleware('throttle:20,1');
                 Route::post('/cashier-shifts/{shift}/reconcile', [CashierShiftController::class, 'reconcile'])
                     ->whereNumber('shift')->middleware('throttle:20,1');
                 Route::post('/approval-requests/{approval}/review', [ManagerApprovalController::class, 'review'])

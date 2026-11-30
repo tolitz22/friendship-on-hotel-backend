@@ -241,6 +241,7 @@ final class CashierShiftService
             'expensePayoutCount' => $calc['expensePayoutCount'],
             'receiptCount' => $calc['receiptCount'],
             'unconfirmedReceiptCount' => $calc['unconfirmedReceiptCount'],
+            ...($shift->status === 'flagged' ? ['latestRecount' => $this->latestRecount($hotel, (int) $shift->id)] : []),
             'closingNote' => $shift->closing_note, 'managerNote' => $shift->manager_note,
             'reviewedBy' => $shift->reviewed_by === null ? null : (string) $shift->reviewed_by,
             'openedAt' => $shift->opened_at, 'submittedAt' => $shift->submitted_at,
@@ -467,6 +468,68 @@ final class CashierShiftService
                     'automatic' => true, 'independentReview' => false,
                 ]);
             }
+            return $this->present($hotel, $this->shift($hotel, $id), true);
+        }, 3);
+    }
+
+
+    private function latestRecount(Hotel $hotel, int $id): ?array
+    {
+        $row = DB::table('cashier_shift_events')->where('hotel_id', $hotel->id)
+            ->where('shift_id', $id)->where('event', 'recount_submitted')->orderByDesc('id')->first();
+        if ($row === null) return null;
+        $details = json_decode($row->details, true, 512, JSON_THROW_ON_ERROR);
+        return ['id' => (string) $row->id, 'actorId' => (string) $row->actor_id,
+            'countedCashMinor' => (int) $details['countedCashMinor'],
+            'evidenceReference' => $details['evidenceReference'], 'note' => $details['note']];
+    }
+
+    public function submitRecount(Hotel $hotel, int $actor, int $id, int $count, string $evidence, string $note): array
+    {
+        return DB::transaction(function () use ($hotel, $actor, $id, $count, $evidence, $note): array {
+            $this->lockHotel($hotel);
+            $shift = $this->shift($hotel, $id, true);
+            abort_unless((int) $shift->cashier_id === $actor, 403);
+            abort_unless($shift->status === 'flagged', 409, 'Only flagged shifts accept a recount.');
+            $this->event($hotel, $id, $actor, 'recount_submitted', [
+                'countedCashMinor' => $count, 'evidenceReference' => trim($evidence), 'note' => trim($note),
+                'originalCountedCashMinor' => (int) $shift->counted_cash_minor,
+                'originalVarianceMinor' => (int) $shift->variance_minor,
+            ]);
+            return $this->present($hotel, $shift, true);
+        }, 3);
+    }
+
+    public function approveRecount(Hotel $hotel, int $actor, int $id, string $recountId, string $note): array
+    {
+        return DB::transaction(function () use ($hotel, $actor, $id, $recountId, $note): array {
+            $this->lockHotel($hotel);
+            abort_unless(DB::table('hotel_memberships')->where('hotel_id', $hotel->id)
+                ->where('user_id', $actor)->where('role', 'admin')->where('is_active', true)->exists(), 403);
+            $shift = $this->shift($hotel, $id, true);
+            abort_if((int) $shift->cashier_id === $actor, 403, 'A cashier cannot approve their own recount.');
+            abort_unless($shift->status === 'flagged', 409, 'Shift is not flagged.');
+            $recount = $this->latestRecount($hotel, $id);
+            abort_unless($recount !== null && $recount['id'] === $recountId, 409, 'Recount changed. Reload the latest evidence.');
+            $calc = $this->expected($hotel, $shift);
+            $expected = $calc['expectedCashMinor'];
+            abort_if($expected < 0 || $expected !== (int) $shift->expected_cash_minor
+                || $recount['countedCashMinor'] !== $expected || $calc['unconfirmedReceiptCount'] > 0
+                || $calc['unreviewedExpenseCashReturnCount'] > 0, 409,
+                'A genuine variance, changed cash movements or unresolved evidence needs a separate financial disposition.');
+            DB::table('cashier_shifts')->where('hotel_id', $hotel->id)->where('id', $id)->update([
+                'status' => 'reconciled', 'counted_cash_minor' => $recount['countedCashMinor'],
+                'variance_minor' => 0, 'reviewed_by' => $actor, 'manager_note' => trim($note),
+                'reconciled_at' => now(), 'updated_at' => now(),
+            ]);
+            $this->event($hotel, $id, $actor, 'reconciled', [
+                'note' => trim($note), 'varianceMinor' => 0, 'independentReview' => true,
+                'resolution' => 'verified_recount', 'recountId' => $recountId,
+                'originalCountedCashMinor' => (int) $shift->counted_cash_minor,
+                'originalVarianceMinor' => (int) $shift->variance_minor,
+                'originalManagerNote' => $shift->manager_note, 'countedCashMinor' => $recount['countedCashMinor'],
+                'evidenceReference' => $recount['evidenceReference'],
+            ]);
             return $this->present($hotel, $this->shift($hotel, $id), true);
         }, 3);
     }

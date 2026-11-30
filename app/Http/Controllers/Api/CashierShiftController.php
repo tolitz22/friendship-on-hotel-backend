@@ -87,6 +87,28 @@ final class CashierShiftController
             (int) $shift, $data['decision'], $data['note'])]);
     }
 
+    public function recount(Request $request, Hotel $hotel, string $shift, CashierShiftService $service): JsonResponse
+    {
+        $data = $request->validate([
+            'countedCashMinor' => ['required','integer','min:0','max:100000000000'],
+            'evidenceReference' => ['required','string','min:3','max:120','regex:/\\S/u'],
+            'note' => ['required','string','min:10','max:1000','regex:/\\S/u'],
+        ]);
+        return response()->json(['data' => $service->submitRecount($hotel, (int) $request->user()->id,
+            (int) $shift, (int) $data['countedCashMinor'], $data['evidenceReference'], $data['note'])]);
+    }
+
+    public function approveRecount(Request $request, Hotel $hotel, string $shift, CashierShiftService $service): JsonResponse
+    {
+        abort_unless($this->manager($request, $hotel), 403);
+        $data = $request->validate([
+            'recountId' => ['required','string','regex:/^[1-9][0-9]*$/'],
+            'note' => ['required','string','min:10','max:1000','regex:/\\S/u'],
+        ]);
+        return response()->json(['data' => $service->approveRecount($hotel, (int) $request->user()->id,
+            (int) $shift, $data['recountId'], $data['note'])]);
+    }
+
     private function manager(Request $request, Hotel $hotel): bool
     {
         return $request->user()->tokenCan('hotel:write')

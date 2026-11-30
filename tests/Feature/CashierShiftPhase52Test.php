@@ -312,3 +312,39 @@ it('shows only the signed-in cashier\'s open shift even when a manager can list 
     Sanctum::actingAs($housekeeper, ['hotel:read']);
     $this->getJson($base.'/cashier-shifts/current')->assertForbidden();
 });
+
+
+it('resolves a flagged drawer only after a balanced recount and independent approval', function (): void {
+    $fx = cashier52Hotel();
+    $hotel = $fx['hotel'];
+    $base = '/api/v1/hotels/'.$hotel->id.'/cashier-shifts';
+    Sanctum::actingAs($fx['manager'], ['hotel:read','hotel:write']);
+    $shift = $this->postJson($base, ['openingFloatMinor' => 50000])->assertCreated()->json('data.id');
+    $path = $base.'/'.$shift;
+    $this->postJson($path.'/close', ['countedCashMinor' => 47500])->assertOk()->assertJsonPath('data.status', 'submitted');
+    $reviewer = cashier52User($hotel, 'admin');
+    Sanctum::actingAs($reviewer, ['hotel:read','hotel:write']);
+    $this->postJson($path.'/reconcile', ['decision' => 'flag', 'note' => 'Investigate shortage'])->assertOk();
+    $input = ['countedCashMinor' => 47500, 'evidenceReference' => 'COUNT-01', 'note' => 'Recounted physical drawer'];
+    $this->postJson($path.'/recount', $input)->assertForbidden();
+    Sanctum::actingAs($fx['manager'], ['hotel:read','hotel:write']);
+    $first = $this->postJson($path.'/recount', $input)->assertOk()->json('data.latestRecount.id');
+    $this->postJson($path.'/approve-recount', ['recountId' => $first, 'note' => 'Reviewed drawer evidence'])->assertForbidden();
+    Sanctum::actingAs($reviewer, ['hotel:read','hotel:write']);
+    $this->postJson($path.'/approve-recount', ['recountId' => $first, 'note' => 'Reviewed drawer evidence'])->assertStatus(409);
+    Sanctum::actingAs($fx['manager'], ['hotel:read','hotel:write']);
+    $second = $this->postJson($path.'/recount', array_replace($input, ['countedCashMinor' => 50000,
+        'evidenceReference' => 'COUNT-02', 'note' => 'Found omitted cash envelope']))->assertOk()
+        ->assertJsonPath('data.countedCashMinor', 47500)->assertJsonPath('data.varianceMinor', -2500)
+        ->json('data.latestRecount.id');
+    Sanctum::actingAs($reviewer, ['hotel:read','hotel:write']);
+    $this->postJson($path.'/approve-recount', ['recountId' => $first, 'note' => 'Stale evidence review'])->assertStatus(409);
+    $this->postJson($path.'/approve-recount', ['recountId' => $second, 'note' => 'Independently counted and verified envelope'])
+        ->assertOk()->assertJsonPath('data.status', 'reconciled')->assertJsonPath('data.varianceMinor', 0);
+    $this->postJson($path.'/approve-recount', ['recountId' => $second, 'note' => 'Duplicate approval'])->assertStatus(409);
+    $events = DB::table('cashier_shift_events')->where('shift_id', $shift)->orderBy('id')->get();
+    expect($events->pluck('event')->all())->toBe(['opened','submitted','flagged','recount_submitted','recount_submitted','reconciled']);
+    $details = json_decode($events->last()->details, true, 512, JSON_THROW_ON_ERROR);
+    expect($details['originalCountedCashMinor'])->toBe(47500)->and($details['originalVarianceMinor'])->toBe(-2500)
+        ->and($details['resolution'])->toBe('verified_recount');
+});

@@ -92,6 +92,10 @@ final class ManagerApprovalService
                 throw new HttpException(409, 'Priced reservations require a separate finance-approved workflow.');
             }
             if ($action === 'early_check_in') {
+                if (DB::table('reservation_folios')->where('hotel_id', $hotel->id)
+                    ->where('reservation_record_id', $bookingId)->exists()) {
+                    throw new HttpException(409, 'Review and save a priced stay amendment for the extra night before checking in.');
+                }
                 $today = now($hotel->timezone ?: 'Asia/Manila')->toDateString();
                 $arrival = \Carbon\CarbonImmutable::parse($booking->check_in, $hotel->timezone ?: 'Asia/Manila');
                 if ($arrival->subDay()->toDateString() !== $today) {
