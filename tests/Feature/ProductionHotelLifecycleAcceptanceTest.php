@@ -10,7 +10,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
-it('completes a priced stay with independent bank evidence, earned revenue, settlement and room turnover', function (): void {
+it('completes a priced stay with independent bank evidence, earned revenue, settlement and room turnover', function (bool $signAfterDeparture): void {
     $this->travelTo(new DateTimeImmutable('2026-11-17T12:00:00+08:00'));
     config()->set([
         'financial_accounting.enable_verified_settlement' => true,
@@ -93,8 +93,13 @@ it('completes a priced stay with independent bank evidence, earned revenue, sett
     $this->travelTo(new DateTimeImmutable('2026-11-18T12:00:00+08:00'));
     $this->getJson($path.'/settlement-statement')->assertOk()->assertJsonPath('data.remainingMinor', 0)
         ->assertJsonPath('data.canSignOff', true);
-    $this->postJson($path.'/settlement-signoff', ['acknowledged' => true])->assertOk();
+    if (!$signAfterDeparture) {
+        $this->postJson($path.'/settlement-signoff', ['acknowledged' => true])->assertOk();
+    }
     $this->postJson($path.'/check-out')->assertOk()->assertJsonPath('data.status', 'checked_out');
+    if ($signAfterDeparture) {
+        $this->postJson($path.'/settlement-signoff', ['acknowledged' => true])->assertOk();
+    }
     $this->postJson($path.'/check-out')->assertStatus(409);
     $this->getJson($path.'/settlement-statement')->assertOk()->assertJsonPath('data.signedSnapshotIntegrity', true);
     $inventory = $base.'/room-inventory-status?room_ids='.$room->id;
@@ -112,4 +117,4 @@ it('completes a priced stay with independent bank evidence, earned revenue, sett
     $this->assertDatabaseCount('reservation_turnover_links', 1);
     $report = app(\App\Services\Finance\FinancialIntegrityDiagnostics::class)->report($hotel);
     expect($report['integrityValid'])->toBeTrue();
-});
+})->with(['sign before checkout' => [false], 'sign after checkout' => [true]]);

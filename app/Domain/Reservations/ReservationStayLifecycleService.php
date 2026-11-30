@@ -43,6 +43,7 @@ final class ReservationStayLifecycleService
             // Default front-desk policy: no advance check-in and no
             // premature checkout (early departures need an amendment workflow).
             $hotelDate = now($hotel->timezone ?: 'Asia/Manila')->toDateString();
+            $scheduledDeparture = \Carbon\CarbonImmutable::parse($record->check_out)->toDateString();
             $departure = $confirmedDepartureAt === null ? null : \Carbon\CarbonImmutable::createFromFormat(
                 '!Y-m-d\TH:i', $confirmedDepartureAt, $hotel->timezone ?: 'Asia/Manila'
             );
@@ -68,10 +69,10 @@ final class ReservationStayLifecycleService
                     throw new HttpException(409, 'Early check-in manager approval is invalid or expired.');
                 }
             }
-            if ($operation === 'check_in' && $hotelDate >= $record->check_out) {
+            if ($operation === 'check_in' && $hotelDate >= $scheduledDeparture) {
                 throw new HttpException(409, 'The stay has already reached its departure date.');
             }
-            $earlyDeparture = $operation === 'check_out' && $hotelDate < $record->check_out;
+            $earlyDeparture = $operation === 'check_out' && $hotelDate < $scheduledDeparture;
             if ($earlyDeparture) {
                 // Normal checkout never bypasses stay dates; only the independent
                 // manager-review transaction may authorize this specific exception.

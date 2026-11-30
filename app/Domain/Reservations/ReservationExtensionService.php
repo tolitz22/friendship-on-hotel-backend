@@ -140,8 +140,7 @@ final class ReservationExtensionService
                     $activation->record((int) $hotel->id, $bookingId, (int) $folio->id, (int) $entryId, $taxNight, $input['taxReviewToken']);
                 }
             }
-            $booking->check_out = $stay->departure;
-            $booking->save();
+            $hotel->reservationRecords()->whereKey($bookingId)->update(['check_out' => $stay->departure]);
             DB::table('reservation_date_amendments')->insert([
                 ...$timestamps, 'hotel_id' => $hotel->id, 'reservation_record_id' => $bookingId,
                 'actor_id' => $actor, 'old_check_in' => $booking->check_in->toDateString(),

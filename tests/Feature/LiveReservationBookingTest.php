@@ -201,6 +201,7 @@ it('quotes and extends a checked-in stay once and preserves its prior room night
     $this->postJson($url, $input + ['expectedNightlyMinor' => 250000])->assertStatus(409);
     expect(DB::table('folio_entries')->where('hotel_id', $hotel->id)->count())->toBe(3);
     expect(DB::table('reservation_records')->where('id', $id)->value('lifecycle_state'))->toBe('checked_in');
+    expect(DB::table('reservation_records')->where('id', $id)->value('check_out'))->toBe($newDeparture);
 });
 
 it('shows actionable hotel notifications and moves due checkouts to overdue at noon', function (): void {

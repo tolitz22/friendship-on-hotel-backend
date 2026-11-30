@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Reservations;
 
 use App\Models\Hotel;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
@@ -262,10 +263,12 @@ final class FolioSettlementService
                 return ['id' => (string) $existing->id, 'replayed' => true];
             }
             $statement = $this->statement($hotel, $bookingId);
-            if ($statement['status'] !== 'checked_in'
-                || now($hotel->timezone ?: 'Asia/Manila')->toDateString() < $statement['checkOut']) {
+            $stayCanClose = $statement['status'] === 'checked_out'
+                || ($statement['status'] === 'checked_in'
+                    && now($hotel->timezone ?: 'Asia/Manila')->toDateString() >= $statement['checkOut']);
+            if (!$stayCanClose) {
                 throw ValidationException::withMessages([
-                    'booking' => 'A registered in-house guest at or after scheduled departure is required for checkout sign-off.',
+                    'booking' => 'Sign the folio after checkout or once the in-house guest reaches their scheduled departure date.',
                 ]);
             }
             if (!$statement['canSignOff']) {
@@ -542,7 +545,8 @@ final class FolioSettlementService
             'bookingId' => (string) $bookingId,
             'folioId' => (string) $folio->id,
             'reservationReference' => $booking->reference,
-            'checkIn' => $booking->check_in, 'checkOut' => $booking->check_out,
+            'checkIn' => CarbonImmutable::parse($booking->check_in)->toDateString(),
+            'checkOut' => CarbonImmutable::parse($booking->check_out)->toDateString(),
             'status' => $booking->lifecycle_state, 'currency' => $folio->currency,
             'charges' => $charges, 'adjustments' => $adjustments,
             'taxAllocations' => $taxAllocations,
