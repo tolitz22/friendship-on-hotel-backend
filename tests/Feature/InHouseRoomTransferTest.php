@@ -25,13 +25,14 @@ it('transfers an in-house booking only to a ready same-category room and preserv
         'roomTypeId' => $type->id,'checkIn' => '2026-12-10','checkOut' => '2026-12-13'])->assertCreated()->json('data.id');
     $path = $base.'/bookings/'.$booking;
     $this->patchJson($path.'/assign-room',['roomId' => $a->id])->assertOk();
-    $payload = ['fromRoomId' => $a->id,'roomId' => $b->id,'reason' => 'Guest reported an air conditioning issue'];
+    $payload = ['fromRoomId' => $a->id,'roomId' => $b->id,'reason' => 'Guest reported an air conditioning issue','guestMoved' => true];
     $this->postJson($path.'/transfer-room',$payload)->assertStatus(409);
     $this->postJson($path.'/check-in')->assertOk();
     $this->travelTo(new DateTimeImmutable('2026-12-11T09:00:00+08:00'));
     $this->postJson($path.'/transfer-room',$payload)->assertStatus(409);
     app(\App\Domain\Reservations\RoomReadinessService::class)->inspect($hotel, (int) $b->id, (int) $admin->id,
         ['cleaningVerified' => true,'safetyVerified' => true,'amenitiesVerified' => true,'note' => 'Ready for room transfer']);
+    $this->postJson($path.'/transfer-room', array_replace($payload, ['guestMoved' => false]))->assertUnprocessable();
     $before = DB::table('reservation_folios')->where('hotel_id',$hotel->id)->get()->all();
     $task = $this->postJson($path.'/transfer-room',$payload)->assertOk()
         ->assertJsonPath('data.roomId',(string) $b->id)->json('data.housekeepingTaskId');

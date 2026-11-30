@@ -157,6 +157,7 @@ final class RoomInventoryController
     {
         $data = $request->validate([
             'fromRoomId' => ['required','integer','min:1'],
+            'guestMoved' => ['required','accepted'],
             'roomId' => ['required','integer','min:1','different:fromRoomId'],
             'reason' => ['required','string','min:10','max:300','regex:/\\S/u'],
         ]);
