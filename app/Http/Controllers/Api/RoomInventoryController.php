@@ -153,6 +153,17 @@ final class RoomInventoryController
             (int) ($input['page'] ?? 1), (int) ($input['per_page'] ?? 24)));
     }
 
+    public function transfer(Request $request, Hotel $hotel, string $booking, RoomInventoryService $inventory): JsonResponse
+    {
+        $data = $request->validate([
+            'fromRoomId' => ['required','integer','min:1'],
+            'roomId' => ['required','integer','min:1','different:fromRoomId'],
+            'reason' => ['required','string','min:10','max:300','regex:/\\S/u'],
+        ]);
+        return response()->json(['data' => $inventory->transfer($hotel, (int) $request->user()->id,
+            (int) $booking, (int) $data['fromRoomId'], (int) $data['roomId'], $data['reason'])]);
+    }
+
     public function assign(Request $request, Hotel $hotel, string $booking, RoomInventoryService $inventory): JsonResponse
     {
         $data = $request->validate(['roomId' => ['required', 'integer', 'min:1']]);

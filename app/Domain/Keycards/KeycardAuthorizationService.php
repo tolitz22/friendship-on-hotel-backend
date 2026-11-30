@@ -274,7 +274,7 @@ final class KeycardAuthorizationService
      * Called from the reservation checkout transaction after the hotel lock is held.
      * This retires only mock records; no physical card is ever invalidated.
      */
-    public function revokeForCompletedStay(Hotel $hotel, int $bookingId, int $actor): int
+    public function revokeForCompletedStay(Hotel $hotel, int $bookingId, int $actor, string $reason = 'reservation_checkout'): int
     {
         $records = DB::table('keycard_authorizations')->where('hotel_id', $hotel->id)
             ->where('reservation_record_id', $bookingId)
@@ -286,11 +286,11 @@ final class KeycardAuthorizationService
             }
             DB::table('keycard_authorizations')->where('id', $record->id)->update([
                 'status' => 'revoked', 'revoked_by' => $actor,
-                'revocation_note' => 'Mock authorization retired automatically at reservation checkout.',
+                'revocation_note' => $reason === 'room_transfer' ? 'Mock authorization retired automatically at room transfer.' : 'Mock authorization retired automatically at reservation checkout.',
                 'revoked_at' => now(), 'updated_at' => now(),
             ]);
             $this->event($hotel, (int) $record->id, $actor, 'revoked', [
-                'reason' => 'reservation_checkout',
+                'reason' => $reason,
                 'bookingId' => (string) $bookingId,
                 'physicalCardRevoked' => false,
             ]);

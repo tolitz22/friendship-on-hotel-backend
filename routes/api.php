@@ -239,6 +239,8 @@ Route::prefix('v1')->group(function (): void {
                 ->middleware('hotel.permission:booking.create');
             Route::get('/bookings/{booking}/room-choices', [RoomInventoryController::class, 'assignmentOptions'])
                 ->whereNumber('booking')->middleware('hotel.permission:booking.assign_room');
+            Route::post('/bookings/{booking}/transfer-room', [RoomInventoryController::class, 'transfer'])
+                ->whereNumber('booking')->middleware('hotel.permission:booking.assign_room')->middleware('throttle:20,1');
             Route::patch('/bookings/{booking}/assign-room', [RoomInventoryController::class, 'assign'])
                 ->whereNumber('booking')->middleware('hotel.permission:booking.assign_room');
             Route::post('/bookings/{booking}/check-in', [ReservationBookingController::class, 'checkIn'])

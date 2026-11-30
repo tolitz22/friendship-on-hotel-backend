@@ -51,7 +51,12 @@ final class RoomCalendarController
                 ->where('gm.group_reservation_id', $input['group_id'])
                 ->whereNotNull('booking.assigned_room_id')
                 ->pluck('booking.assigned_room_id')->unique()->all();
-            $rooms->whereIn('rm.id', $assignedGroupRoomIds);
+            $previousRooms = DB::table('reservation_room_transfers as transfer')
+                ->join('group_reservation_members as member', function ($join): void {
+                    $join->on('member.reservation_record_id', '=', 'transfer.reservation_record_id')->on('member.hotel_id', '=', 'transfer.hotel_id');
+                })->where('transfer.hotel_id', $hotel->id)->where('member.group_reservation_id', $input['group_id'])
+                ->pluck('transfer.from_room_id')->all();
+            $rooms->whereIn('rm.id', array_unique(array_merge($assignedGroupRoomIds, $previousRooms)));
         }
         if (isset($input['floor'])) $rooms->where('rm.floor_number', $input['floor']);
         if (isset($input['room_type_id'])) $rooms->where('rm.room_type_id', $input['room_type_id']);
@@ -76,7 +81,11 @@ final class RoomCalendarController
                     ->on('grp.hotel_id', '=', 'gm.hotel_id');
             })
             ->where('rr.hotel_id', $hotel->id)
-            ->whereIn('rr.assigned_room_id', $roomIds)
+            ->where(function ($query) use ($hotel, $roomIds): void {
+                $query->whereIn('rr.assigned_room_id', $roomIds)->orWhereIn('rr.id',
+                    DB::table('reservation_room_transfers')->where('hotel_id', $hotel->id)
+                        ->whereIn('from_room_id', $roomIds)->select('reservation_record_id'));
+            })
             ->where('rr.check_in', '<', $input['end'])
             ->where('rr.check_out', '>', $input['start'])
             ->where(function ($q): void {
@@ -88,6 +97,30 @@ final class RoomCalendarController
                 'guest.first_name as guest_first_name', 'guest.last_name as guest_last_name',
                 'grp.id as group_id', 'grp.reference as group_reference', 'grp.name as group_name',
             ]) : collect();
+
+        $transfers = DB::table('reservation_room_transfers')->where('hotel_id', $hotel->id)
+            ->whereIn('reservation_record_id', $bookings->pluck('id')->all())->orderBy('id')->get()->groupBy('reservation_record_id');
+        $visibleRoomIds = array_map('strval', $roomIds);
+        $bookings = $bookings->flatMap(function ($booking) use ($transfers, $visibleRoomIds, $input) {
+            $segments = [];
+            $start = \Carbon\CarbonImmutable::parse($booking->check_in)->toDateString();
+            $end = \Carbon\CarbonImmutable::parse($booking->check_out)->toDateString();
+            foreach ($transfers->get($booking->id, collect()) as $move) {
+                $date = \Carbon\CarbonImmutable::parse($move->effective_date)->toDateString();
+                if ($date > $start) {
+                    $segment = clone $booking;
+                    $segment->assigned_room_id = $move->from_room_id;
+                    $segment->check_in = $start; $segment->check_out = min($date, $end);
+                    $segments[] = $segment;
+                }
+                $start = max($start, $date);
+            }
+            $last = clone $booking;
+            $last->check_in = $start; $last->check_out = $end;
+            $segments[] = $last;
+            return array_values(array_filter($segments, fn ($segment) => in_array((string) $segment->assigned_room_id, $visibleRoomIds, true)
+                && $segment->check_in < $segment->check_out && $segment->check_in < $input['end'] && $segment->check_out > $input['start']));
+        });
 
         $blocks = count($roomIds) ? DB::table('room_inventory_blocks')
             ->where('hotel_id', $hotel->id)->whereIn('room_id', $roomIds)
