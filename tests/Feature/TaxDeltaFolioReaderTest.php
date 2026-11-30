@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Domain\Reservations\ActiveFolioChargeReader;
 use App\Domain\Reservations\ActiveFolioEntryScope;
+use App\Domain\Reservations\FolioAccountingService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -122,5 +123,46 @@ final class TaxDeltaFolioReaderTest extends TestCase
         DB::table('folio_entries')->where('id', 12)->update(['amount_minor' => 270000]);
         $this->expectException(HttpException::class);
         (new ActiveFolioChargeReader())->amounts($folio);
+    }
+
+    public function test_batch_summaries_still_validate_effective_revised_charges(): void
+    {
+        Schema::create('reservation_folios', function (Blueprint $table): void {
+            $table->id();
+            $table->integer('hotel_id');
+            $table->integer('reservation_record_id');
+        });
+        Schema::create('folio_adjustments', function (Blueprint $table): void {
+            $table->integer('hotel_id');
+            $table->integer('folio_id');
+            $table->string('kind');
+            $table->integer('amount_minor');
+        });
+        Schema::create('folio_payment_records', function (Blueprint $table): void {
+            $table->integer('hotel_id');
+            $table->integer('folio_id');
+            $table->string('status');
+            $table->integer('amount_minor');
+        });
+        $revised = $this->fixture(true, true);
+        $unrevised = (object) ['id' => 5, 'hotel_id' => 2, 'reservation_record_id' => 6, 'currency' => 'PHP'];
+        DB::table('reservation_folios')->insert([(array) $revised, [
+            'id' => 5, 'hotel_id' => 2, 'reservation_record_id' => 6,
+        ]]);
+        $revised->currency = 'PHP';
+        DB::table('folio_entries')->insert([
+            'hotel_id' => 2, 'folio_id' => 5, 'entry_type' => 'room_night',
+            'stay_date' => '2026-12-01', 'rate_plan_id' => 7, 'amount_minor' => 140000,
+        ]);
+
+        $accounting = new FolioAccountingService();
+        $folios = collect([$revised, $unrevised]);
+        $summaries = $accounting->summariesForHotel(2, $folios);
+        self::assertSame(580000, $summaries->get(4)['netRecordedChargesMinor']);
+        self::assertSame(140000, $summaries->get(5)['netRecordedChargesMinor']);
+
+        DB::table('reservation_pricing_revision_nights')->where('kind', 'reversal')->update(['amount_minor' => 1]);
+        $this->expectException(HttpException::class);
+        $accounting->summariesForHotel(2, $folios);
     }
 }

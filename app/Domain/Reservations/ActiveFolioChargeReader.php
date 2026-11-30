@@ -12,6 +12,31 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 /** Read effective folio amounts without rewriting original charge history. */
 final class ActiveFolioChargeReader
 {
+    /**
+     * A single statement excludes revised folios before reading the base
+     * entries. A caller must use amounts() for folios absent from the result.
+     */
+    public function unrevisedAmountsByFolio(int $hotelId, array $folioIds): Collection
+    {
+        $query = DB::table('reservation_folios as folio')
+            ->leftJoin('folio_entries as entry', function ($join): void {
+                $join->on('entry.folio_id', '=', 'folio.id')->on('entry.hotel_id', '=', 'folio.hotel_id');
+            })
+            ->where('folio.hotel_id', $hotelId)->whereIn('folio.id', $folioIds);
+        if (Schema::hasTable('reservation_pricing_revisions')) {
+            $query->whereNotExists(function ($revision): void {
+                $revision->selectRaw('1')->from('reservation_pricing_revisions as revision')
+                    ->whereColumn('revision.hotel_id', 'folio.hotel_id')
+                    ->whereColumn('revision.folio_id', 'folio.id')
+                    ->whereColumn('revision.reservation_record_id', 'folio.reservation_record_id');
+            });
+        }
+
+        return $query->get(['folio.id as folio_id', 'entry.amount_minor'])
+            ->groupBy('folio_id')
+            ->map(static fn (Collection $entries): Collection => $entries->whereNotNull('amount_minor'));
+    }
+
     public function amounts(object $folio): Collection
     {
         $base = DB::table('folio_entries')->where('hotel_id', $folio->hotel_id)

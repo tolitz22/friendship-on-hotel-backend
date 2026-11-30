@@ -86,14 +86,14 @@ final class FinanceFolioIndexController
                 ->distinct()->pluck('folio_id')->flip()
             : collect();
 
+        $summaries = $accounting->summariesForHotel($hotel->id, $rows->map(fn (object $row): object => (object) [
+            'id' => $row->folio_id, 'hotel_id' => $hotel->id,
+            'currency' => $row->currency, 'reservation_record_id' => $row->booking_id,
+        ]));
         $data = $rows->map(function (object $row) use (
-            $accounting, $signedFolioIds, $hotel, $signoffAvailable, $reviewStatusAvailable, $rejectedEvidence, $refunds
+            $summaries, $signedFolioIds, $signoffAvailable, $reviewStatusAvailable, $rejectedEvidence, $refunds
         ): array {
-            // Summary uses the same posted ledger data used by settlement.
-            $summary = $accounting->summaryFor((object) [
-                'id' => $row->folio_id, 'hotel_id' => $hotel->id,
-                'currency' => $row->currency, 'reservation_record_id' => $row->booking_id,
-            ]);
+            $summary = $summaries->get($row->folio_id);
             return [
                 'bookingId' => (string) $row->booking_id,
                 'folioId' => (string) $row->folio_id,

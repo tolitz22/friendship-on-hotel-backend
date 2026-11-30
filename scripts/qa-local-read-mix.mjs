@@ -1,12 +1,18 @@
 import {performance} from 'node:perf_hooks';
 
-const scale = process.argv[2] === '--scale';
-const root = scale ? 'http://127.0.0.1:8187/api/v1' : 'http://127.0.0.1:8186/api/v1';
+const mode = process.argv[2];
+if (mode && !['--scale', '--scale-pool'].includes(mode)) {
+    throw new Error('Use no flag, --scale, or --scale-pool.');
+}
+const scale = Boolean(mode);
+const ports = mode === '--scale-pool' ? [8187, 8188, 8189, 8190] : [scale ? 8187 : 8186];
+const servers = ports.map(port => 'http://127.0.0.1:' + port + '/api/v1');
+const root = servers[0];
 const requestsPerWorker = 20;
 
-async function request(path, options = {}) {
+async function request(path, options = {}, server = root) {
     const start = performance.now();
-    const response = await fetch(root + path, {
+    const response = await fetch(server + path, {
         redirect: 'error',
         signal: AbortSignal.timeout(10000),
         ...options,
@@ -62,9 +68,10 @@ async function sample(hotels, date) {
     const workers = Array.from({length: parallel}, async (_, worker) => {
         const samples = [];
         const hotel = '/hotels/' + hotels[worker % hotels.length].id;
+        const server = servers[worker % servers.length];
         for (let i = 0; i < requestsPerWorker; i++) {
             const [route, path] = routes[(i + worker) % routes.length];
-            const {status, duration} = await request(hotel + path, {headers});
+            const {status, duration} = await request(hotel + path, {headers}, server);
             samples.push({route, status, duration});
         }
 
@@ -76,7 +83,7 @@ async function sample(hotels, date) {
     const byRoute = Object.fromEntries(routes.map(([route]) => [
         route, summarize(samples.filter(sample => sample.route === route)),
     ]));
-    console.log(JSON.stringify({hotels: hotels.length, parallel, requestsPerWorker, wallMs, totals, byRoute}, null, 2));
+    console.log(JSON.stringify({hotels: hotels.length, servers: servers.length, parallel, requestsPerWorker, wallMs, totals, byRoute}, null, 2));
     if (totals.non200) process.exitCode = 1;
 }
 
@@ -89,6 +96,13 @@ try {
     if (property.status !== 200 || JSON.stringify(hotels.map(hotel => hotel.name)) !== JSON.stringify(expected)
         || !hotels.every(hotel => /^\d+$/.test(String(hotel.id)))) {
         throw new Error('Unexpected QA fixture properties.');
+    }
+    for (const server of servers.slice(1)) {
+        const peer = await request('/auth/me', {headers}, server);
+        const peerNames = (peer.body.data?.hotels ?? []).map(hotel => hotel.name).sort((a, b) => a.localeCompare(b));
+        if (peer.status !== 200 || JSON.stringify(peerNames) !== JSON.stringify(expected)) {
+            throw new Error('Unexpected QA fixture on ' + server);
+        }
     }
     const day = await request('/hotels/' + hotels[0].id + '/finance/business-day', {headers});
     const date = day.body.data?.businessDate;

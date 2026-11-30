@@ -32,3 +32,15 @@ The seeded database has 20 properties, 1,000 rooms, 2,000 reservations and 2,000
 The 5- and 20-hotel samples exceeded the proposed 750 ms p95. PostgreSQL was also running the isolated compatibility suite during the timing. A spot sample during the run showed 49.5 MiB PHP working set and 23% CPU and 265.6 MiB memory for the PostgreSQL container. Run a production-like multi-worker baseline and separate server processing and request queue timings before attributing this result to a route or SQL query. After the read matrix the database reported the same business row counts and folio total of 224,000,000 centavos, with zero remaining access tokens.
 
 All of these samples share one synthetic admin and the development server serializes request handling. Independent staff sessions, writes and worker activity, concurrency integrity checks, systematic resource sampling, and browser page-readiness timings remain open. The samples cannot establish deployed capacity or the release performance threshold.
+
+## Four local workers and Billing query batching
+
+Start three additional development servers on loopback ports 8188, 8189 and 8190 with the same application key and performance database. Run `node scripts/qa-local-read-mix.mjs --scale-pool`. The harness checks all four workers resolve the expected synthetic properties before distributing client lanes among them. Each worker still handles requests serially, and this setup uses direct client routing instead of a production gateway.
+
+| Active hotels | Requests per run | Overall p95 before | Overall p95 after | Billing p95 before | Billing p95 after |
+|---|---:|---:|---:|---:|---:|
+| 1 | 80 | 278 ms | 241 ms | 287 ms | 255 ms |
+| 5 | 100 | 374 ms | 216 ms | 495 ms | 179 ms |
+| 20 | 400 | 1,566 ms | 1,161 ms | 1,648 ms | 1,022 ms |
+
+Both runs returned 580 HTTP 200 responses. Timing varies with workstation activity. Regression tests confirm that unrevised Billing accounts use a fixed number of queries between one- and twenty-row pages, foreign amounts are excluded, and revised charges still pass the existing integrity checks. The measured improvement is consistent with removing repeated per-row reads. At 20 hotels the proposed p95 remains unmet. Daily Closing had p95 of 1,331 ms after the change.

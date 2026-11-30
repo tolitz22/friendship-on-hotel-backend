@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Reservations;
 
 use App\Models\Hotel;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -40,6 +41,36 @@ final class FolioAccountingService
         $payments = DB::table('folio_payment_records')->where('hotel_id', $folio->hotel_id)
             ->where('folio_id', $folio->id)->get(['status', 'amount_minor']);
 
+        return $this->summarize($folio, $entries, $adjustments, $payments);
+    }
+
+    /** @return Collection<int, array> */
+    public function summariesForHotel(int $hotelId, Collection $folios): Collection
+    {
+        if ($folios->isEmpty()) {
+            return collect();
+        }
+
+        $ids = $folios->pluck('id')->all();
+        $reader = app(ActiveFolioChargeReader::class);
+        $unrevised = $reader->unrevisedAmountsByFolio($hotelId, $ids);
+        $adjustments = DB::table('folio_adjustments')->where('hotel_id', $hotelId)->whereIn('folio_id', $ids)
+            ->get(['folio_id', 'kind', 'amount_minor'])->groupBy('folio_id');
+        $payments = DB::table('folio_payment_records')->where('hotel_id', $hotelId)->whereIn('folio_id', $ids)
+            ->get(['folio_id', 'status', 'amount_minor'])->groupBy('folio_id');
+
+        return $folios->mapWithKeys(function (object $folio) use ($hotelId, $unrevised, $adjustments, $payments, $reader): array {
+            abort_unless((int) $folio->hotel_id === $hotelId, 404);
+            $entries = $unrevised->get($folio->id) ?? $reader->amounts($folio);
+
+            return [$folio->id => $this->summarize(
+                $folio, $entries, $adjustments->get($folio->id, []), $payments->get($folio->id, []),
+            )];
+        });
+    }
+
+    private function summarize(object $folio, iterable $entries, iterable $adjustments, iterable $payments): array
+    {
         // Using PHP integer sums avoids database-specific coercion of large DECIMAL values.
         $roomSubtotal = 0;
         foreach ($entries as $entry) {

@@ -159,4 +159,44 @@ final class FinanceFolioIndexTest extends TestCase
         self::assertTrue($result['data'][0]['signed']);
         self::assertTrue($result['data'][0]['provisionalOnly']);
     }
+
+    public function test_unrevised_ledger_reads_do_not_grow_with_page_size(): void
+    {
+        for ($booking = 1; $booking <= 20; $booking++) {
+            $this->seedFolio(1, $booking, $booking + 100, 'QA-'.$booking);
+            DB::table('folio_entries')->insert([
+                'hotel_id' => 1, 'folio_id' => $booking + 100, 'amount_minor' => 10000,
+            ]);
+        }
+        DB::table('folio_entries')->insert(['hotel_id' => 2, 'folio_id' => 120, 'amount_minor' => 999999]);
+        DB::table('folio_adjustments')->insert([
+            ['hotel_id' => 1, 'folio_id' => 120, 'kind' => 'credit', 'amount_minor' => 1000],
+            ['hotel_id' => 2, 'folio_id' => 120, 'kind' => 'debit', 'amount_minor' => 999999],
+        ]);
+        DB::table('folio_payment_records')->insert([
+            ['hotel_id' => 1, 'folio_id' => 120, 'status' => 'staff_confirmed', 'amount_minor' => 5000],
+            ['hotel_id' => 1, 'folio_id' => 120, 'status' => 'pending_review', 'amount_minor' => 4000],
+            ['hotel_id' => 2, 'folio_id' => 120, 'status' => 'pending_review', 'amount_minor' => 999999],
+        ]);
+
+        DB::enableQueryLog();
+        try {
+            DB::flushQueryLog();
+            $this->index(1, ['per_page' => 1]);
+            $single = count(DB::getQueryLog());
+            DB::flushQueryLog();
+            $page = $this->index(1, ['per_page' => 20]);
+            self::assertSame($single, count(DB::getQueryLog()));
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+
+        self::assertCount(20, $page['data']);
+        self::assertSame('20', $page['data'][0]['bookingId']);
+        self::assertSame(9000, $page['data'][0]['netRecordedChargesMinor']);
+        self::assertSame(5000, $page['data'][0]['staffConfirmedPaymentsMinor']);
+        self::assertSame(4000, $page['data'][0]['pendingReviewPaymentsMinor']);
+        self::assertSame(10000, $page['data'][19]['netRecordedChargesMinor']);
+    }
 }

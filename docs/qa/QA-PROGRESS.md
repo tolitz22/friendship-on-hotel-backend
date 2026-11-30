@@ -37,7 +37,7 @@
 | `npm run test:e2e:staging -- local-cookie-session` | PASS on 2026-12-01, one desktop Chromium case against real local Laravel/PostgreSQL. CSRF 204, login and restored profile 200, unrelated property 404, post-logout profile 401. Observed no sign-in render during refresh. |
 | `php artisan migrate` | PASS on both verified loopback QA engines. |
 | `FINANCE_REAL_DB_LOCK_TESTS=1 php artisan test tests/Feature/FinancialRealDatabaseConcurrencyTest.php` | PASS on each engine, one test and two assertions per engine. Broader operation races remain open. |
-| Isolated full engine suites | IN PROGRESS. The initial shared-schema runs failed where minimal-schema tests tried to drop migrated tables with dependents, then cascaded. PostgreSQL follows the per-file wipe and test pattern in `scripts/run-isolated-db-tests.sh`. MySQL runs the migrated tests together and the nine schema-changing files individually to avoid remigrating for each normal file. |
+| Isolated full engine baselines | PASS. The initial shared-schema runs failed where minimal-schema tests tried to drop migrated tables with dependents. PostgreSQL completed all 148 files with the per-file wipe pattern from `scripts/run-isolated-db-tests.sh`. MySQL ran the migrated tests together and the nine schema-changing files individually. Each baseline returned 755 passes and 7,306 assertions, one opt-in skip exercised separately, and one Windows symlink warning. Both baselines began before later QA additions. |
 | Targeted backend operational regressions | PASS, 46 tests and 579 assertions covering cashier variance, early check-in guard, transfer, cash checkout, financial diagnostics and cookie authorization. |
 | Local fixture onboarding and booking | PASS for catalogue setup, business date initialization, and first future priced reservation. Both the API and independent PostgreSQL count/subtotal agree. Remaining QA-03 and QA-04 scenarios are open. |
 | SQLite baseline rerun after the initial seven-day test | PASS, 756 passed and 7,433 assertions. One opt-in skip and one Windows symlink warning. The expanded seven-day test passed separately with 179 assertions. |
@@ -46,8 +46,9 @@
 | MySQL compatibility baseline | PASS, 755 tests and 7,306 assertions, one separately exercised opt-in skip, and one Windows symlink warning. The migrated group and all nine isolated files returned exit 0. This baseline began before the seven-day test was added. |
 | Settlement-enabled engine suite | PASS on both engines, 10 tests and 59 assertions per engine under `FINANCE_ENABLE_VERIFIED_SETTLEMENT=true`. |
 | Real browser six-width layout | PASS for Front Desk, Guest Billing, Cashier Shifts and Daily Closing at 360, 390, 430, 768, 1024 and 1440px on frontend `3580a09`. |
-| Expanded seven-day API walkthrough | PASS on SQLite, PostgreSQL and MySQL for 222 assertions. Includes completed turnover, a priced extension, a dated inventory restriction and transfer, and a second paid departure. The full scenario remains open. |
+| Expanded seven-day API walkthrough | PASS on SQLite, PostgreSQL and MySQL for 261 assertions. Adds partial group arrival and departure, and unpaid priced cancellation. The full scenario remains open. |
 | Local read performance | 580 requests with zero non-200 responses across 1, 5 and 20 active hotels. The 5- and 20-hotel p95 exceeded the proposed threshold on the single-worker development server. See [local performance](QA-LOCAL-PERFORMANCE.md). |
+| Four-worker Billing fix | PASS for 13 targeted tests and 41 assertions per test invocation and for the two real browser smoke cases. Four-worker overall p95 for 20 hotels improved from 1,566 ms to 1,161 ms. The proposed 750 ms remains unmet at that load. |
 
 ## Isolation and safety
 
@@ -59,4 +60,4 @@
 
 ## Next action
 
-Complete the PostgreSQL compatibility run, remaining operation-level races and real browser workflows. Extend the seven-day scenario and benchmark mixed traffic in a production-like worker setup. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. See [local browser setup](QA-LOCAL-BROWSER.md) for reproduction.
+Complete the remaining operation-level races and real browser workflows. Extend the seven-day scenario and benchmark mixed traffic. Profile the remaining Daily Closing latency. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. See [local browser setup](QA-LOCAL-BROWSER.md) for reproduction.
