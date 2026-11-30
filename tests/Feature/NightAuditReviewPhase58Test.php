@@ -145,3 +145,89 @@ it('rolls back setup against a closed next period and supports a month-end openi
     $this->assertDatabaseCount('financial_accounting_periods', 2);
     $this->getJson($clock)->assertOk()->assertJsonPath('data.nextBusinessDate', '2026-12-01');
 });
+
+it('blocks financial close when a drawer is submitted or flagged after a cleared audit', function (): void {
+    $this->travelTo(new DateTimeImmutable('2026-11-24T10:00:00+08:00'));
+    $fx = phase58Actors();
+    $hotelId = $fx['hotel']->id;
+    $base = '/api/v1/hotels/'.$hotelId;
+    $clock = $base.'/finance/business-day';
+    $date = '2026-11-23';
+    $close = ['businessDate' => $date, 'acknowledged' => true];
+
+    Sanctum::actingAs($fx['manager'], ['hotel:read', 'hotel:write']);
+    $this->postJson($clock.'/initialize', ['businessDate' => $date])->assertCreated();
+    $this->postJson($base.'/night-audit/review', [
+        'date' => $date, 'decision' => 'clear', 'acknowledged' => true,
+        'note' => 'Manager reconciled the drawer and reviewed the night audit.',
+    ])->assertCreated();
+    $this->getJson($clock)->assertOk()->assertJsonPath('data.canClose', true);
+
+    Sanctum::actingAs($fx['desk'], ['hotel:read', 'booking:write']);
+    $shift = $this->postJson($base.'/cashier-shifts', ['openingFloatMinor' => 50000])
+        ->assertCreated()->json('data.id');
+    $path = $base.'/cashier-shifts/'.$shift;
+    $this->postJson($path.'/close', ['countedCashMinor' => 47500])
+        ->assertOk()->assertJsonPath('data.status', 'submitted')
+        ->assertJsonPath('data.varianceMinor', -2500);
+
+    Sanctum::actingAs($fx['manager'], ['hotel:read', 'hotel:write']);
+    $this->postJson($clock.'/close', $close)->assertUnprocessable()->assertJsonValidationErrors('cashier_shifts');
+    $this->getJson($clock)->assertOk()->assertJsonPath('data.canClose', false);
+    $this->postJson($path.'/reconcile', ['decision' => 'flag', 'note' => 'Cash shortage needs investigation.'])
+        ->assertOk()->assertJsonPath('data.status', 'flagged');
+    $this->postJson($clock.'/close', $close)->assertUnprocessable()->assertJsonValidationErrors('cashier_shifts');
+    $this->getJson($clock)->assertOk()->assertJsonPath('data.canClose', false)
+        ->assertJsonPath('data.businessDate', $date)->assertJsonPath('data.version', 0);
+    $this->assertDatabaseCount('financial_day_closes', 0);
+});
+
+it('blocks financial close for new pending payment evidence and allows it after independent review', function (): void {
+    $this->travelTo(new DateTimeImmutable('2026-11-24T10:00:00+08:00'));
+    $fx = phase58Actors();
+    $hotel = $fx['hotel'];
+    $base = '/api/v1/hotels/'.$hotel->id;
+    $clock = $base.'/finance/business-day';
+    $date = '2026-11-23';
+    $close = ['businessDate' => $date, 'acknowledged' => true];
+    $reviewer = User::create([
+        'name' => 'Independent payment reviewer',
+        'email' => 'payment-reviewer@example.test',
+        'password' => 'Password123456!',
+    ]);
+    $reviewer->memberships()->create(['hotel_id' => $hotel->id, 'role' => 'admin', 'is_active' => true]);
+
+    Sanctum::actingAs($fx['manager'], ['hotel:read', 'hotel:write']);
+    $this->postJson($clock.'/initialize', ['businessDate' => $date])->assertCreated();
+    $this->postJson($base.'/night-audit/review', [
+        'date' => $date, 'decision' => 'clear', 'acknowledged' => true,
+        'note' => 'Manager reviewed the recorded evidence and cleared the audit.',
+    ])->assertCreated();
+
+    $type = $hotel->roomTypes()->create(['name' => 'Standard', 'max_occupancy' => 2]);
+    $hotel->rooms()->create(['room_type_id' => $type->id, 'number' => '401']);
+    $guest = $hotel->guests()->create(['first_name' => 'Advance', 'last_name' => 'Guest']);
+    $rate = $this->postJson($base.'/rate-plans', [
+        'roomTypeId' => $type->id, 'name' => 'Room rate', 'nightlyMinor' => 112000,
+    ])->assertCreated()->json('data.id');
+    $booking = $this->postJson($base.'/bookings', [
+        'idempotencyKey' => 'phase58-late-evidence-booking', 'guestId' => $guest->id,
+        'roomTypeId' => $type->id, 'ratePlanId' => $rate, 'checkIn' => '2026-11-25', 'checkOut' => '2026-11-26',
+    ])->assertCreated()->json('data.id');
+    $path = $base.'/bookings/'.$booking.'/payment-records';
+    $payment = $this->postJson($path, [
+        'requestKey' => 'phase58-late-evidence', 'method' => 'bank_transfer',
+        'reference' => 'ADVANCE-7482', 'amountMinor' => 112000,
+    ])->assertCreated()->assertJsonPath('data.status', 'pending_review')->json('data.id');
+
+    $this->getJson($clock)->assertOk()->assertJsonPath('data.canClose', false);
+    $this->postJson($clock.'/close', $close)->assertUnprocessable()->assertJsonValidationErrors('payment_evidence');
+    $this->assertDatabaseCount('financial_day_closes', 0);
+
+    Sanctum::actingAs($reviewer, ['hotel:read', 'hotel:write']);
+    $this->postJson($path.'/'.$payment.'/review', [
+        'decision' => 'confirm', 'note' => 'Independent reviewer matched the synthetic transfer.',
+    ])->assertOk();
+    $this->getJson($clock)->assertOk()->assertJsonPath('data.canClose', true);
+    $this->postJson($clock.'/close', $close)->assertOk()->assertJsonPath('data.nextBusinessDate', '2026-11-24');
+});

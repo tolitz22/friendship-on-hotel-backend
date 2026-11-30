@@ -12,12 +12,26 @@ use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 /**
- * Serializes day close with all journal postings on the per-hotel business clock.
- * This closes the financial journal day only; operational audit sign-off must
- * be added before this service is exposed to staff.
+ * Serializes day close with journal postings and cashier and payment writes.
  */
 final class FinancialBusinessDayCloseService
 {
+    /** @return array<string, string> */
+    public function pendingReviewBlockers(int $hotelId): array
+    {
+        $blockers = [];
+        if (DB::table('cashier_shifts')->where('hotel_id', $hotelId)
+            ->whereIn('status', ['submitted', 'flagged'])->exists()) {
+            $blockers['cashier_shifts'] = 'Resolve all submitted or flagged cashier shifts before closing this date.';
+        }
+        if (DB::table('folio_payment_records')->where('hotel_id', $hotelId)
+            ->where('status', 'pending_review')->exists()) {
+            $blockers['payment_evidence'] = 'Review pending payment evidence before closing this date.';
+        }
+
+        return $blockers;
+    }
+
     public function close(int $hotelId, string $expectedBusinessDate, int $actorId): array
     {
         if ($hotelId < 1 || $actorId < 1 || !$this->isValidDate($expectedBusinessDate)) {
@@ -25,10 +39,14 @@ final class FinancialBusinessDayCloseService
         }
 
         return DB::transaction(function () use ($hotelId, $expectedBusinessDate, $actorId): array {
-            // Serialize with cashier shift opening and count submission.
+            // Recheck current controls under the same hotel lock as cashier and payment writes.
             DB::table('hotels')->where('id', $hotelId)->lockForUpdate()->first();
             if (DB::table('cashier_shifts')->where('hotel_id', $hotelId)->where('status', 'open')->exists()) {
                 throw ValidationException::withMessages(['cashier_shifts' => 'Submit cash counts for all open cashier shifts before closing this date.']);
+            }
+            $blockers = $this->pendingReviewBlockers($hotelId);
+            if ($blockers !== []) {
+                throw ValidationException::withMessages($blockers);
             }
 
             $clock = DB::table('financial_business_clocks')

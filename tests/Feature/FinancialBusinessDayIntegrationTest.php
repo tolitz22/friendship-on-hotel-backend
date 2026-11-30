@@ -23,6 +23,8 @@ use Tests\TestCase;
  */
 final class FinancialBusinessDayIntegrationTest extends TestCase
 {
+    private bool $createdPaymentRecordsTable = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -38,6 +40,14 @@ final class FinancialBusinessDayIntegrationTest extends TestCase
                 $table->unsignedBigInteger('hotel_id');
                 $table->string('status');
             });
+        }
+        if (!Schema::hasTable('folio_payment_records')) {
+            Schema::create('folio_payment_records', function (Blueprint $table): void {
+                $table->id();
+                $table->unsignedBigInteger('hotel_id');
+                $table->string('status');
+            });
+            $this->createdPaymentRecordsTable = true;
         }
 
         // The finance integration contract creates its own minimal schema.
@@ -148,6 +158,9 @@ final class FinancialBusinessDayIntegrationTest extends TestCase
 
     protected function tearDown(): void
     {
+        if ($this->createdPaymentRecordsTable) {
+            Schema::dropIfExists('folio_payment_records');
+        }
         foreach (['financial_folio_night_assessments', 'financial_tax_policies', 'financial_room_revenue_recognitions', 'night_audit_reviews', 'financial_posting_lines', 'financial_posting_journals', 'financial_day_closes',
             'financial_accounting_periods', 'financial_business_clocks'] as $table) {
             Schema::dropIfExists($table);

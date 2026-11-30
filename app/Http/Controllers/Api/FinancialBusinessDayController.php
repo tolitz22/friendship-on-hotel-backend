@@ -41,6 +41,9 @@ final class FinancialBusinessDayController
         if ($openShiftIds->isNotEmpty()) {
             $blockers[] = 'Submit cash counts for all open cashier shifts before closing this date.';
         }
+        $blockers = array_merge($blockers, array_values(
+            app(FinancialBusinessDayCloseService::class)->pendingReviewBlockers((int) $hotel->id)
+        ));
         if ($clock->status !== 'open') {
             $blockers[] = 'Financial business clock is not open.';
         }
