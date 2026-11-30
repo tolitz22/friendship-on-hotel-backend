@@ -84,7 +84,14 @@ it('posts invoices and settles them once while preserving historical payable and
     $closed = $shifts->close($hotel, $admin->id, $shift, 300000, null);
     expect($closed['expectedCashMinor'])->toBe(300000)->and($closed['varianceMinor'])->toBe(0)
         ->and($closed['supplierPaymentTotalMinor'])->toBe(200000);
-    expect($shifts->reconcile($hotel, $reviewer->id, $shift, 'reconcile', 'Independent count checked')['status'])->toBe('reconciled');
+    expect($closed['status'])->toBe('reconciled')
+        ->and($closed['reviewedBy'])->toBe((string) $admin->id);
+    expect(fn () => $shifts->reconcile($hotel, $reviewer->id, $shift, 'reconcile', 'Duplicate review'))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class, 'Shift is not awaiting manager review.');
+    $this->assertDatabaseHas('cashier_shifts', [
+        'id' => $shift, 'hotel_id' => $hotel->id, 'status' => 'reconciled', 'reviewed_by' => $admin->id,
+    ]);
+    expect(DB::table('cashier_shift_events')->where('shift_id', $shift)->where('event', 'reconciled')->count())->toBe(1);
     $this->postJson($payPath, array_replace($payment, ['requestKey' => 'supplier-closed-drawer', 'evidenceReference' => 'CASH-66']))->assertStatus(409);
     $bank = ['requestKey' => 'supplier-bank-65', 'amountMinor' => 280000, 'paymentSource' => 'hotel_bank', 'evidenceReference' => 'BANK-65'];
     $this->postJson($payPath, $bank)->assertCreated()->assertJsonPath('data.paymentStatus', 'paid');

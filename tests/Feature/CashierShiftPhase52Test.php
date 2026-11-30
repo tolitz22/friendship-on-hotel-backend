@@ -119,25 +119,93 @@ it('requires independent manager review and flags shortages without mutating rec
         ->orderBy('id')->pluck('event')->all())->toBe(['opened','submitted','flagged']);
 });
 
-it('requires a different manager to reconcile even when the cashier has admin role', function (): void {
+it('automatically reconciles a balanced admin shift once and records that review was not independent', function (): void {
     $fx = cashier52Hotel();
     $hotel = $fx['hotel'];
     $base = '/api/v1/hotels/'.$hotel->id;
-    Sanctum::actingAs($fx['manager'], ['hotel:read','hotel:write']);
+    $admin = $fx['manager'];
+    Sanctum::actingAs($admin, ['hotel:read','hotel:write']);
     $shift = $this->postJson($base.'/cashier-shifts', ['openingFloatMinor' => 10000])
         ->assertCreated()->json('data.id');
     $this->postJson($base.'/cashier-shifts/'.$shift.'/close', [
         'countedCashMinor' => 10000,
-    ])->assertOk();
+    ])->assertOk()->assertJsonPath('data.status', 'reconciled')
+        ->assertJsonPath('data.expectedCashMinor', 10000)
+        ->assertJsonPath('data.countedCashMinor', 10000)
+        ->assertJsonPath('data.varianceMinor', 0)
+        ->assertJsonPath('data.reviewedBy', (string) $admin->id);
+    $this->assertDatabaseHas('cashier_shifts', [
+        'id' => $shift, 'hotel_id' => $hotel->id, 'status' => 'reconciled',
+        'reviewed_by' => $admin->id, 'variance_minor' => 0,
+    ]);
+    $this->postJson($base.'/cashier-shifts/'.$shift.'/close', [
+        'countedCashMinor' => 10000,
+    ])->assertStatus(409);
     $this->postJson($base.'/cashier-shifts/'.$shift.'/reconcile', [
-        'decision' => 'reconcile', 'note' => 'Self reconciliation blocked',
+        'decision' => 'reconcile', 'note' => 'Duplicate self review',
+    ])->assertStatus(409);
+    $manager2 = cashier52User($hotel, 'admin');
+    Sanctum::actingAs($manager2, ['hotel:read','hotel:write']);
+    $this->postJson($base.'/cashier-shifts/'.$shift.'/reconcile', [
+        'decision' => 'reconcile', 'note' => 'Duplicate independent review',
+    ])->assertStatus(409);
+    $events = DB::table('cashier_shift_events')->where('hotel_id', $hotel->id)
+        ->where('shift_id', $shift)->orderBy('id')->get();
+    expect($events->pluck('event')->all())->toBe(['opened','submitted','reconciled']);
+    $details = json_decode($events->last()->details, true, 512, JSON_THROW_ON_ERROR);
+    expect($details['automatic'])->toBeTrue()
+        ->and($details['independentReview'])->toBeFalse();
+    expect((int) $events->last()->actor_id)->toBe((int) $admin->id);
+});
+
+it('keeps an admin shift with a cash discrepancy submitted for independent investigation', function (int $count): void {
+    $fx = cashier52Hotel();
+    $hotel = $fx['hotel'];
+    $base = '/api/v1/hotels/'.$hotel->id;
+    $admin = $fx['manager'];
+    Sanctum::actingAs($admin, ['hotel:read','hotel:write']);
+    $shift = $this->postJson($base.'/cashier-shifts', ['openingFloatMinor' => 10000])
+        ->assertCreated()->json('data.id');
+    $this->postJson($base.'/cashier-shifts/'.$shift.'/close', [
+        'countedCashMinor' => $count,
+    ])->assertOk()->assertJsonPath('data.status', 'submitted')
+        ->assertJsonPath('data.varianceMinor', $count - 10000)
+        ->assertJsonPath('data.reviewedBy', null);
+    $this->postJson($base.'/cashier-shifts/'.$shift.'/reconcile', [
+        'decision' => 'flag', 'note' => 'Self review prohibited',
     ])->assertForbidden();
     $manager2 = cashier52User($hotel, 'admin');
     Sanctum::actingAs($manager2, ['hotel:read','hotel:write']);
     $this->postJson($base.'/cashier-shifts/'.$shift.'/reconcile', [
-        'decision' => 'reconcile', 'note' => 'Independently counted float.',
+        'decision' => 'reconcile', 'note' => 'Cannot approve a discrepancy',
+    ])->assertStatus(409);
+    $this->postJson($base.'/cashier-shifts/'.$shift.'/reconcile', [
+        'decision' => 'flag', 'note' => 'Investigate cash discrepancy',
+    ])->assertOk()->assertJsonPath('data.status', 'flagged')
+        ->assertJsonPath('data.reviewedBy', (string) $manager2->id)
+        ->assertJsonPath('data.varianceMinor', $count - 10000);
+    expect(DB::table('cashier_shift_events')->where('shift_id', $shift)
+        ->orderBy('id')->pluck('event')->all())->toBe(['opened','submitted','flagged']);
+})->with(['shortage' => 9500, 'overage' => 10500]);
+
+it('still requires independent approval for a balanced front desk shift', function (): void {
+    $fx = cashier52Hotel();
+    $base = '/api/v1/hotels/'.$fx['hotel']->id;
+    Sanctum::actingAs($fx['cashier'], ['hotel:read','booking:write']);
+    $shift = $this->postJson($base.'/cashier-shifts', ['openingFloatMinor' => 10000])
+        ->assertCreated()->json('data.id');
+    $this->postJson($base.'/cashier-shifts/'.$shift.'/close', [
+        'countedCashMinor' => 10000,
+    ])->assertOk()->assertJsonPath('data.status', 'submitted')
+        ->assertJsonPath('data.reviewedBy', null);
+    $this->postJson($base.'/cashier-shifts/'.$shift.'/reconcile', [
+        'decision' => 'reconcile', 'note' => 'Self review prohibited',
+    ])->assertForbidden();
+    Sanctum::actingAs($fx['manager'], ['hotel:read','hotel:write']);
+    $this->postJson($base.'/cashier-shifts/'.$shift.'/reconcile', [
+        'decision' => 'reconcile', 'note' => 'Independent count verified',
     ])->assertOk()->assertJsonPath('data.status', 'reconciled')
-        ->assertJsonPath('data.reviewedBy', (string) $manager2->id);
+        ->assertJsonPath('data.reviewedBy', (string) $fx['manager']->id);
 });
 
 it('links an actual priced folio cash payment once and requires review before balanced reconciliation', function (): void {
