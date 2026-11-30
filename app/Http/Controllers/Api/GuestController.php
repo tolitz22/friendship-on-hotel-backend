@@ -62,7 +62,10 @@ final class GuestController
     public function store(Request $request, Hotel $hotel): JsonResponse
     {
         $data = Validator::make($request->all(), self::rules(false))->validate();
-        $guest = $hotel->guests()->create(self::toColumns($data));
+        $guest = \Illuminate\Support\Facades\DB::transaction(function () use ($hotel, $data): Guest {
+            \App\Services\PlatformHotelAccess::requireWritable(\App\Services\PlatformHotelAccess::lock((int) $hotel->id));
+            return $hotel->guests()->create(self::toColumns($data));
+        }, 3);
 
         return response()->json(['data' => self::present($guest)], 201);
     }

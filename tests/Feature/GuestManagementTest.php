@@ -102,7 +102,7 @@ it('rejects invalid guest data and prevents cross-hotel updates', function (): v
     expect($otherGuest->fresh()->last_name)->toBe('Guest');
 });
 
-it('denies guest writes to non-admins and tokens without write capability', function (): void {
+it('denies guest creation to tokens without write capability', function (): void {
     $hotel = Hotel::create(['name' => 'Restricted Hotel']);
     $url = '/api/v1/hotels/'.$hotel->id.'/guests';
     signInForGuestTests($hotel, 'front_desk', ['hotel:read']);
@@ -121,3 +121,39 @@ it('has no guest deletion endpoint', function (): void {
     $this->deleteJson('/api/v1/hotels/'.$hotel->id.'/guests/'.$guest->id)->assertStatus(405);
     expect($hotel->guests()->count())->toBe(1);
 });
+
+
+it('allows authorized front desk staff to register and book a walk-in without granting guest editing', function (): void {
+    $hotel = Hotel::create(['name' => 'Walk-in hotel', 'timezone' => 'Asia/Manila']);
+    $other = Hotel::create(['name' => 'Isolated guest hotel']);
+    $type = \App\Models\RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Standard', 'max_occupancy' => 2]);
+    \App\Models\Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'number' => 'W101']);
+    $staff = signInForGuestTests($hotel, 'front_desk', ['hotel:read','booking:write']);
+    $base = '/api/v1/hotels/'.$hotel->id;
+    $payload = ['firstName' => 'Walk-in', 'lastName' => 'Guest', 'phone' => '09123456789'];
+    $guest = $this->postJson($base.'/guests', $payload)->assertCreated()
+        ->assertJsonPath('data.hotelId', (string) $hotel->id)->json('data.id');
+    $this->getJson($base.'/guests/'.$guest)->assertOk();
+    $this->patchJson($base.'/guests/'.$guest, ['lastName' => 'Changed'])->assertForbidden();
+    $this->postJson('/api/v1/hotels/'.$other->id.'/guests', $payload)->assertNotFound();
+    $this->postJson($base.'/bookings', [
+        'idempotencyKey' => 'walk-in-'.uniqid(), 'guestId' => $guest, 'roomTypeId' => $type->id,
+        'checkIn' => now('Asia/Manila')->toDateString(), 'checkOut' => now('Asia/Manila')->addDay()->toDateString(),
+    ])->assertCreated();
+    $membership = HotelMembership::where('hotel_id', $hotel->id)->where('user_id', $staff->id)->firstOrFail();
+    $membership->update(['permission_overrides' => ['guest.read','reservation.read','booking.create']]);
+    $this->postJson($base.'/guests', $payload)->assertForbidden();
+    $membership->update(['permission_overrides' => ['guest.create']]);
+    $this->postJson($base.'/guests', $payload)->assertForbidden();
+    $membership->update(['permission_overrides' => ['guest.read','guest.create']]);
+    $this->postJson($base.'/guests', ['firstName' => 'Second','lastName' => 'Guest'])->assertCreated();
+    expect($hotel->guests()->count())->toBe(2);
+    expect($other->guests()->count())->toBe(0);
+});
+
+it('does not grant guest registration to housekeeping or maintenance even with booking token capability', function (string $role): void {
+    $hotel = Hotel::create(['name' => 'Restricted guest registration']);
+    signInForGuestTests($hotel, $role, ['hotel:read','booking:write']);
+    $this->postJson('/api/v1/hotels/'.$hotel->id.'/guests', ['firstName' => 'Not','lastName' => 'Allowed'])->assertForbidden();
+    expect($hotel->guests()->count())->toBe(0);
+})->with(['housekeeping','maintenance']);

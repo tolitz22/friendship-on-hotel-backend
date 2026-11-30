@@ -21,6 +21,7 @@ final class HotelStaffController
 {
     private const ROLES = ['admin','front_desk','housekeeping','maintenance'];
     private const PERMISSION_DEPENDENCIES = [
+        'guest.create' => ['guest.read'],
         'booking.create' => ['guest.read','reservation.read'],
         'booking.assign_room' => ['reservation.read'],
         'booking.check_in' => ['reservation.read'],
@@ -61,6 +62,7 @@ final class HotelStaffController
             ['key'=>'booking.check_out','label'=>'Check out guests','group'=>'Bookings'],
             ['key'=>'reservation.read','label'=>'View reservations','group'=>'Bookings'],
             ['key'=>'guest.read','label'=>'View guest information','group'=>'Guest records'],
+            ['key'=>'guest.create','label'=>'Register new guests','group'=>'Guest records'],
             ['key'=>'finance.read','label'=>'View guest bills','group'=>'Billing'],
             ['key'=>'cashier.write','label'=>'Record routine guest payments','group'=>'Billing'],
             ['key'=>'cashier.read','label'=>'View cashier shifts','group'=>'Billing'],

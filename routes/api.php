@@ -195,6 +195,7 @@ Route::prefix('v1')->group(function (): void {
             Route::get('/maintenance-work-orders', [MaintenanceWorkOrderController::class, 'index']);
             Route::get('/maintenance-work-orders/{order}', [MaintenanceWorkOrderController::class, 'show'])->whereNumber('order');
             Route::get('/maintenance-work-orders/{order}/history', [MaintenanceWorkOrderController::class, 'history'])->whereNumber('order');
+            Route::post('/guests', [GuestController::class, 'store'])->middleware(['hotel.permission:guest.create', 'hotel.permission:guest.read', 'throttle:20,1,pms-register-guest']);
             Route::get('/guests', [GuestController::class, 'index'])->middleware('hotel.permission:guest.read');
             Route::get('/guests/{guest}', [GuestController::class, 'show'])->whereNumber('guest')->middleware('hotel.permission:guest.read');
             Route::get('/guests/{guest}/stays', GuestStayHistoryController::class)->whereNumber('guest')->middleware('hotel.permission:guest.read');
@@ -462,7 +463,6 @@ Route::prefix('v1')->group(function (): void {
                 Route::post('/rooms/{room}/readiness/inspections/{inspection}/review', [RoomReadinessController::class, 'review'])->whereNumber('room')->whereNumber('inspection');
                 Route::post('/housekeeping-tasks', [HousekeepingTaskController::class, 'store']);
                 Route::post('/maintenance-work-orders', [MaintenanceWorkOrderController::class, 'store']);
-                Route::post('/guests', [GuestController::class, 'store']);
                 Route::patch('/guests/{guest}', [GuestController::class, 'update'])->whereNumber('guest');
             });
         });
