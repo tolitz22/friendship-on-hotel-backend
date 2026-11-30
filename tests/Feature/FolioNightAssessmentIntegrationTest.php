@@ -101,6 +101,7 @@ final class FolioNightAssessmentIntegrationTest extends TestCase
         });
         Schema::create('folio_payment_records', function (Blueprint $t): void {
             $t->id();$t->unsignedBigInteger('hotel_id');$t->unsignedBigInteger('folio_id');
+            $t->string('status')->default('pending_review');
         });
         Schema::create('financial_folio_night_assessments', function (Blueprint $t): void {
             $t->id();$t->unsignedBigInteger('hotel_id');$t->unsignedBigInteger('reservation_record_id');

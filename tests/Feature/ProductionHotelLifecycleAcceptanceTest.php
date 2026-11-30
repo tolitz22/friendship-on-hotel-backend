@@ -18,6 +18,7 @@ it('completes a priced stay with independent bank evidence, earned revenue, sett
         'financial_accounting.simplified_cashier_mode' => false,
     ]);
     $hotel = Hotel::create(['name' => 'Synthetic lifecycle hotel', 'timezone' => 'Asia/Manila', 'currency' => 'PHP']);
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $staff = function (string $name) use ($hotel): User {
         $user = User::create(['name' => $name, 'email' => uniqid('lifecycle-', true).'@example.test',
             'password' => 'SyntheticPassword123!']);
