@@ -8,7 +8,7 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 | QA00-002 | Toolchain | P0 | Local executables | Supported versions identified | PHP, Composer, Node, npm, SQLite and both isolated database engines available | PASS | Local version commands | — |
 | QA00-003 | PostgreSQL isolation | P0 | Dedicated non-production DB | Named QA DB verified before migrations | Verified PostgreSQL 16.11 and disposable databases | PASS | Loopback port 55432 | — |
 | QA00-004 | MySQL isolation | P0 | MySQL 8.4/InnoDB | Named QA DB verified before migrations | Verified MySQL 8.4.13 and disposable database | PASS | Loopback port 53306 | QA-BLK-001 |
-| QA00-005 | Deterministic two-hotel fixture | P0 | Isolated migrated DB | Unique synthetic roles/data for two hotels | Two durable synthetic hotels and distinct admins. Additional roles and workflows pending. | IN PROGRESS | Local | — |
+| QA00-005 | Deterministic two-hotel fixture | P0 | Isolated migrated DB | Unique synthetic roles/data for two hotels | Two durable synthetic hotels and distinct admins. Property A has an additional admin plus front desk, housekeeping and maintenance accounts, and one priced booking. Role session acceptance pending. | IN PROGRESS | Local | — |
 | QA00-006 | Browser evidence safety | P1 | Playwright installed | Generated state/artifacts not tracked | Missing ignore entries found and fixed; local artifacts retained | PASS | Frontend `.gitignore` | QA-DEF-003 |
 | QA01-001 | Backend SQLite suite | P0 | Dependencies installed | Full suite passes; skips explained | 755 passed, 7,306 assertions, one opt-in skip separately covered and one Windows symlink warning | PASS | `php artisan test` | — |
 | QA01-002 | Backend syntax | P0 | PHP files | Zero syntax failures | 548 files checked with zero failures | PASS | `php -l` | — |
@@ -20,12 +20,12 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 | QA01-008 | PostgreSQL clean migration | P0 | QA00-003 | All migrations apply | All migrations applied | PASS | PostgreSQL 16.11 | — |
 | QA01-009 | MySQL clean migration | P0 | QA00-004 | All migrations apply on MySQL 8.4 | All migrations applied | PASS | MySQL 8.4.13 | QA-BLK-001 |
 | QA02-001 | Authentication and tenant regression | P0 | Backend suite | Auth and Hotel A/B isolation pass | SQLite auth tests passed. Real browser verified cookie, CSRF, refresh, unrelated property 404 and logout. Broader role and access matrix pending. | IN PROGRESS | PHPUnit and local Playwright | — |
-| QA03-001 | Hotel onboarding | P0 | Persistent synthetic DB | Supported setup workflow completes | Not started | NOT STARTED | — | — |
-| QA04-001 | Booking and inventory | P0 | QA fixture | Supported booking/collision cases pass | Automated coverage observed passing; engine concurrency pending | IN PROGRESS | PHPUnit/real DB | — |
+| QA03-001 | Hotel onboarding | P0 | Persistent synthetic DB | Supported setup workflow completes | Console properties and initial admins, then room type, room, rate, guest, staff, business date and balanced shift through real API. First full stay and other onboarding scenarios remain open. | IN PROGRESS | Loopback API and PostgreSQL | — |
+| QA04-001 | Booking and inventory | P0 | QA fixture | Supported booking/collision cases pass | Real API created one two-night booking and safely replayed it. PostgreSQL contains exactly two matching room-night entries. Engine concurrency pending. | IN PROGRESS | PHPUnit, loopback API and PostgreSQL | — |
 | QA05-001 | Front desk lifecycle | P0 | QA fixture | Supported lifecycle succeeds | Not started | NOT STARTED | — | — |
 | QA06-001 | Housekeeping/maintenance | P1 | QA fixture/browser | Supported task workflows pass | Mock task workflows passed. Real-api operational acceptance pending. | IN PROGRESS | PHPUnit/Playwright | QA-DEF-005 |
 | QA07-001 | Billing/payments | P0 | Financial fixture | Ledger/payment invariants pass | Automated coverage observed passing; full reconciliation pending | IN PROGRESS | PHPUnit | — |
-| QA08-001 | Cashier reconciliation | P0 | Synthetic balanced/variance shifts | Balanced, shortage and overage controls pass | Relevant automated tests observed passing; explicit values/reconciliation pending | IN PROGRESS | PHPUnit | — |
+| QA08-001 | Cashier reconciliation | P0 | Synthetic balanced/variance shifts | Balanced, shortage and overage controls pass | ₱25 shortage and ₱12 overage passed in API feature tests with exact journal lines. Real loopback API and PostgreSQL agreed on a ₱500 balanced admin drawer. Real browser disposition and operation races pending. | IN PROGRESS | PHPUnit, loopback API and PostgreSQL | — |
 | QA09-001 | Expenses/payables | P0 | Financial fixture | Expense/liability workflows reconcile | Relevant automated tests observed passing; independent reconciliation pending | IN PROGRESS | PHPUnit | — |
 | QA10-001 | Cancellation/no-show | P0 | Financial fixture | Supported policy and journals pass | Not started | NOT STARTED | — | — |
 | QA11-001 | Daily Closing | P0 | Seven-day fixture | Each date closes exactly once | Unit/integration coverage observed; simulation pending | IN PROGRESS | PHPUnit | — |
@@ -41,4 +41,4 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 
 ## Status counts
 
-PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 11; NOT STARTED 8; N/A 0.
+PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 12; NOT STARTED 7; N/A 0.

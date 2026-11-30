@@ -7,6 +7,7 @@
 - Backend candidate at start: `6c8a6ef95b8718a186e941014ed9a7f89ef560a7`
 - Frontend candidate at start: `2dc8285` (full SHA recorded before release decision)
 - Verified frontend baseline commit on local main: `0f190067d30e2db40c321130f7a7f9e66a2d312d`
+- Verified backend baseline commit on local main: `73143fe`
 - Initial worktree: backend had only the supplied untracked master specification; frontend was clean.
 
 ## Environment
@@ -36,7 +37,9 @@
 | `npm run test:e2e:staging -- local-cookie-session` | PASS on 2026-12-01, one desktop Chromium case against real local Laravel/PostgreSQL. CSRF 204, login and restored profile 200, unrelated property 404, post-logout profile 401. Observed no sign-in render during refresh. |
 | `php artisan migrate` | PASS on both verified loopback QA engines. |
 | `FINANCE_REAL_DB_LOCK_TESTS=1 php artisan test tests/Feature/FinancialRealDatabaseConcurrencyTest.php` | PASS on each engine, one test and two assertions per engine. Broader operation races remain open. |
-| Isolated full engine suites | IN PROGRESS. The initial shared-schema runs failed where minimal-schema tests tried to drop migrated tables with dependents, then cascaded. The reruns follow the per-file wipe and test pattern in `scripts/run-isolated-db-tests.sh`. |
+| Isolated full engine suites | IN PROGRESS. The initial shared-schema runs failed where minimal-schema tests tried to drop migrated tables with dependents, then cascaded. PostgreSQL follows the per-file wipe and test pattern in `scripts/run-isolated-db-tests.sh`. MySQL runs the migrated tests together and the nine schema-changing files individually to avoid remigrating for each normal file. |
+| Targeted backend operational regressions | PASS, 46 tests and 579 assertions covering cashier variance, early check-in guard, transfer, cash checkout, financial diagnostics and cookie authorization. |
+| Local fixture onboarding and booking | PASS for catalogue setup, business date initialization, and first future priced reservation. Both the API and independent PostgreSQL count/subtotal agree. Remaining QA-03 and QA-04 scenarios are open. |
 
 ## Isolation and safety
 
