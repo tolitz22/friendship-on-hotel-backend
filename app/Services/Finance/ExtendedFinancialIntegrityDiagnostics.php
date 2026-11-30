@@ -42,8 +42,9 @@ final class ExtendedFinancialIntegrityDiagnostics
                     || (int) $shift->counted_cash_minor - $expected !== (int) $shift->variance_minor)) {
                     $issues[] = ['reason' => 'cashier_count_snapshot_mismatch', 'shiftId' => (string) $shift->id];
                 }
-                if ($shift->status === 'reconciled' && ($expected < 0 || (int) $shift->variance_minor !== 0
-                    || $shift->reviewed_by === null || (int) $shift->reviewed_by === (int) $shift->cashier_id)) {
+                if ($shift->status === 'reconciled' && ($expected < 0
+                    || $shift->reviewed_by === null
+                    || !$this->validCashierResolution($hotel, $shift))) {
                     $issues[] = ['reason' => 'invalid_cashier_reconciliation', 'shiftId' => (string) $shift->id];
                 }
             } catch (HttpExceptionInterface $exception) {
@@ -99,6 +100,38 @@ final class ExtendedFinancialIntegrityDiagnostics
         }
 
         return compact('issues', 'checks', 'notChecked', 'metrics', 'closing');
+    }
+
+    private function validCashierResolution(Hotel $hotel, object $shift): bool
+    {
+        $variance = (int) $shift->variance_minor;
+        if ($variance === 0) {
+            if ((int) $shift->reviewed_by !== (int) $shift->cashier_id) return true;
+            $event = DB::table('cashier_shift_events')->where('hotel_id', $hotel->id)
+                ->where('shift_id', $shift->id)->where('event', 'reconciled')->orderByDesc('id')->first();
+            $details = $event === null ? [] : json_decode($event->details, true);
+            return $event !== null && (int) $event->actor_id === (int) $shift->cashier_id
+                && ($details['automatic'] ?? false) === true && ($details['independentReview'] ?? null) === false;
+        }
+        if ((int) $shift->reviewed_by === (int) $shift->cashier_id) return false;
+        $events = DB::table('cashier_shift_events')->where('hotel_id', $hotel->id)
+            ->where('shift_id', $shift->id)->where('event', 'variance_disposition')->get();
+        if ($events->count() !== 1 || (int) $events->first()->actor_id !== (int) $shift->reviewed_by) return false;
+        $details = json_decode($events->first()->details, true);
+        if (!is_array($details) || ($details['varianceMinor'] ?? null) !== $variance
+            || ($details['countedCashMinor'] ?? null) !== (int) $shift->counted_cash_minor
+            || ($details['expectedCashMinor'] ?? null) !== (int) $shift->expected_cash_minor
+            || ($details['independentReview'] ?? null) !== true
+            || ($details['treatment'] ?? null) !== ($variance < 0 ? 'shortage_expense' : 'overage_income')) return false;
+        $journal = DB::table('financial_posting_journals')->where('hotel_id', $hotel->id)
+            ->where('id', $details['journalId'] ?? 0)->where('source_type', 'cashier_variance')
+            ->where('source_reference', (string) $shift->id)->where('idempotency_key', 'cashier-variance:'.$shift->id)->first();
+        if ($journal === null || (int) $journal->posted_by !== (int) $shift->reviewed_by
+            || DB::table('financial_posting_journals')->where('reverses_journal_id', $journal->id)->exists()) return false;
+        $actual = DB::table('financial_posting_lines')->where('journal_id', $journal->id)->orderBy('line_number')
+            ->get()->map(fn ($line) => ['account_code' => $line->account_code,
+                'debit_minor' => (int) $line->debit_minor, 'credit_minor' => (int) $line->credit_minor])->all();
+        return $actual === CashierShiftService::varianceLines($variance);
     }
 
     public static function folioFindings(array $statement): array

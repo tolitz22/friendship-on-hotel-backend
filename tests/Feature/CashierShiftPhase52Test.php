@@ -348,3 +348,53 @@ it('resolves a flagged drawer only after a balanced recount and independent appr
     expect($details['originalCountedCashMinor'])->toBe(47500)->and($details['originalVarianceMinor'])->toBe(-2500)
         ->and($details['resolution'])->toBe('verified_recount');
 });
+
+
+it('posts an independently approved genuine drawer variance once and retains the physical cash difference', function (int $count, string $treatment, string $account): void {
+    $fx = cashier52Hotel();
+    $hotel = $fx['hotel'];
+    $base = '/api/v1/hotels/'.$hotel->id.'/cashier-shifts';
+    DB::table('financial_business_clocks')->insert(['hotel_id' => $hotel->id, 'business_date' => '2026-11-27', 'status' => 'open']);
+    DB::table('financial_accounting_periods')->insert(['hotel_id' => $hotel->id, 'starts_on' => '2026-11-01', 'ends_on' => '2026-11-30', 'status' => 'open']);
+    config(['financial_accounting.enable_cash_variance_disposition' => false]);
+    Sanctum::actingAs($fx['manager'], ['hotel:read','hotel:write']);
+    $shift = $this->postJson($base, ['openingFloatMinor' => 50000])->assertCreated()->json('data.id');
+    $path = $base.'/'.$shift;
+    $this->postJson($path.'/close', ['countedCashMinor' => $count])->assertOk()->assertJsonPath('data.status', 'submitted');
+    $reviewer = cashier52User($hotel, 'admin');
+    Sanctum::actingAs($reviewer, ['hotel:read','hotel:write']);
+    $this->postJson($path.'/reconcile', ['decision' => 'flag', 'note' => 'Investigate physical variance'])->assertOk();
+    Sanctum::actingAs($fx['manager'], ['hotel:read','hotel:write']);
+    $recount = $this->postJson($path.'/recount', ['countedCashMinor' => $count,
+        'evidenceReference' => 'SIGNED-COUNT-27', 'note' => 'Physical recount confirms discrepancy'])->assertOk()->json('data.latestRecount.id');
+    $input = ['recountId' => $recount, 'treatment' => $treatment, 'note' => 'Independently verified physical count and approved accounting treatment', 'confirmed' => true];
+    Sanctum::actingAs($reviewer, ['hotel:read','hotel:write']);
+    $this->postJson($path.'/approve-variance', $input)->assertStatus(409);
+    config(['financial_accounting.enable_cash_variance_disposition' => true]);
+    Sanctum::actingAs($fx['manager'], ['hotel:read','hotel:write']);
+    $this->postJson($path.'/approve-variance', $input)->assertForbidden();
+    Sanctum::actingAs($reviewer, ['hotel:read','hotel:write']);
+    $this->postJson($path.'/approve-variance', array_replace($input, ['treatment' => $treatment === 'shortage_expense' ? 'overage_income' : 'shortage_expense']))->assertStatus(409);
+    $this->postJson($path.'/approve-variance', array_replace($input, ['recountId' => '999999']))->assertStatus(409);
+    expect(app(\App\Services\Finance\FinancialBusinessDayCloseService::class)->pendingReviewBlockers((int) $hotel->id))->toHaveKey('cashier_shifts');
+    $journal = $this->postJson($path.'/approve-variance', $input)->assertOk()
+        ->assertJsonPath('data.status', 'reconciled')->assertJsonPath('data.varianceMinor', $count - 50000)
+        ->assertJsonPath('data.varianceDisposition.treatment', $treatment)->json('data.varianceDisposition.journalId');
+    $this->postJson($path.'/approve-variance', $input)->assertStatus(409);
+    $this->assertDatabaseHas('financial_posting_journals', ['id' => $journal, 'hotel_id' => $hotel->id,
+        'source_type' => 'cashier_variance', 'source_reference' => $shift]);
+    $amount = abs($count - 50000);
+    $this->assertDatabaseHas('financial_posting_lines', ['journal_id' => $journal, 'account_code' => $account,
+        'debit_minor' => $count < 50000 ? $amount : 0, 'credit_minor' => $count > 50000 ? $amount : 0]);
+    $this->assertDatabaseHas('financial_posting_lines', ['journal_id' => $journal, 'account_code' => 'cashier_cash',
+        'debit_minor' => $count > 50000 ? $amount : 0, 'credit_minor' => $count < 50000 ? $amount : 0]);
+    expect(DB::table('financial_posting_journals')->where('hotel_id', $hotel->id)->count())->toBe(1);
+    expect(app(\App\Services\Finance\FinancialBusinessDayCloseService::class)->pendingReviewBlockers((int) $hotel->id))->not->toHaveKey('cashier_shifts');
+    $diagnostics = app(\App\Services\Finance\ExtendedFinancialIntegrityDiagnostics::class);
+    expect($diagnostics->report($hotel, null, null)['issues'])->toBe([]);
+    DB::table('financial_posting_lines')->where('journal_id', $journal)->where('account_code', $account)->update(['account_code' => 'wrong_account']);
+    expect(array_column($diagnostics->report($hotel, null, null)['issues'], 'reason'))->toContain('invalid_cashier_reconciliation');
+})->with([
+    'shortage' => [47500, 'shortage_expense', 'cash_shortage_expense'],
+    'overage' => [51200, 'overage_income', 'cash_overage_income'],
+]);

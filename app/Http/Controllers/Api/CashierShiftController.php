@@ -109,6 +109,19 @@ final class CashierShiftController
             (int) $shift, $data['recountId'], $data['note'])]);
     }
 
+    public function approveVariance(Request $request, Hotel $hotel, string $shift, CashierShiftService $service): JsonResponse
+    {
+        abort_unless($this->manager($request, $hotel), 403);
+        $data = $request->validate([
+            'recountId' => ['required','string','regex:/^[1-9][0-9]*$/'],
+            'treatment' => ['required','in:shortage_expense,overage_income'],
+            'note' => ['required','string','min:20','max:1000','regex:/\\S/u'],
+            'confirmed' => ['accepted'],
+        ]);
+        return response()->json(['data' => $service->approveVariance($hotel, (int) $request->user()->id,
+            (int) $shift, $data['recountId'], $data['treatment'], $data['note'])]);
+    }
+
     private function manager(Request $request, Hotel $hotel): bool
     {
         return $request->user()->tokenCan('hotel:write')

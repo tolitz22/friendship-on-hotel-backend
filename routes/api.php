@@ -386,6 +386,8 @@ Route::prefix('v1')->group(function (): void {
                     ->middleware('throttle:30,1');
                 Route::post('/occupancy-verifications/{verification}/review', [OccupancyVerificationController::class, 'review'])
                     ->whereNumber('verification')->middleware('throttle:20,1');
+                Route::post('/cashier-shifts/{shift}/approve-variance', [CashierShiftController::class, 'approveVariance'])
+                    ->whereNumber('shift')->middleware('throttle:20,1');
                 Route::post('/cashier-shifts/{shift}/approve-recount', [CashierShiftController::class, 'approveRecount'])
                     ->whereNumber('shift')->middleware('throttle:20,1');
                 Route::post('/cashier-shifts/{shift}/reconcile', [CashierShiftController::class, 'reconcile'])

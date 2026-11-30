@@ -241,6 +241,9 @@ final class CashierShiftService
             'expensePayoutCount' => $calc['expensePayoutCount'],
             'receiptCount' => $calc['receiptCount'],
             'unconfirmedReceiptCount' => $calc['unconfirmedReceiptCount'],
+            'varianceDispositionEnabled' => (bool) config('financial_accounting.enable_cash_variance_disposition', false),
+            ...($shift->status === 'reconciled' && (int) $shift->variance_minor !== 0
+                ? ['varianceDisposition' => $this->varianceDisposition($hotel, (int) $shift->id)] : []),
             ...($shift->status === 'flagged' ? ['latestRecount' => $this->latestRecount($hotel, (int) $shift->id)] : []),
             'closingNote' => $shift->closing_note, 'managerNote' => $shift->manager_note,
             'reviewedBy' => $shift->reviewed_by === null ? null : (string) $shift->reviewed_by,
@@ -530,6 +533,70 @@ final class CashierShiftService
                 'originalManagerNote' => $shift->manager_note, 'countedCashMinor' => $recount['countedCashMinor'],
                 'evidenceReference' => $recount['evidenceReference'],
             ]);
+            return $this->present($hotel, $this->shift($hotel, $id), true);
+        }, 3);
+    }
+
+    public static function varianceLines(int $variance): array
+    {
+        $amount = abs($variance);
+        return $variance < 0 ? [
+            ['account_code' => 'cash_shortage_expense', 'debit_minor' => $amount, 'credit_minor' => 0],
+            ['account_code' => 'cashier_cash', 'debit_minor' => 0, 'credit_minor' => $amount],
+        ] : [
+            ['account_code' => 'cashier_cash', 'debit_minor' => $amount, 'credit_minor' => 0],
+            ['account_code' => 'cash_overage_income', 'debit_minor' => 0, 'credit_minor' => $amount],
+        ];
+    }
+
+    public function varianceDisposition(Hotel $hotel, int $id): ?array
+    {
+        $event = DB::table('cashier_shift_events')->where('hotel_id', $hotel->id)
+            ->where('shift_id', $id)->where('event', 'variance_disposition')->orderByDesc('id')->first();
+        return $event === null ? null : json_decode($event->details, true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    public function approveVariance(Hotel $hotel, int $actor, int $id, string $recountId, string $treatment, string $note): array
+    {
+        return DB::transaction(function () use ($hotel, $actor, $id, $recountId, $treatment, $note): array {
+            $this->lockHotel($hotel);
+            abort_unless(config('financial_accounting.enable_cash_variance_disposition', false), 409,
+                'Cash variance posting is not enabled. Confirm accounting policy before activation.');
+            abort_unless(DB::table('hotel_memberships')->where('hotel_id', $hotel->id)
+                ->where('user_id', $actor)->where('role', 'admin')->where('is_active', true)->exists(), 403);
+            $shift = $this->shift($hotel, $id, true);
+            abort_if((int) $shift->cashier_id === $actor, 403, 'A cashier cannot approve their own variance.');
+            abort_unless($shift->status === 'flagged' && $shift->currency === 'PHP', 409, 'A flagged PHP shift is required.');
+            $recount = $this->latestRecount($hotel, $id);
+            abort_unless($recount !== null && $recount['id'] === $recountId
+                && $recount['actorId'] === (string) $shift->cashier_id, 409, 'Recount changed. Reload the latest evidence.');
+            $calc = $this->expected($hotel, $shift);
+            $expected = $calc['expectedCashMinor'];
+            abort_if($expected < 0 || $expected !== (int) $shift->expected_cash_minor
+                || $calc['unconfirmedReceiptCount'] > 0 || $calc['unreviewedExpenseCashReturnCount'] > 0, 409,
+                'Changed cash movements, negative expected cash or unresolved evidence must be investigated first.');
+            $variance = $recount['countedCashMinor'] - $expected;
+            abort_unless($variance !== 0 && $treatment === ($variance < 0 ? 'shortage_expense' : 'overage_income'), 409,
+                'The selected treatment must match the independently verified variance.');
+            $journalId = app(\App\Services\Finance\FinancialJournalPostingService::class)->post(
+                (int) $hotel->id, 'cashier-variance:'.$id, 'cashier_variance', (string) $id,
+                'Approved cashier drawer variance', self::varianceLines($variance), $actor
+            );
+            $details = [
+                'journalId' => (string) $journalId, 'recountId' => $recountId, 'treatment' => $treatment,
+                'varianceMinor' => $variance, 'expectedCashMinor' => $expected,
+                'countedCashMinor' => $recount['countedCashMinor'], 'note' => trim($note),
+                'evidenceReference' => $recount['evidenceReference'], 'independentReview' => true,
+                'originalCountedCashMinor' => (int) $shift->counted_cash_minor,
+                'originalVarianceMinor' => (int) $shift->variance_minor, 'originalManagerNote' => $shift->manager_note,
+            ];
+            $this->event($hotel, $id, $actor, 'variance_disposition', $details);
+            DB::table('cashier_shifts')->where('hotel_id', $hotel->id)->where('id', $id)->update([
+                'status' => 'reconciled', 'counted_cash_minor' => $recount['countedCashMinor'],
+                'variance_minor' => $variance, 'reviewed_by' => $actor, 'manager_note' => trim($note),
+                'reconciled_at' => now(), 'updated_at' => now(),
+            ]);
+            $this->event($hotel, $id, $actor, 'reconciled', $details + ['resolution' => 'accounted_variance']);
             return $this->present($hotel, $this->shift($hotel, $id), true);
         }, 3);
     }
