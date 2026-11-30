@@ -9,12 +9,18 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response;
 use Minishlink\WebPush\Subscription;
-use Minishlink\WebPush\VAPID;
 use Minishlink\WebPush\WebPush;
 
+const TEST_VAPID_PUBLIC_KEY = 'BO47AvaDmSumqle3_9AC5t0WqjMZWoqkvwBFIJ1OknVKvcaOHqaaHjjc9GOYKXrxxbVfwEkmlmTtmu930GTvBZE';
+const TEST_VAPID_PRIVATE_KEY = '1Hyg0MWyxYg7-pKbv6idMI0Dmlfx1NuMP_mk3YMnsus';
+
 beforeEach(function (): void {
-    $keys = VAPID::createVapidKeys();
-    config(['push.public_key' => $keys['publicKey'], 'push.private_key' => $keys['privateKey'], 'push.subject' => 'mailto:qa@example.test', 'push.scope' => 'all']);
+    config([
+        'push.public_key' => TEST_VAPID_PUBLIC_KEY,
+        'push.private_key' => TEST_VAPID_PRIVATE_KEY,
+        'push.subject' => 'mailto:qa@example.test',
+        'push.scope' => 'all',
+    ]);
 });
 
 it('initializes the actual installed Web Push transport and passes read-only preflight', function (): void {
@@ -29,10 +35,9 @@ it('sends an encrypted synthetic payload through a PSR-18 mock and preserves pro
     $stack->push(Middleware::history($history));
     $client = new Client(['handler' => $stack]);
     $sender = app(PushTransport::class)->make($client);
-    $deviceKeys = VAPID::createVapidKeys();
     $subscription = Subscription::create([
         'endpoint' => 'https://fcm.googleapis.com/fcm/send/synthetic-test-only',
-        'publicKey' => $deviceKeys['publicKey'],
+        'publicKey' => TEST_VAPID_PUBLIC_KEY,
         'authToken' => rtrim(strtr(base64_encode(random_bytes(16)), '+/', '-_'), '='),
         'contentEncoding' => 'aes128gcm',
     ]);

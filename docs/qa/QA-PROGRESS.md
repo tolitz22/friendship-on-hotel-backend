@@ -1,0 +1,51 @@
+# QA progress
+
+- Run ID: `QA-20261130-01`
+- Started: 2026-11-30 (Asia/Singapore)
+- Master specification: `FRIENDSHIP-ON-HOTEL-PMS-GO-LIVE-QA.md`
+- Current phase: QA-00 through QA-02 in progress, with early QA-15 and QA-16 evidence
+- Backend candidate at start: `6c8a6ef95b8718a186e941014ed9a7f89ef560a7`
+- Frontend candidate at start: `2dc8285` (full SHA recorded before release decision)
+- Verified frontend baseline commit on local main: `0f190067d30e2db40c321130f7a7f9e66a2d312d`
+- Initial worktree: backend had only the supplied untracked master specification; frontend was clean.
+
+## Environment
+
+| Component | Observed |
+|---|---|
+| PHP | 8.3.11 |
+| Composer | 2.7.1 |
+| Laravel | 12.72.0 |
+| Node | 22.12.0 |
+| npm | 10.9.0 |
+| PostgreSQL | Docker PostgreSQL 16.11, `foh-qa-pg16`, loopback port 55432 |
+| MySQL | Docker MySQL 8.4.13, `foh-qa-mysql84`, loopback port 53306 |
+| SQLite | PHP PDO extension available; PHPUnit uses `:memory:` |
+
+## Commands and results
+
+| Command | Result |
+|---|---|
+| `php artisan test` | PASS on SQLite, 755 passed and 7,306 assertions. One opt-in real-engine case skipped and separately passed on both engines. One Windows symlink-permission warning. |
+| PHP `-l` over app/routes/database/tests | PASS, 548 files checked |
+| `vendor/bin/pint --test` | FAIL, existing formatting and line-ending drift. Reviewed CI definitions use syntax lint. |
+| `composer audit --locked` | Initially five Symfony advisories. PASS after compatible lockfile update. |
+| `npm run typecheck`, `npm run test`, `npm run build` | PASS, 94 files and 430 tests. Main bundle 1,614.58 kB minified and 428.26 kB gzip. |
+| `npm audit --audit-level=high` | Initially three Vitest-chain advisories. PASS after Vitest upgrade, zero vulnerabilities reported. |
+| `npm run test:e2e` | PASS after browser installation and fixes, 128 passed and 54 intentional project/viewport skips. Mock or intercepted API fixtures. |
+| `npm run test:e2e:staging -- local-cookie-session` | PASS on 2026-12-01, one desktop Chromium case against real local Laravel/PostgreSQL. CSRF 204, login and restored profile 200, unrelated property 404, post-logout profile 401. Observed no sign-in render during refresh. |
+| `php artisan migrate` | PASS on both verified loopback QA engines. |
+| `FINANCE_REAL_DB_LOCK_TESTS=1 php artisan test tests/Feature/FinancialRealDatabaseConcurrencyTest.php` | PASS on each engine, one test and two assertions per engine. Broader operation races remain open. |
+| Isolated full engine suites | IN PROGRESS. The initial shared-schema runs failed where minimal-schema tests tried to drop migrated tables with dependents, then cascaded. The reruns follow the per-file wipe and test pattern in `scripts/run-isolated-db-tests.sh`. |
+
+## Isolation and safety
+
+- Database resets have been scoped to verified disposable databases in the two local QA containers.
+- The developer `.env` database target has not been used for migrations. QA commands explicitly set the engine, loopback host, dedicated port, database and QA user.
+- PHPUnit uses isolated in-memory SQLite.
+- No Railway service was mutated, pushed, or deployed.
+- Browser traces, screenshots, and videos remain local; frontend `.gitignore` now excludes generated Playwright evidence.
+
+## Next action
+
+Complete isolated per-file suites, execute real operation races, and extend the local browser fixture to cover the operational and finance workflows. The synthetic browser database `foh_qa_browser` carries two console-provisioned hotels with distinct admin memberships. See [local browser setup](QA-LOCAL-BROWSER.md) for reproduction.

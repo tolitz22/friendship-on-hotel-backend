@@ -31,7 +31,7 @@ final class FinancialRealDatabaseConcurrencyTest extends TestCase
             self::fail('Real database concurrency probes require APP_ENV=testing.');
         }
         $database = (string) config('database.connections.'.config('database.default').'.database');
-        if ($database === '' || !preg_match('/(?:test|ci|staging|sandbox)/i', $database)) {
+        if ($database === '' || !preg_match('/(?:test|qa|ci|staging|sandbox)/i', $database)) {
             self::fail('Refusing to create test tables outside a clearly named isolated test database.');
         }
 
