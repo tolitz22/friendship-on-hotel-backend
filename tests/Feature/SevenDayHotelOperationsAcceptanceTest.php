@@ -246,7 +246,8 @@ it('closes seven consecutive synthetic Client Demo business dates through actual
     $this->assertDatabaseCount('folio_settlement_signoffs', 3);
     $this->assertDatabaseCount('financial_room_revenue_recognitions', 4);
     $this->assertDatabaseCount('reservation_turnover_links', 3);
-    $this->getJson($base.'/group-reservations/'.$group)->assertOk()->assertJsonPath('data.status', 'checked_out');
+    $this->getJson($base.'/group-reservations/'.$group)->assertOk()->assertJsonPath('data.operations.checkedOutCount', 2)
+        ->assertJsonPath('data.rooms.0.status', 'checked_out')->assertJsonPath('data.rooms.1.status', 'checked_out');
     $this->assertDatabaseMissing('financial_business_clocks', ['hotel_id' => $other->id]);
     $this->assertDatabaseMissing('financial_posting_journals', ['hotel_id' => $other->id]);
     $lines = DB::table('financial_posting_lines')->whereIn('journal_id', DB::table('financial_posting_journals')->where('hotel_id', $hotel->id)->select('id'));
