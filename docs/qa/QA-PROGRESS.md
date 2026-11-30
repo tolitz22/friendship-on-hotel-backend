@@ -46,6 +46,8 @@
 | MySQL compatibility baseline | PASS, 755 tests and 7,306 assertions, one separately exercised opt-in skip, and one Windows symlink warning. The migrated group and all nine isolated files returned exit 0. This baseline began before the seven-day test was added. |
 | Settlement-enabled engine suite | PASS on both engines, 10 tests and 59 assertions per engine under `FINANCE_ENABLE_VERIFIED_SETTLEMENT=true`. |
 | Real browser six-width layout | PASS for Front Desk, Guest Billing, Cashier Shifts and Daily Closing at 360, 390, 430, 768, 1024 and 1440px on frontend `3580a09`. |
+| Expanded seven-day API walkthrough | PASS on SQLite, PostgreSQL and MySQL for 222 assertions. Includes completed turnover, a priced extension, a dated inventory restriction and transfer, and a second paid departure. The full scenario remains open. |
+| Local read performance | 580 requests with zero non-200 responses across 1, 5 and 20 active hotels. The 5- and 20-hotel p95 exceeded the proposed threshold on the single-worker development server. See [local performance](QA-LOCAL-PERFORMANCE.md). |
 
 ## Isolation and safety
 
@@ -57,4 +59,4 @@
 
 ## Next action
 
-Complete isolated per-file suites, execute real operation races, and extend the local browser fixture to cover the operational and finance workflows. The synthetic browser database `foh_qa_browser` carries two console-provisioned hotels with distinct admin memberships. See [local browser setup](QA-LOCAL-BROWSER.md) for reproduction.
+Complete the PostgreSQL compatibility run, remaining operation-level races and real browser workflows. Extend the seven-day scenario and benchmark mixed traffic in a production-like worker setup. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. See [local browser setup](QA-LOCAL-BROWSER.md) for reproduction.

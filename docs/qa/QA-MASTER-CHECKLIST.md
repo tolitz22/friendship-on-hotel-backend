@@ -34,11 +34,11 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 | QA14-001 | Messaging/push/storage | P1 | Safe local doubles | Auth, ordering, retry and storage behavior pass | Not started | NOT STARTED | — | — |
 | QA15-001 | Desktop/mobile UX | P1 | Browser viewports | Critical workflows usable | Mock matrix, cookie smoke, 390px real cashier workflow, and four live manager workspaces at all six widths passed. Other live pages, roles and workflows remain open. | IN PROGRESS | Playwright | QA-DEF-005 |
 | QA16-001 | Dual-engine concurrency/recovery | P0 | PostgreSQL/MySQL QA DBs | Real lock/race tests pass | Both row-lock tests and all 28 existing races per engine passed. Additional critical race scenarios and recovery evidence remain open. | IN PROGRESS | Local engines | QA-BLK-001 |
-| QA17-001 | Seven-day simulation | P0 | Persistent synthetic hotel | Seven legitimate closes/reconciliations | Seven dates passed with a paid walk-in, future booking, drawer expenses and variances, and carried supplier and employee payables. Remaining master scenarios are open. | IN PROGRESS | SevenBusinessDayClosingTest on SQLite, PostgreSQL and MySQL | — |
-| QA18-001 | Local performance | P1 | Isolated workloads | Measurements recorded, no integrity loss | Not started | NOT STARTED | — | — |
+| QA17-001 | Seven-day simulation | P0 | Persistent synthetic hotel | Seven legitimate closes/reconciliations | 222 assertions passed, including paid walk-in, inspected turnover, priced extension, room restriction and transfer, two departures, payables and drawer variances. Remaining master scenarios are open. | IN PROGRESS | SevenBusinessDayClosingTest on SQLite, PostgreSQL and MySQL | — |
+| QA18-001 | Local performance | P1 | Isolated workloads | Measurements recorded, no integrity loss | 580 successful reads across 1, 5, and 20 active hotels. Larger samples exceeded proposed p95. Production-like worker and write measurements remain open. | IN PROGRESS | QA-LOCAL-PERFORMANCE.md | — |
 | QA19-001 | Final local regression | P0 | Earlier gates complete | All mandatory local gates pass | Not started | NOT STARTED | — | — |
 | QA20-001 | Deployed/external acceptance | P0 | Explicit authorization/access | External evidence collected | No deployment authorization; deliberately untouched | BLOCKED | Railway/Grafana/professional UAT | QA-BLK-002 |
 
 ## Status counts
 
-PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 13; NOT STARTED 6; N/A 0.
+PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 14; NOT STARTED 5; N/A 0.
