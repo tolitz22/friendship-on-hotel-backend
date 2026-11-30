@@ -365,7 +365,8 @@ final class FolioAccountingService
                 throw new HttpException(409, 'Only pending payment records may be reviewed.');
             }
             if ($payment->method === 'bank_transfer' && (int) $payment->recorded_by === $actor
-                && $input['decision'] === 'confirm') {
+                && $input['decision'] === 'confirm'
+                && PaymentReviewPolicy::requiresIndependentReview($hotel, $bookingId)) {
                 throw new HttpException(403, 'Bank transfer confirmation requires a different administrator.');
             }
 
@@ -385,6 +386,7 @@ final class FolioAccountingService
         $folio = $this->findFolio($hotel, $bookingId);
         return [
             'summary' => $this->summaryFor($folio),
+            'requiresIndependentPaymentReview' => PaymentReviewPolicy::requiresIndependentReview($hotel, $bookingId),
             'adjustments' => DB::table('folio_adjustments')->where('hotel_id', $hotel->id)
                 ->where('folio_id', $folio->id)->orderBy('id')->get()
                 ->map(fn (object $row): array => [

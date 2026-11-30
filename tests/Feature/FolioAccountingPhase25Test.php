@@ -81,8 +81,10 @@ it('idempotently records adjustments and rejects conflicting retries', function 
     expect(DB::table('folio_adjustments')->count())->toBe(1);
 });
 
-it('records pending bank evidence and requires independent staff review', function (): void {
+it('records pending bank evidence and requires independent staff review when enabled', function (): void {
     [$hotel, $type, $guest, $actor, $booking] = phase25Fixture();
+    $hotel->require_independent_payment_review = true;
+    $hotel->save();
     $base = phase25Base($hotel, $booking);
     $body = [
         'requestKey' => 'payment-evidence-0001',
@@ -256,4 +258,22 @@ it('refuses priced cancellation on manually adjusted folios', function (): void 
     $this->postJson($base.'/cancel-priced-unpaid')->assertStatus(409);
     expect(DB::table('folio_adjustments')->count())->toBe(1);
     expect(DB::table('reservation_records')->find($booking)->lifecycle_state)->toBe('confirmed');
+});
+
+it('allows an administrator to confirm their own routine bank receipt by default', function (): void {
+    [$hotel, $type, $guest, $actor, $booking] = phase25Fixture();
+    $base = phase25Base($hotel, $booking);
+    $id = $this->postJson($base.'/payment-records', [
+        'requestKey' => 'routine-bank-payment-0001',
+        'method' => 'bank_transfer', 'reference' => 'ROUTINE-BANK-001',
+        'amountMinor' => 150000,
+    ])->assertCreated()->assertJsonPath('data.status', 'pending_review')->json('data.id');
+    $this->getJson($base.'/folio-ledger')->assertOk()
+        ->assertJsonPath('data.requiresIndependentPaymentReview', false);
+    $this->postJson($base.'/payment-records/'.$id.'/review', [
+        'decision' => 'confirm', 'note' => 'Matched actual bank statement credit',
+    ])->assertOk()->assertJsonPath('data.status', 'staff_confirmed');
+    $this->getJson($base.'/folio-ledger')->assertOk()
+        ->assertJsonPath('data.payments.0.reviewedBy', (string) $actor->id)
+        ->assertJsonPath('data.summary.isSettled', false);
 });

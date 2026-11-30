@@ -194,6 +194,28 @@ final class FolioSettlementIntegrationTest extends TestCase
         ]);
     }
 
+    public function test_routine_bank_evidence_can_be_verified_by_its_recorder_when_policy_allows(): void
+    {
+        Schema::table('hotels', function (Blueprint $table): void {
+            $table->boolean('require_independent_payment_review')->default(false);
+        });
+        $service = new FolioSettlementService();
+        $hotel = $this->hotel();
+        $paymentId = $this->paymentEvidence();
+        $pending = $service->prepareVerification($hotel, 11, $paymentId, 4,
+            'bank_statement', 'statement-match-self-001');
+        $verified = $service->reviewVerification($hotel, 11, (int) $pending['id'], 4,
+            'verify', 'Actual bank statement credit matched.');
+        self::assertSame('verified', $verified['status']);
+        self::assertSame('4', $verified['reviewedBy']);
+        $statement = $service->statement($hotel, 11);
+        self::assertFalse($statement['requiresIndependentPaymentReview']);
+        self::assertFalse($statement['paymentEvidenceIndependentlyReviewed']);
+        $service->allocate($hotel, 11, $paymentId, 4,
+            'allocation-self-review', 'guest', 'guest-11', 11200, 13);
+        self::assertSame(0, $service->statement($hotel, 11)['remainingMinor']);
+    }
+
     public function test_bank_evidence_requires_independent_review_and_allocation_is_idempotent(): void
     {
         $service = new FolioSettlementService();

@@ -35,6 +35,7 @@ class HotelController
             'address' => ['sometimes', 'nullable', 'string', 'max:300'],
             'contactEmail' => ['sometimes', 'nullable', 'email', 'max:255'],
             'contactPhone' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'requireIndependentPaymentReview' => ['sometimes', 'boolean'],
         ])->validate();
 
         DB::transaction(function () use ($request, $hotel, $attributes): void {
@@ -44,6 +45,7 @@ class HotelController
                 'address' => $locked->address,
                 'contactEmail' => $locked->contact_email,
                 'contactPhone' => $locked->contact_phone,
+                'requireIndependentPaymentReview' => (bool) $locked->require_independent_payment_review,
             ];
             $values = [];
             foreach (['name', 'address', 'contactEmail', 'contactPhone'] as $field) {
@@ -54,6 +56,9 @@ class HotelController
                 }
                 $values[$field] = $value === '' ? null : $value;
             }
+            if (array_key_exists('requireIndependentPaymentReview', $attributes)) {
+                $values['requireIndependentPaymentReview'] = (bool) $attributes['requireIndependentPaymentReview'];
+            }
             $after = [...$before, ...$values];
             if ($before === $after) return;
 
@@ -61,6 +66,7 @@ class HotelController
             $locked->address = $after['address'];
             $locked->contact_email = $after['contactEmail'];
             $locked->contact_phone = $after['contactPhone'];
+            $locked->require_independent_payment_review = $after['requireIndependentPaymentReview'];
             $locked->save();
 
             DB::table('catalog_audit_logs')->insert([
@@ -124,6 +130,7 @@ class HotelController
             'address' => $hotel->address,
             'contactEmail' => $hotel->contact_email,
             'contactPhone' => $hotel->contact_phone,
+            'requireIndependentPaymentReview' => (bool) $hotel->require_independent_payment_review,
         ]]);
     }
 }

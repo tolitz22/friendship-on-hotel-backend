@@ -14,7 +14,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 /**
  * Phase 61: settlement evidence and allocation without replacing the folio.
  *
- * Verified means independently reviewed documentary evidence or a reconciled
+ * Verified means authorized review of documentary evidence or a reconciled
  * cashier shift; it does not mean PSP/bank API confirmation. No refund is
  * disbursed here. Booking charges/payments remain in their original tables.
  */
@@ -109,9 +109,6 @@ final class FolioSettlementService
             if ($verification->status !== 'pending') {
                 throw ValidationException::withMessages(['verification' => 'Only pending evidence can be reviewed.']);
             }
-            if ($decision === 'verify' && (int) $verification->prepared_by === $reviewerId) {
-                throw ValidationException::withMessages(['reviewer' => 'A different administrator must verify payment evidence.']);
-            }
             if (!in_array($decision, ['verify', 'reject'], true) || mb_strlen(trim($note)) < 10) {
                 throw ValidationException::withMessages(['decision' => 'A decision and substantive review note are required.']);
             }
@@ -119,7 +116,12 @@ final class FolioSettlementService
             if ($payment->status !== 'staff_confirmed') {
                 throw ValidationException::withMessages(['payment' => 'Payment is no longer staff confirmed.']);
             }
-            if ($decision === 'verify' && (int) $payment->recorded_by === $reviewerId) {
+            $independent = $payment->method !== 'bank_transfer'
+                || PaymentReviewPolicy::requiresIndependentReview($hotel, $bookingId);
+            if ($decision === 'verify' && $independent && (int) $verification->prepared_by === $reviewerId) {
+                throw ValidationException::withMessages(['reviewer' => 'A different administrator must verify payment evidence.']);
+            }
+            if ($decision === 'verify' && $independent && (int) $payment->recorded_by === $reviewerId) {
                 throw ValidationException::withMessages([
                     'reviewer' => 'The payment recorder cannot independently verify their own evidence.',
                 ]);
@@ -196,7 +198,7 @@ final class FolioSettlementService
                 ->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)
                 ->where('payment_record_id', $paymentId)->where('status', 'verified')->exists();
             if ($payment->status !== 'staff_confirmed' || !$verified) {
-                throw ValidationException::withMessages(['payment' => 'Independently verified payment evidence required for allocation.']);
+                throw ValidationException::withMessages(['payment' => 'Verified payment evidence required for allocation.']);
             }
             $allocated = (int) DB::table('folio_settlement_allocations')
                 ->where('hotel_id', $hotel->id)->where('payment_record_id', $paymentId)->sum('amount_minor');
@@ -280,7 +282,7 @@ final class FolioSettlementService
             $snapshot = $statement;
             unset($snapshot['cashShiftContexts'], $snapshot['simplifiedCashierModeEnabled'],
                 $snapshot['routineCashCheckoutEligible'], $snapshot['routineCashCheckoutReason'],
-                $snapshot['routineCashCheckoutAudit']);
+                $snapshot['routineCashCheckoutAudit'], $snapshot['requiresIndependentPaymentReview']);
             $encoded = json_encode($snapshot, JSON_THROW_ON_ERROR);
             $id = DB::table('folio_settlement_signoffs')->insertGetId([
                 'hotel_id' => $hotel->id, 'folio_id' => $folio->id,
@@ -565,7 +567,17 @@ final class FolioSettlementService
             'signedAt' => $signed?->signed_at,
             'signedBy' => $signed === null ? null : (string) $signed->approved_by,
             'isTaxInvoice' => false, 'bankOrGatewayApiVerified' => false,
-            'paymentEvidenceIndependentlyReviewed' => $pending === 0,
+            'paymentEvidenceIndependentlyReviewed' => $pending === 0
+                && !DB::table('folio_settlement_verifications as v')
+                    ->join('folio_payment_records as p', function ($join): void {
+                        $join->on('v.payment_record_id', '=', 'p.id')->on('v.hotel_id', '=', 'p.hotel_id');
+                    })
+                    ->where('v.hotel_id', $hotel->id)->where('v.folio_id', $folio->id)
+                    ->where('v.status', 'verified')->where(function ($query): void {
+                        $query->whereColumn('v.reviewed_by', 'v.prepared_by')
+                            ->orWhereColumn('v.reviewed_by', 'p.recorded_by');
+                    })->exists(),
+            'requiresIndependentPaymentReview' => PaymentReviewPolicy::requiresIndependentReview($hotel, $bookingId),
             'settlementWorkflowEnabled' => (bool) config('financial_accounting.enable_verified_settlement', false),
             'simplifiedCashierModeEnabled' => (bool) config('financial_accounting.simplified_cashier_mode', false),
         ];
