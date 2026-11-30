@@ -160,6 +160,11 @@ it('closes seven consecutive synthetic Client Demo business dates through actual
             }
         }
         if ($day === 3) {
+            $expense = ['requestKey' => 'week-direct-expense','payee' => 'Synthetic utility provider',
+                'description' => 'Electricity','department' => 'utilities','category' => 'utilities',
+                'serviceDate' => $date,'amountMinor' => 35000,'paymentSource' => 'hotel_bank','paymentReference' => 'WEEK-UTILITY-01'];
+            $this->postJson($base.'/expenses', $expense)->assertCreated();
+            $this->postJson($base.'/expenses', $expense)->assertOk()->assertJsonPath('data.replayed', true);
             $supplier = $this->postJson($base.'/suppliers', ['name' => 'Synthetic laundry', 'paymentTermsDays' => 0, 'isActive' => true])->assertCreated()->json('data.id');
             $invoice = ['requestKey' => 'week-supplier-invoice','supplierId' => $supplier,'invoiceReference' => 'WEEK-INV-01',
                 'description' => 'Laundry services','department' => 'rooms','category' => 'laundry',
@@ -200,6 +205,7 @@ it('closes seven consecutive synthetic Client Demo business dates through actual
             $signIn($reviewer);
             $this->postJson($path.'/reconcile', ['decision' => 'flag', 'note' => 'Investigate synthetic physical variance'])->assertOk();
             $this->getJson($clock)->assertOk()->assertJsonPath('data.canClose', false);
+            expect(app(\App\Services\Finance\FinancialBusinessDayCloseService::class)->pendingReviewBlockers($hotel->id))->toHaveKey('cashier_shifts');
             $signIn($admin);
             $recount = $this->postJson($path.'/recount', ['countedCashMinor' => $count,
                 'evidenceReference' => 'WEEK-COUNT-'.$day, 'note' => 'Physical recount confirms synthetic difference'])->assertOk()->json('data.latestRecount.id');
