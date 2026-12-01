@@ -366,3 +366,74 @@ it('keeps queued webhook notifications inert while processing is disabled', func
     expect(DB::table('financial_posting_journals')->count())->toBe(0);
     expect(DB::table('online_booking_live_receipts')->count())->toBe(0);
 });
+
+it('reverses a posted bank payout once only after provider and independent bank return review', function (): void {
+    [$hotel,$hold,$unused]=sandboxPaymentFixture();
+    $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+    $actor=(int)auth()->id();
+    $date=now($hotel->timezone?:'Asia/Manila')->toDateString();
+    $key='sk_live_returnfixture';$bankHash=hash('sha256','bank_fixture:000123456789');
+    config(['online_payments.live_payout_enabled'=>true,'online_payments.live_retrieval_enabled'=>true,
+        'online_payments.live_payout_return_enabled'=>false,'online_payments.live_merchant_map'=>$hotel->id.':merchant_fixture',
+        'online_payments.live_credentials'=>json_encode([(string)$hotel->id=>['merchantId'=>'merchant_fixture',
+            'secretKey'=>$key,'returnUrl'=>'https://example.test/return','methods'=>['gcash'],
+            'payoutOrganizationId'=>'org_fixture','payoutBankDestinationSha256'=>$bankHash]])]);
+    DB::table('financial_business_clocks')->insert(['hotel_id'=>$hotel->id,'business_date'=>$date,'status'=>'open']);
+    DB::table('financial_accounting_periods')->insert(['hotel_id'=>$hotel->id,'starts_on'=>$date,'ends_on'=>$date,'status'=>'open']);
+    DB::table('online_booking_live_receipts')->insert(['hold_id'=>$hold,'hotel_id'=>$hotel->id,'merchant_id'=>'merchant_fixture',
+        'provider_session_id'=>'cs_returnfixture','provider_payment_id'=>'pay_returnfixture','mode'=>'live','currency'=>'PHP',
+        'gross_minor'=>140000,'fee_minor'=>3500,'net_minor'=>136500,'provider_paid_at'=>now(),'verified_at'=>now(),
+        'evidence_sha256'=>str_repeat('a',64),'status'=>'converted']);
+    $journal=app(\App\Services\Finance\FinancialJournalPostingService::class);
+    $journal->post((int)$hotel->id,'fixture-return-receipt','gateway_receipt','fixture-receipt','Synthetic receipt',[
+        ['account_code'=>'gateway_clearing','debit_minor'=>136500,'credit_minor'=>0],
+        ['account_code'=>'gateway_processing_fee_expense','debit_minor'=>3500,'credit_minor'=>0],
+        ['account_code'=>'unapplied_gateway_receipts','debit_minor'=>0,'credit_minor'=>140000],
+    ],$actor);
+    $id=(string)Str::uuid();
+    $original=$journal->post((int)$hotel->id,'gateway-payout-'.$id,'gateway_payout','po_returnfixture','Reviewed PayMongo bank payout',[
+        ['account_code'=>'hotel_bank','debit_minor'=>136500,'credit_minor'=>0],
+        ['account_code'=>'gateway_clearing','debit_minor'=>0,'credit_minor'=>136500],
+    ],$actor);
+    $reviewer=User::create(['name'=>'Return reviewer','email'=>uniqid().'@example.test','password'=>'TestPassword123!']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$reviewer->id,'role'=>'admin','is_active'=>true]);
+    DB::table('live_gateway_payouts')->insert(['id'=>$id,'hotel_id'=>$hotel->id,'provider_payout_id'=>'po_returnfixture',
+        'merchant_id'=>'merchant_fixture','organization_id'=>'org_fixture','credential_fingerprint'=>hash('sha256',$key),
+        'bank_destination_sha256'=>$bankHash,'provider_evidence_sha256'=>str_repeat('b',64),'gross_minor'=>140000,
+        'fee_minor'=>3500,'net_minor'=>136500,'refund_offset_minor'=>0,'provider_deposit_date'=>$date,'bank_deposit_date'=>$date,
+        'bank_reference'=>'BANK-FIXTURE-001','statement_reference'=>'STATEMENT-FIXTURE-001','statement_sha256'=>str_repeat('c',64),
+        'status'=>'posted','prepared_by'=>$actor,'reviewed_by'=>$reviewer->id,'journal_id'=>$original,'created_at'=>now(),'updated_at'=>now()]);
+    DB::table('live_gateway_payout_items')->insert(['payout_id'=>$id,'hold_id'=>$hold,'provider_payment_id'=>'pay_returnfixture',
+        'balance_transaction_id'=>'bal_returnfixture','gross_minor'=>140000,'fee_minor'=>3500,'net_minor'=>136500]);
+    $resource=['data'=>['id'=>'po_returnfixture','type'=>'payout','attributes'=>[
+        'organization'=>['id'=>'org_fixture'],'currency'=>'PHP','status'=>'returned','bank_id'=>'bank_fixture',
+        'bank_account_number'=>'000123456789','last_payout_transfer'=>['id'=>'tr_returnfixture','receiver_account_number'=>'000123456789','status'=>'returned'],
+        'amount'=>140000,'fee'=>3500,'net_amount'=>136500,'converted_net_amount'=>136500,'status_updated_at'=>now()->timestamp,
+    ]]];
+    Http::preventStrayRequests();
+    Http::fake(['https://api.paymongo.com/v1/payouts/po_returnfixture'=>Http::response($resource)]);
+    $path='/api/v1/hotels/'.$hotel->id.'/online-booking-live-payouts';
+    $return=$path.'/'.$id.'/return';
+    $input=['bankAmountMinor'=>136500,'bankReturnDate'=>$date,'bankReference'=>'BANK-RETURN-001',
+        'statementReference'=>'STATEMENT-RETURN-001','statementSha256'=>str_repeat('d',64),'bankEvidenceReviewed'=>true];
+    $this->postJson($return,$input)->assertConflict();
+    config(['online_payments.live_payout_return_enabled'=>true]);
+    $this->postJson($return,[...$input,'bankAmountMinor'=>136499])->assertUnprocessable();
+    $this->postJson($return,$input)->assertOk()->assertJsonPath('data.status','pending');
+    $this->postJson($return,$input)->assertOk()->assertJsonPath('data.status','pending');
+    $review=['note'=>'Independently matched the actual synthetic bank debit','bankEvidenceReviewed'=>true];
+    $this->postJson($return.'/review',$review)->assertForbidden();
+    Sanctum::actingAs($reviewer,['hotel:read','hotel:write']);
+    $this->postJson($return.'/review',[...$review,'bankEvidenceReviewed'=>false])->assertUnprocessable();
+    $reversal=$this->postJson($return.'/review',$review)->assertOk()->assertJsonPath('data.status','posted')->json('data.journalId');
+    $this->postJson($return.'/review',$review)->assertOk()->assertJsonPath('data.journalId',$reversal);
+    expect((int)DB::table('financial_posting_journals')->where('id',$reversal)->value('reverses_journal_id'))->toBe($original);
+    expect(DB::table('financial_posting_journals')->where('reverses_journal_id',$original)->count())->toBe(1);
+    expect(DB::table('live_gateway_payout_items')->count())->toBe(1);
+    $this->getJson($path)->assertOk()->assertJsonPath('data.metrics.returnedPayoutMinor',136500)
+        ->assertJsonPath('data.metrics.expectedClearingMinor',136500)->assertJsonPath('data.metrics.ledgerClearingMinor',136500)
+        ->assertJsonPath('data.metrics.reconciled',true);
+    DB::table('financial_posting_lines')->where('journal_id',$reversal)->where('account_code','hotel_bank')->update(['credit_minor'=>136499]);
+    $this->postJson($return.'/review',$review)->assertConflict();
+    $this->getJson($path)->assertOk()->assertJsonPath('data.metrics.reconciled',false);
+});
