@@ -15,4 +15,6 @@ The subsequent `php scripts/real-engine-cash-checkout-race.php` probe passed ind
 
 The same probe races two submissions of the linked cleaning checklist and then two final inspection submissions by the same synthetic housekeeper. Each pair produced one HTTP 200 and one stale-revision conflict on both engines. Cleaning advanced the task once and left advisory readiness false. The two inspection workers advanced the task once, wrote one inspection and made advisory readiness true.
 
-Payment and close coverage is limited to the operations named in these probes. Competing readiness changes against check-in and an overlapping payment-versus-checkout attempt remain open. The separate engine feature suites and the backup drill are tracked in their own records.
+The probe also releases payment and checkout workers together for an unpaid, checked-in stay. In the observed PostgreSQL run, payment posted before checkout evaluated the bill and both operations succeeded. In the observed MySQL run, checkout returned a conflict, leaving the booking checked in with no checkout audit or turnover link. Once payment posted, a checkout retry succeeded. Each engine ended with one 112,000-centavo payment, its matching receipt, a single checkout audit referencing that receipt, and one linked turnover task. The probe accepts either lock acquisition order on either engine.
+
+Competing readiness changes against check-in remain open. The separate engine feature suites and the backup drill are tracked in their own records.

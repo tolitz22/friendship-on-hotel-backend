@@ -41,7 +41,8 @@ if (($argv[1] ?? null) === 'worker') {
     try {
         $result = match ($operation) {
             'payment' => app(CashierShiftService::class)->receive($hotel, (int) $actorId, (int) $parameter, (int) $recordId, [
-                'requestKey' => 'qa-checkout-race-cash', 'reference' => 'QA-CHECKOUT-RACE-CASH',
+                'requestKey' => 'qa-checkout-race-cash-'.$recordId,
+                'reference' => 'QA-CHECKOUT-RACE-CASH-'.$recordId,
                 'amountMinor' => 112000, 'cashTenderedMinor' => 120000, 'changeGivenMinor' => 8000,
             ])['replayed'] ? 'replayed' : 'posted',
             'checkout' => app(ReservationStayLifecycleService::class)->transition(
@@ -84,11 +85,11 @@ function raceHousekeeping(string $operation, Hotel $hotel, int $actor, string $t
     return 'http_'.$response->getStatusCode();
 }
 
-function runRace(string $operation, int $hotel, int $actor, int $record, int $parameter): array
+function runRace(array $operations, int $hotel, int $actor, int $record, int $parameter): array
 {
     $workers = [];
     try {
-        for ($index = 0; $index < 2; $index++) {
+        foreach ($operations as $operation) {
             $pipes = [];
             $command = [PHP_BINARY, __FILE__, 'worker', $operation, (string) $hotel, (string) $actor, (string) $record, (string) $parameter];
             $worker = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR], $pipes);
@@ -132,29 +133,37 @@ function runRace(string $operation, int $hotel, int $actor, int $record, int $pa
     }
 }
 
+function createCheckedInStay(Hotel $hotel, int $actor, int $type, string $number): array
+{
+    $room = $hotel->rooms()->create(['room_type_id' => $type, 'number' => $number]);
+    $today = now($hotel->timezone);
+    $arrival = $today->copy()->subDay()->toDateString();
+    $booking = DB::table('reservation_records')->insertGetId([
+        'hotel_id' => $hotel->id, 'room_type_id' => $type, 'assigned_room_id' => $room->id,
+        'reference' => 'QA-RACE-STAY-'.$number, 'lifecycle_state' => 'checked_in',
+        'check_in' => $arrival, 'check_out' => $today->toDateString(),
+    ]);
+    $folio = DB::table('reservation_folios')->insertGetId([
+        'hotel_id' => $hotel->id, 'reservation_record_id' => $booking, 'created_by' => $actor, 'currency' => 'PHP',
+    ]);
+    DB::table('folio_entries')->insert([
+        'hotel_id' => $hotel->id, 'folio_id' => $folio, 'entry_type' => 'room_night', 'description' => 'QA night',
+        'stay_date' => $arrival, 'amount_minor' => 112000, 'actor_id' => $actor,
+    ]);
+
+    return [$room->id, $booking, $folio];
+}
+
 $hotel = Hotel::create(['name' => 'QA cash checkout race', 'timezone' => 'Asia/Manila', 'currency' => 'PHP']);
 $actor = User::create(['name' => 'QA cashier', 'email' => 'qa-race-'.bin2hex(random_bytes(8)).'@example.test',
     'password' => bin2hex(random_bytes(24))]);
 $hotel->memberships()->create(['user_id' => $actor->id, 'role' => 'front_desk']);
 $type = $hotel->roomTypes()->create(['name' => 'QA Standard', 'max_occupancy' => 2]);
-$room = $hotel->rooms()->create(['room_type_id' => $type->id, 'number' => 'QA-101']);
-$arrival = now('Asia/Manila')->subDay()->toDateString();
-$booking = DB::table('reservation_records')->insertGetId([
-    'hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'assigned_room_id' => $room->id,
-    'reference' => 'QA-RACE-STAY', 'lifecycle_state' => 'checked_in',
-    'check_in' => $arrival, 'check_out' => now('Asia/Manila')->toDateString(),
-]);
-$folio = DB::table('reservation_folios')->insertGetId([
-    'hotel_id' => $hotel->id, 'reservation_record_id' => $booking, 'created_by' => $actor->id, 'currency' => 'PHP',
-]);
-DB::table('folio_entries')->insert([
-    'hotel_id' => $hotel->id, 'folio_id' => $folio, 'entry_type' => 'room_night', 'description' => 'QA night',
-    'stay_date' => $arrival, 'amount_minor' => 112000, 'actor_id' => $actor->id,
-]);
+[$room, $booking, $folio] = createCheckedInStay($hotel, $actor->id, $type->id, 'QA-101');
 $shift = (int) app(CashierShiftService::class)->open($hotel, $actor->id, 50000)['id'];
 
-$payments = runRace('payment', $hotel->id, $actor->id, $booking, $shift);
-$checkouts = runRace('checkout', $hotel->id, $actor->id, $booking, $shift);
+$payments = runRace(['payment', 'payment'], $hotel->id, $actor->id, $booking, $shift);
+$checkouts = runRace(['checkout', 'checkout'], $hotel->id, $actor->id, $booking, $shift);
 $paymentRows = DB::table('folio_payment_records')->where('hotel_id', $hotel->id)->where('folio_id', $folio);
 $receipts = DB::table('cashier_shift_receipts')->where('hotel_id', $hotel->id)->where('shift_id', $shift);
 $turnover = DB::table('reservation_turnover_links')->where('hotel_id', $hotel->id)->where('reservation_record_id', $booking);
@@ -167,6 +176,36 @@ if ($payments !== ['posted', 'replayed'] || $checkouts !== ['checked_out', 'http
 }
 echo "$engine: one cash payment, one replay, one checkout, one conflict, one linked turnover task.\n";
 
+[, $overlapBooking, $overlapFolio] = createCheckedInStay($hotel, $actor->id, $type->id, 'QA-102');
+$overlap = runRace(['payment', 'checkout'], $hotel->id, $actor->id, $overlapBooking, $shift);
+$overlapPayment = DB::table('folio_payment_records')->where('hotel_id', $hotel->id)->where('folio_id', $overlapFolio);
+$overlapReceipt = (clone $receipts)->where('reservation_record_id', $overlapBooking)->sole();
+$overlapAudit = DB::table('simplified_cash_checkout_audits')->where('hotel_id', $hotel->id)
+    ->where('reservation_record_id', $overlapBooking);
+$overlapTurnover = DB::table('reservation_turnover_links')->where('hotel_id', $hotel->id)
+    ->where('reservation_record_id', $overlapBooking);
+$overlapState = DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $overlapBooking);
+if ($overlap === ['http_409', 'posted']) {
+    if ($overlapAudit->exists() || $overlapTurnover->exists() || $overlapState->value('lifecycle_state') !== 'checked_in') {
+        throw new RuntimeException('Checkout before payment left partial records.');
+    }
+    app(ReservationStayLifecycleService::class)->transition($hotel, $actor->id, $overlapBooking, 'check_out');
+} elseif ($overlap !== ['checked_out', 'posted']) {
+    throw new RuntimeException('Unexpected concurrent payment and checkout outcomes: '.json_encode($overlap));
+}
+$audit = $overlapAudit->sole();
+$payment = $overlapPayment->sole();
+$snapshot = json_decode($audit->receipt_snapshot, true, flags: JSON_THROW_ON_ERROR);
+if ($overlapTurnover->count() !== 1 || $overlapState->value('lifecycle_state') !== 'checked_out'
+    || (int) $payment->amount_minor !== 112000 || (int) $overlapReceipt->net_receipt_minor !== 112000
+    || (int) $overlapReceipt->payment_id !== (int) $payment->id
+    || (int) $audit->recorded_charges_minor !== 112000 || (int) $audit->net_cash_minor !== 112000
+    || (int) $audit->receipt_count !== 1 || array_column($snapshot['receipts'], 'paymentId') !== [(string) $payment->id]
+    || $receipts->count() !== 2 || (int) $receipts->sum('amount_minor') !== 224000) {
+    throw new RuntimeException('Concurrent payment and checkout did not reconcile to one audited receipt per stay.');
+}
+echo "$engine: overlapping payment and checkout produced ".implode(', ', $overlap).", one audited receipt and one turnover task.\n";
+
 $cleaner = User::create(['name' => 'QA housekeeper', 'email' => 'qa-race-'.bin2hex(random_bytes(8)).'@example.test',
     'password' => bin2hex(random_bytes(24))]);
 $hotel->memberships()->create(['user_id' => $cleaner->id, 'role' => 'housekeeping']);
@@ -177,19 +216,19 @@ $started = $housekeeping->update(staffRequest($cleaner, [
     'expectedRevision' => $claimed['revision'], 'status' => 'in_progress',
 ]), $hotel, $task)->getData(true)['data'];
 $competing = ['http_200', 'http_409'];
-$cleaning = runRace('cleaning', $hotel->id, $cleaner->id, (int) $task, $started['revision']);
+$cleaning = runRace(['cleaning', 'cleaning'], $hotel->id, $cleaner->id, (int) $task, $started['revision']);
 $finished = $housekeeping->show($hotel, $task)->getData(true)['data'];
 $readiness = app(RoomReadinessService::class);
 if ($cleaning !== $competing || $finished['revision'] !== $started['revision'] + 1
     || $finished['status'] !== 'done' || ! $finished['pendingInspection']
-    || $finished['completedBy'] !== (string) $cleaner->id || $readiness->show($hotel, $room->id)['advisoryReady']) {
+    || $finished['completedBy'] !== (string) $cleaner->id || $readiness->show($hotel, $room)['advisoryReady']) {
     throw new RuntimeException('Unexpected cleaning race outcomes: '.json_encode($cleaning));
 }
-$inspections = runRace('inspection', $hotel->id, $cleaner->id, (int) $task, $finished['revision']);
+$inspections = runRace(['inspection', 'inspection'], $hotel->id, $cleaner->id, (int) $task, $finished['revision']);
 $inspected = $housekeeping->show($hotel, $task)->getData(true)['data'];
 if ($inspections !== $competing || $inspected['revision'] !== $finished['revision'] + 1 || $inspected['pendingInspection']
-    || ! $readiness->show($hotel, $room->id)['advisoryReady']
-    || DB::table('room_readiness_inspections')->where('hotel_id', $hotel->id)->where('room_id', $room->id)->count() !== 1) {
+    || ! $readiness->show($hotel, $room)['advisoryReady']
+    || DB::table('room_readiness_inspections')->where('hotel_id', $hotel->id)->where('room_id', $room)->count() !== 1) {
     throw new RuntimeException('Unexpected inspection race outcomes: '.json_encode($inspections));
 }
 echo "$engine: one cleaning completion, one conflict, one room inspection, one conflict.\n";

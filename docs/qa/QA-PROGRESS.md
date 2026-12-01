@@ -43,6 +43,7 @@
 | SQLite baseline rerun after the initial seven-day test | PASS, 756 passed and 7,433 assertions. One opt-in skip and one Windows symlink warning. The expanded seven-day test passed separately with 179 assertions. |
 | Local real mobile cashier | PASS for the 390px balanced drawer flow on frontend `3762dfd`. Browser and PostgreSQL agreed on 51,234 centavos and zero variance. |
 | Existing race matrix | PASS, all 28 repository race commands completed on each of PostgreSQL 16.11 and MySQL 8.4.13. See [database concurrency evidence](QA-DATABASE-CONCURRENCY.md) for scope. |
+| Cash checkout and turnover races | PASS on PostgreSQL 16.11 and MySQL 8.4.13 for repeat cash submissions, repeat checkout, payment during checkout, competing cleaning completions and competing inspections. [Race results](QA-DATABASE-CONCURRENCY.md) |
 | MySQL compatibility baseline | PASS, 755 tests and 7,306 assertions, one separately exercised opt-in skip, and one Windows symlink warning. The migrated group and all nine isolated files returned exit 0. This baseline began before the seven-day test was added. |
 | Settlement-enabled engine suite | PASS on both engines, 10 tests and 59 assertions per engine under `FINANCE_ENABLE_VERIFIED_SETTLEMENT=true`. |
 | Real browser six-width layout | PASS for Front Desk, Guest Billing, Cashier Shifts and Daily Closing at 360, 390, 430, 768, 1024 and 1440px on frontend `3580a09`. |
