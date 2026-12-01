@@ -19,3 +19,7 @@ Route::post('/online-booking-live-payments/{hold}/reconcile', [\App\Http\Control
 Route::get('/online-booking-live-payouts', [\App\Http\Controllers\Api\LiveGatewayPayoutController::class, 'index'])->middleware('throttle:60,1');
 Route::post('/online-booking-live-payouts', [\App\Http\Controllers\Api\LiveGatewayPayoutController::class, 'prepare'])->middleware('throttle:5,1');
 Route::post('/online-booking-live-payouts/{payout}/review', [\App\Http\Controllers\Api\LiveGatewayPayoutController::class, 'review'])->whereUuid('payout')->middleware('throttle:5,1');
+
+Route::get('/online-booking-live-exceptions', [\App\Http\Controllers\Api\LiveGatewayExceptionController::class, 'index'])->middleware('throttle:60,1');
+Route::post('/online-booking-live-exceptions/import', [\App\Http\Controllers\Api\LiveGatewayExceptionController::class, 'import'])->middleware('throttle:5,1');
+Route::post('/online-booking-live-exceptions/{exception}/review', [\App\Http\Controllers\Api\LiveGatewayExceptionController::class, 'review'])->whereUuid('exception')->middleware('throttle:10,1');

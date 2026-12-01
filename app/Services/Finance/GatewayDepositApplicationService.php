@@ -114,6 +114,7 @@ final class GatewayDepositApplicationService
             $payment=DB::table('folio_payment_records')->where('hotel_id',$hotel->id)->where('folio_id',$folio->id)->where('id',$paymentId)->lockForUpdate()->first();
             abort_unless($payment !== null,404);
             $receipt=$this->verifiedConvertedReceipt($hotel,$folio,$payment);
+            LiveGatewayExceptionService::assertReceiptClear($hotel, $receipt->provider_payment_id);
             $already=$this->allocated($hotel,$folio,$payment,$receipt);
             $remaining=(int)$payment->amount_minor-$already;
             if ($remaining === 0) return ['appliedMinor'=>0,'totalAppliedMinor'=>$already,'remainingDepositMinor'=>0,'allocationIds'=>[]];

@@ -39,6 +39,9 @@ final class FinancialBusinessDayCloseService
                 DB::table('financial_business_clocks')->where('hotel_id',$hotelId)->value('business_date') ?? '0001-01-01')->exists()) {
             $blockers['gateway_payouts']='Review pending gateway bank payouts before closing this date.';
         }
+        if (\Illuminate\Support\Facades\Schema::hasTable('live_gateway_exceptions') && DB::table('live_gateway_exceptions')->where('hotel_id',$hotelId)->exists()) {
+            $blockers['gateway_exceptions']='Gateway refund/dispute evidence requires dedicated financial reconciliation before closing.';
+        }
         return $blockers;
     }
 

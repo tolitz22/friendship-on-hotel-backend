@@ -27,6 +27,7 @@ final class LiveGatewayPayoutService
         $f=DB::table('reservation_folios')->where('hotel_id',$hotel->id)->where('reservation_record_id',$r->reservation_record_id)->first();
         abort_unless($p!==null&&$f!==null&&(int)$p->folio_id===(int)$f->id,409,'Receipt folio missing.');
         app(GatewayDepositApplicationService::class)->verifiedConvertedReceipt($hotel,$f,$p);
+        LiveGatewayExceptionService::assertReceiptClear($hotel, $r->provider_payment_id);
         abort_if(DB::table('folio_refund_requests')->where('hotel_id',$hotel->id)->where('payment_record_id',$p->id)->exists(),409,'Receipt has refund history requiring reconciliation.');
         return $r;
     }

@@ -51,6 +51,7 @@ final class GatewayReceiptPostingService
             $query->where('hold_id', $row->hold_id)->orWhere('provider_payment_id', $row->provider_payment_id)
                 ->orWhere('provider_session_id', $row->provider_session_id);
         })->exists(), 409, 'Sandbox checkout evidence cannot fund a live reservation.');
+        LiveGatewayExceptionService::assertReceiptClear($hotel, $row->provider_payment_id);
         $quote = $snapshot['quote'];
         abort_unless(($snapshot['purpose'] ?? null) === 'public_quote' && ($snapshot['hotelId'] ?? null) === (string) $hotel->id
             && $quote['paymentChoice'] === 'online' && $quote['currency'] === 'PHP'
