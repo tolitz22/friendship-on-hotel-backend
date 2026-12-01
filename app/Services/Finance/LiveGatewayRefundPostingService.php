@@ -88,7 +88,8 @@ final class LiveGatewayRefundPostingService
             abort_if(DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('provider_payment_id',$r->provider_payment_id)->where('kind','dispute')->exists(),409,'Disputed receipts require separate reconciliation.');
             $all=(int)DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('provider_payment_id',$r->provider_payment_id)->where('kind','refund')->sum('amount_minor');
             abort_unless($all<=(int)$r->gross_minor&&$prior+(int)$e->amount_minor<=(int)$r->gross_minor,409,'Cumulative refund exceeds original payment.');
-            abort_if(DB::table('live_gateway_payout_items')->where('hold_id',$r->hold_id)->exists(),409,'Existing payout assignment requires mixed-payout reconciliation.');
+            abort_if(DB::table('live_gateway_payout_items as i')->join('live_gateway_payouts as p','p.id','=','i.payout_id')
+                ->where('i.hold_id',$r->hold_id)->where('p.status','!=','posted')->exists(),409,'Unresolved payout assignment requires reconciliation.');
             $clock=DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->lockForUpdate()->first();
             abort_unless(CarbonImmutable::parse($e->provider_transaction_at,config('app.timezone','UTC'))->greaterThanOrEqualTo(CarbonImmutable::parse($r->provider_paid_at,config('app.timezone','UTC'))),409,'Refund cannot precede payment.');
             $date=$this->date($hotel,$e->provider_transaction_at);
@@ -106,6 +107,13 @@ final class LiveGatewayRefundPostingService
                 'posted_by'=>$actor,'posting_note'=>trim($note),'posted_at'=>now(),'updated_at'=>now()]);
             return app(LiveGatewayExceptionService::class)->present(DB::table('live_gateway_exceptions')->where('id',$e->id)->firstOrFail());
         },3);
+    }
+    public function verifiedUnconvertedReceipt(Hotel $hotel,object $r):void {
+        $this->assertUnconverted($hotel,$r);
+        $this->verifyJournal($hotel,$r->receipt_journal_id,'gateway_unapplied_receipt',$r->hold_id,$this->receiptLines($r));
+        $total=$this->verifiedRefunds($hotel,$r);
+        abort_unless(in_array($r->status,['unapplied_posted','refunded'],true)&&$total>0
+            &&($r->status==='refunded')===($total===(int)$r->gross_minor),409,'Refunded receipt state mismatch.');
     }
     public function integrity(Hotel $hotel):array {
         if(!Schema::hasColumn('live_gateway_exceptions','refund_journal_id'))return [];
