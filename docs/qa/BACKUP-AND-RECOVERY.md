@@ -12,4 +12,10 @@ On 2026-12-01, run `QA-20261130-01` took a custom-format `pg_dump` of the isolat
 
 Source and restore both contained 2 hotels, 6 staff memberships, 1 reservation, 1 reconciled cashier shift, 224,000 centavos in folio entries and 114 migration records. Laravel connected to the restored database and `pms:financial-integrity --hotel=1` exited 0. It preserved the open 2026-12-01 business date and its outstanding manager-review blocker. The local dump contains synthetic fixture data and stays inside the QA container.
 
-This drill covers database-only recovery for the small local fixture. Deployed scheduling, encrypted off-host retention, attachment restoration, journal-bearing workloads, and representative RPO/RTO measurement remain open.
+## Attachment restore retest
+
+Later in the same run, the team repeated the custom-format dump and single-transaction restore into the newly named `foh_qa_browser_restore_20261201_attachments` database. Dump took 0.76 seconds, restore took 4.72 seconds, and the local archive was 564,965 bytes. Source and destination matched on two hotels, 19 hotel memberships, one reservation, two folio lines, two cashier shifts, and six private attachments. PostgreSQL decoded each restored attachment and independently computed the same six SHA-256 hashes as the source and stored integrity fields.
+
+Laravel's HTTP kernel connected to the restored database using the current code. A synthetic receptionist downloaded attachment 5 from conversation 9 with HTTP 200 and the matching SHA-256. An administrator from the other property received HTTP 404. The temporary access tokens were removed. `pms:financial-integrity --hotel=1` exited 0 and confirmed that the open date still required manager night-audit review before closing.
+
+These timings cover small synthetic dumps and restore commands. Deployed scheduling, encrypted off-host retention, a journal-bearing restore, and end-to-end recovery objectives under representative conditions remain open.

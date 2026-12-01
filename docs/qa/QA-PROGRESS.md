@@ -64,6 +64,8 @@
 | Seven-day historical reconciliation | PASS, 453 assertions on each of SQLite, PostgreSQL 16.11 and MySQL 8.4.13. Every closed report matched independent counts and totals after the final rollover. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) |
 | Independent-session mixed traffic | 3,136 timed requests across three matrices and a 20-hotel retest, no 5xx responses. The 20-hotel paced p95 was 307 ms. Synchronized burst p95 stayed above 750 ms in all three pool configurations. PostgreSQL independently reconciled every measured cash receipt and assignment. [Mixed traffic evidence](QA-LOCAL-PERFORMANCE.md) |
 | Forced readiness interleavings | PASS on PostgreSQL and MySQL. Holdings for maintenance, housekeeping, policy opt-in, inventory blocks and turnover blocked competing check-ins or inspections at the hotel-row lock. Fresh retries rejected the committed blockers. [Concurrency evidence](QA-DATABASE-CONCURRENCY.md) |
+| Seven-day corrections, expiry recovery and week totals | PASS, 531 assertions on each of SQLite, PostgreSQL and MySQL. Verifies seven drawers, thirteen journals, audited void, provisional discount, expense correction and return, and payment replay after bearer expiry. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) |
+| Local attachment restore | PASS, six restored attachment hashes matched, authorized download returned the same bytes and a different property was denied. [Recovery evidence](BACKUP-AND-RECOVERY.md) |
 
 ## Isolation and safety
 
@@ -75,4 +77,4 @@
 
 ## Next action
 
-Verify the remaining browser workflows and readiness races, extend the seven-day scenario through financial corrections and recovery, and measure critical browser page readiness and background processing under load. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)
+Verify the remaining browser workflows, exercise a payment interruption with a local process restart, and measure critical browser page readiness and background processing under load. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)

@@ -17,6 +17,7 @@ it('carries a paid stay, future reservation and drawer variances through seven c
         'financial_accounting.simplified_cashier_mode' => true,
         'financial_accounting.enable_verified_settlement' => true,
         'financial_accounting.enable_expense_posting' => true,
+        'financial_accounting.enable_expense_corrections' => true,
         'financial_accounting.enable_supplier_billing' => true,
         'financial_accounting.enable_employee_reimbursements' => true,
         'financial_accounting.enable_guest_deposit_posting' => true,
@@ -116,6 +117,7 @@ it('carries a paid stay, future reservation and drawer variances through seven c
     $group = null;
     $groupBookings = [];
     $earlyBooking = null;
+    $expenseId = null;
     foreach ([0, 0, 0, 0, -2500, 1200, 0] as $offset => $variance) {
         $day = $start->modify("+{$offset} days");
         $next = $day->modify('+1 day');
@@ -235,7 +237,32 @@ it('carries a paid stay, future reservation and drawer variances through seven c
         if ($offset === 3) {
             $this->postJson($base.'/bookings/'.$groupBookings[1].'/check-in')->assertOk();
             $this->getJson($base.'/group-reservations?status=fully_checked_in')->assertOk()->assertJsonPath('data.0.id', $group);
+            $credit = ['requestKey' => 'qa-seven-day-goodwill-credit', 'kind' => 'credit',
+                'amountMinor' => 10000, 'reason' => 'Manager-approved synthetic goodwill discount.'];
+            $this->postJson($futureBooking.'/folio-adjustments', $credit)->assertForbidden();
             Sanctum::actingAs($manager, $managerAbilities);
+            $this->postJson($futureBooking.'/folio-adjustments', $credit)->assertCreated();
+            $this->postJson($futureBooking.'/folio-adjustments', $credit)->assertOk()->assertJsonPath('data.replayed', true);
+            $mistake = $this->postJson($futureBooking.'/payment-records', [
+                'requestKey' => 'qa-seven-day-incorrect-deposit', 'method' => 'bank_transfer',
+                'reference' => 'QA-REFERENCE-ENTERED-IN-ERROR', 'amountMinor' => 50000,
+            ])->assertCreated()->json('data.id');
+            $void = ['requestKey' => 'qa-seven-day-void-mistake', 'reason' => 'The synthetic bank reference was entered against the wrong reservation.'];
+            $voidPath = $futureBooking.'/payment-records/'.$mistake.'/void';
+            $this->postJson($voidPath, $void)->assertForbidden();
+            Sanctum::actingAs($reviewer, $managerAbilities);
+            $this->postJson($voidPath, $void)->assertCreated()->assertJsonPath('data.status', 'voided');
+            $this->postJson($voidPath, $void)->assertOk()->assertJsonPath('data.replayed', true);
+            $this->assertDatabaseHas('folio_payment_voids', [
+                'hotel_id' => $hotel->id, 'payment_record_id' => $mistake,
+                'voided_by' => $reviewer->id, 'original_status' => 'pending_review',
+            ]);
+            $ledger = $futureBooking.'/folio-ledger';
+            $this->getJson($ledger)->assertOk()->assertJsonPath('data.summary.provisionalDifferenceMinor', 134000)
+                ->assertJsonPath('data.summary.pendingReviewPaymentsMinor', 0)
+                ->assertJsonPath('data.summary.staffConfirmedPaymentsMinor', 80000)
+                ->assertJsonPath('data.summary.isSettled', false);
+
             $cancelled = $this->postJson($base.'/bookings', $pricing + [
                 'idempotencyKey' => 'qa-seven-day-cancelled', 'checkIn' => '2026-12-09', 'checkOut' => '2026-12-10',
             ])->assertCreated()->json('data.id');
@@ -306,7 +333,7 @@ it('carries a paid stay, future reservation and drawer variances through seven c
                 'description' => 'Synthetic cleaning supplies', 'department' => 'rooms',
                 'category' => 'cleaning_supplies', 'serviceDate' => $date, 'amountMinor' => 5000,
             ];
-            $this->postJson($shift.'/expense-payouts', $expense)->assertCreated();
+            $expenseId = $this->postJson($shift.'/expense-payouts', $expense)->assertCreated()->json('data.expenseId');
             $this->postJson($shift.'/expense-payouts', $expense)->assertOk()->assertJsonPath('data.replayed', true);
             $expectedCash -= 5000;
 
@@ -341,6 +368,33 @@ it('carries a paid stay, future reservation and drawer variances through seven c
         }
         if ($offset === 5) {
             Sanctum::actingAs($manager, $managerAbilities);
+            $correctionPath = $base.'/expenses/'.$expenseId.'/corrections';
+            $correction = ['requestKey' => 'qa-seven-day-expense-correction', 'kind' => 'amount_correction',
+                'correctedAmountMinor' => 3500, 'reason' => 'Synthetic supplier corrected an overstated charge after closing.'];
+            $correctionId = $this->postJson($correctionPath, $correction)->assertCreated()->json('data.correctionId');
+            $this->postJson($correctionPath, $correction)->assertOk()->assertJsonPath('data.replayed', true);
+            $decision = ['decision' => 'approve', 'note' => 'Independent review of the synthetic supplier correction.'];
+            $reviewPath = $base.'/expense-corrections/'.$correctionId.'/decision';
+            $this->postJson($reviewPath, $decision)->assertForbidden();
+            Sanctum::actingAs($reviewer, $managerAbilities);
+            $this->postJson($reviewPath, $decision)->assertOk()->assertJsonPath('data.decision', 'approve');
+            $this->postJson($reviewPath, $decision)->assertOk()->assertJsonPath('data.replayed', true);
+            $this->assertDatabaseHas('hotel_expenses', ['hotel_id' => $hotel->id, 'id' => $expenseId, 'amount_minor' => 5000]);
+
+            Sanctum::actingAs($cashier, $cashierAbilities);
+            $returnPath = $shift.'/expenses/'.$expenseId.'/cash-returns';
+            $return = ['requestKey' => 'qa-seven-day-expense-cash-return', 'correctionId' => $correctionId,
+                'amountMinor' => 1500, 'evidenceReference' => 'QA-SUPPLIER-RETURN', 'reason' => 'Supplier returned the excess cash.'];
+            $this->postJson($returnPath, array_replace($return, ['amountMinor' => 1501]))->assertConflict();
+            $cashReturn = $this->postJson($returnPath, $return)->assertCreated()->json('data.cashReturnId');
+            $this->postJson($returnPath, $return)->assertOk()->assertJsonPath('data.replayed', true);
+            $expectedCash += 1500;
+
+            Sanctum::actingAs($reviewer, $managerAbilities);
+            $this->postJson($base.'/expense-cash-returns/'.$cashReturn.'/review', [
+                'decision' => 'approve', 'note' => 'Independent review of the synthetic cash return.',
+            ])->assertOk()->assertJsonPath('data.decision', 'approve');
+            Sanctum::actingAs($manager, $managerAbilities);
             $block = $this->postJson($base.'/inventory-blocks', [
                 'roomId' => $transferRoom, 'checkIn' => $date, 'checkOut' => '2026-12-07',
                 'reason' => 'Synthetic maintenance room restriction',
@@ -357,6 +411,24 @@ it('carries a paid stay, future reservation and drawer variances through seven c
                 ->assertJsonPath('data.roomId', $transferRoom)->json('data.housekeepingTaskId');
             $this->postJson($transfer, $move)->assertConflict();
             $this->assertDatabaseHas('housekeeping_tasks', ['id' => $transferTask, 'room_id' => $room, 'type' => 'checkout_clean']);
+            $partials = $shift.'/bookings/'.$extendedBooking.'/cash-receipts';
+            $installment = ['requestKey' => 'qa-seven-day-recovered-installment', 'reference' => 'QA-PARTIAL-CASH',
+                'amountMinor' => 23000, 'cashTenderedMinor' => 25000, 'changeGivenMinor' => 2000];
+            $expiring = $cashier->createToken('qa-impending-expiry', $cashierAbilities, now()->addMinute());
+            $oldSession = ['Authorization' => 'Bearer '.$expiring->plainTextToken];
+            auth()->forgetGuards();
+            $paymentId = $this->postJson($partials, $installment, $oldSession)->assertCreated()->json('data.paymentId');
+            $this->travelTo($day->modify('+2 minutes'));
+            auth()->forgetGuards();
+            $this->postJson($partials, $installment, $oldSession)->assertUnauthorized();
+            $fresh = $cashier->createToken('qa-recovered-session', $cashierAbilities);
+            $newSession = ['Authorization' => 'Bearer '.$fresh->plainTextToken];
+            auth()->forgetGuards();
+            $this->postJson($partials, $installment, $newSession)->assertOk()
+                ->assertJsonPath('data.paymentId', $paymentId)->assertJsonPath('data.replayed', true);
+            auth()->forgetGuards();
+            $this->postJson('/api/v1/auth/logout', [], $newSession)->assertOk();
+            $expectedCash += 23000;
             Sanctum::actingAs($cashier, $cashierAbilities);
         }
         if ($offset === 6) {
@@ -364,14 +436,14 @@ it('carries a paid stay, future reservation and drawer variances through seven c
             $this->postJson($extendedStay.'/check-out')->assertConflict();
             $payment = [
                 'requestKey' => 'qa-seven-day-extension-payment', 'reference' => 'QA-EXTENSION-CASH',
-                'amountMinor' => 453000, 'cashTenderedMinor' => 460000, 'changeGivenMinor' => 7000,
+                'amountMinor' => 430000, 'cashTenderedMinor' => 437000, 'changeGivenMinor' => 7000,
             ];
             $receipt = $shift.'/bookings/'.$extendedBooking.'/cash-receipts';
             $this->postJson($receipt, $payment)->assertCreated();
             $this->postJson($receipt, $payment)->assertOk()->assertJsonPath('data.replayed', true);
             $this->postJson($extendedStay.'/check-out')->assertOk()->assertJsonPath('data.status', 'checked_out');
             $this->getJson($extendedStay.'/turnover')->assertOk()->assertJsonPath('data.task.roomId', $transferRoom);
-            $expectedCash += 453000;
+            $expectedCash += 430000;
 
             foreach ($groupBookings as $position => $booking) {
                 $child = $base.'/bookings/'.$booking;
@@ -434,7 +506,7 @@ it('carries a paid stay, future reservation and drawer variances through seven c
         $expectedJournalTotal = match ($offset) {
             3 => 420000,
             4 => 54500,
-            5 => 1200,
+            5 => 4200,
             default => 0,
         };
         expect((int) $lines->sum('debit_minor'))->toBe($expectedJournalTotal)
@@ -453,7 +525,7 @@ it('carries a paid stay, future reservation and drawer variances through seven c
         }
         if ($variance !== 0) {
             $cash = $lines->where('account_code', 'cashier_cash');
-            $expectedCashMovement = $offset === 4 ? -7500 : 1200;
+            $expectedCashMovement = $offset === 4 ? -7500 : 2700;
             expect((int) $cash->sum('debit_minor') - (int) $cash->sum('credit_minor'))->toBe($expectedCashMovement);
         }
     }
@@ -462,11 +534,20 @@ it('carries a paid stay, future reservation and drawer variances through seven c
         'hotel_id' => $hotel->id, 'business_date' => '2026-12-08', 'version' => 7,
     ]);
     $this->assertDatabaseCount('cashier_shifts', 7);
-    $this->assertDatabaseCount('financial_posting_journals', 11);
+    $this->assertDatabaseCount('financial_posting_journals', 13);
+    $this->assertDatabaseCount('folio_payment_voids', 1);
+    $this->assertDatabaseCount('expense_cash_returns', 1);
     $this->assertDatabaseCount('reservation_turnover_links', 5);
     $this->assertDatabaseCount('reservation_room_transfers', 1);
-    $this->assertDatabaseCount('cashier_shift_receipts', 6);
-    expect((int) DB::table('cashier_shift_receipts')->where('hotel_id', $hotel->id)->sum('amount_minor'))->toBe(1685000);
+    $this->assertDatabaseCount('cashier_shift_receipts', 7);
+    $receipts = DB::table('cashier_shift_receipts')->where('hotel_id', $hotel->id);
+    expect((int) $receipts->sum('net_receipt_minor'))->toBe(1685000)
+        ->and((int) $receipts->sum('cash_tendered_minor') - (int) $receipts->sum('change_given_minor'))->toBe(1685000);
+    $drawers = DB::table('cashier_shifts')->where('hotel_id', $hotel->id)->where('status', 'reconciled');
+    expect($drawers->count())->toBe(7)
+        ->and((int) $drawers->sum('expected_cash_minor'))->toBe(2031500)
+        ->and((int) $drawers->sum('counted_cash_minor'))->toBe(2030200)
+        ->and((int) $drawers->sum('variance_minor'))->toBe(-1300);
     $this->assertDatabaseHas('reservation_pricing_revisions', [
         'hotel_id' => $hotel->id, 'reservation_record_id' => $earlyBooking,
         'original_subtotal_minor' => 112000, 'replacement_subtotal_minor' => 224000,
@@ -496,20 +577,30 @@ it('carries a paid stay, future reservation and drawer variances through seven c
     expect($employeePayable['outstandingMinor'])->toBe(5000)
         ->and($employeePayable['ledgerBalanceMinor'])->toBe(5000)
         ->and($employeePayable['reconciled'])->toBeTrue();
-    $payableLines = DB::table('financial_posting_lines as line')
+    $weekLines = DB::table('financial_posting_lines as line')
         ->join('financial_posting_journals as journal', 'journal.id', '=', 'line.journal_id')
-        ->where('journal.hotel_id', $hotel->id)->whereIn('line.account_code', ['accounts_payable', 'employee_payable'])
-        ->get(['line.account_code', 'line.debit_minor', 'line.credit_minor'])->groupBy('account_code');
-    foreach (['accounts_payable' => 12000, 'employee_payable' => 5000] as $account => $expectedLiability) {
-        expect((int) $payableLines[$account]->sum('credit_minor') - (int) $payableLines[$account]->sum('debit_minor'))
-            ->toBe($expectedLiability);
-    }
+        ->where('journal.hotel_id', $hotel->id)->get(['line.account_code', 'line.debit_minor', 'line.credit_minor']);
+    expect((int) $weekLines->sum('debit_minor'))->toBe(478700)
+        ->and((int) $weekLines->sum('credit_minor'))->toBe(478700);
+    $weekBalances = $weekLines->groupBy('account_code')->map(
+        fn ($lines): int => (int) $lines->sum('debit_minor') - (int) $lines->sum('credit_minor'),
+    );
+    expect($weekBalances->all())->toMatchArray([
+        'hotel_bank' => 85000, 'cashier_cash' => -4800, 'operating_expense' => 35500,
+        'AR' => 0, 'guest_deposit_liability' => 0, 'expense_correction_clearing' => 0,
+        'accounts_payable' => -12000, 'employee_payable' => -5000,
+    ]);
     $reports = $base.'/finance/night-audit-reconciliation?date=';
     $days = [
         [50000, 0, 0, 0], [162000, 0, 0, 0], [50000, 0, 0, 0], [50000, 0, 4, 420000],
-        [266500, -2500, 6, 54500], [51200, 1200, 1, 1200], [1399000, 0, 0, 0],
+        [266500, -2500, 6, 54500], [75700, 1200, 3, 4200], [1376000, 0, 0, 0],
     ];
     foreach ($days as $offset => [$drawer, $variance, $journals, $total]) {
+        $expectedExpense = match ($offset) {
+            4 => 37000,
+            5 => -1500,
+            default => 0,
+        };
         $this->getJson($reports.$expectedDates[$offset])->assertOk()
             ->assertJsonPath('data.businessDate', $expectedDates[$offset])
             ->assertJsonPath('data.financialJournalReconciled', true)
@@ -524,7 +615,9 @@ it('carries a paid stay, future reservation and drawer variances through seven c
             ->assertJsonPath('data.kpis.adrMinor', null)
             ->assertJsonPath('data.kpis.revparMinor', null)
             ->assertJsonPath('data.noShow.recognizedRevenueMinor', $offset === 3 ? 100000 : 0)
-            ->assertJsonPath('data.expenses.netExpenseMinor', $offset === 4 ? 37000 : 0);
+            ->assertJsonPath('data.expenses.netExpenseMinor', $expectedExpense)
+            ->assertJsonPath('data.expenses.physicalCashReturnMinor', $offset === 5 ? 1500 : 0)
+            ->assertJsonPath('data.expenses.clearingBalanceMinor', 0);
     }
     $this->getJson($reports.'2026-12-08')->assertOk()
         ->assertJsonPath('data.financialClose.status', 'missing')
