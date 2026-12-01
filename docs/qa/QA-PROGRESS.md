@@ -49,6 +49,10 @@
 | Expanded seven-day API walkthrough | PASS on SQLite, PostgreSQL and MySQL for 261 assertions. Adds partial group arrival and departure, and unpaid priced cancellation. The full scenario remains open. |
 | Local read performance | 580 requests with zero non-200 responses across 1, 5 and 20 active hotels. The 5- and 20-hotel p95 exceeded the proposed threshold on the single-worker development server. See [local performance](QA-LOCAL-PERFORMANCE.md). |
 | Four-worker Billing fix | PASS for 13 targeted tests and 41 assertions per test invocation and for the two real browser smoke cases. Four-worker overall p95 for 20 hotels improved from 1,566 ms to 1,161 ms. The proposed 750 ms remains unmet at that load. |
+| Billing commit full SQLite rerun | PASS with 758 tests and 7,577 assertions, the separately exercised opt-in skip, and the known Windows symlink warning. This run preceded the Daily Closing change. |
+| Daily Closing read optimization | No-show list cap, exact count and single correction lookup verified on SQLite, PostgreSQL and MySQL. The broader SQLite no-show and close regression passed 125 tests and 2,032 assertions. Direct controller SQL count fell from 35 to 25. |
+| Latest read sample | 580 HTTP 200 responses, p95 596 ms overall and 668 ms for Daily Closing at 20 hotels. Mixed traffic remains open. |
+| Early arrival in seven-day fixture | PASS, 279 assertions on each of SQLite, PostgreSQL and MySQL. Priced early arrival required a reviewed extra night before check-in. |
 
 ## Isolation and safety
 

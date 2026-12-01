@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Domain\Reservations\ActiveFolioEntryScope;
+use App\Domain\Reservations\NoShowClosingGuard;
 use App\Models\Hotel;
 use App\Services\Finance\FinancialBusinessDayCloseService;
 use Carbon\CarbonImmutable;
@@ -108,7 +109,8 @@ final class FinancialBusinessDayController
             $blockers[] = $invalidJournals.' journal(s) have invalid or unbalanced lines.';
         }
 
-        $noShowPending = \App\Domain\Reservations\NoShowClosingGuard::unresolved((int) $hotel->id, $date);
+        $noShow = NoShowClosingGuard::snapshot((int) $hotel->id, $date);
+        $noShowPending = $noShow['count'];
         if ($noShowPending > 0 && \App\Domain\Reservations\NoShowWorkflow::enabled((int) $hotel->id)) {
             $blockers[] = $noShowPending.' priced no-show booking(s) require financial reconciliation.';
         }
@@ -195,7 +197,7 @@ final class FinancialBusinessDayController
             ],
             'blockers' => $blockers,
             'unresolvedNoShowCount' => $noShowPending,
-            'unresolvedNoShowBookings' => \App\Domain\Reservations\NoShowClosingGuard::bookings((int) $hotel->id, $date),
+            'unresolvedNoShowBookings' => $noShow['bookings'],
             'openShiftIds' => $openShiftIds,
             'canClose' => $blockers === [],
             'readinessIsAdvisory' => true,

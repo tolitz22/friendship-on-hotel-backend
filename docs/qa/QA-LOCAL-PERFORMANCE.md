@@ -45,4 +45,8 @@ Start three additional development servers on loopback ports 8188, 8189 and 8190
 
 Both runs returned 580 HTTP 200 responses. Timing varies with workstation activity. Regression tests confirm that unrevised Billing accounts use a fixed number of queries between one- and twenty-row pages, foreign amounts are excluded, and revised charges still pass the existing integrity checks. The measured improvement is consistent with removing repeated per-row reads. At 20 hotels the proposed p95 remains unmet. Daily Closing had p95 of 1,331 ms after the change.
 
-An in-process controller profile after the Billing change recorded 35 database statements for Daily Closing (63.7 ms of SQL time) and 12 for a 20-row Billing page (20.7 ms of SQL time). Both returned HTTP 200 on Property 01 of the same fixture. These counts exclude HTTP middleware. Daily Closing separately constructs the unresolved no-show query for its count and detail list, including repeated schema and correction checks. This is a concrete optimization candidate to test against the existing no-show and financial close safeguards.
+## Daily Closing query consolidation
+
+The initial in-process profile recorded 35 database statements for Daily Closing and 12 for a 20-row Billing page. After consolidating the unresolved no-show count and detail query, the Daily Closing controller issued 25 statements on the same Property 01 fixture. SQL time in these spot samples was 63.7 ms before and 48.5 ms after. These counts exclude HTTP middleware.
+
+The four-worker rerun returned 580 HTTP 200 responses. Overall p95 was 134 ms at 1 hotel, 193 ms at 5 hotels, and 596 ms at 20 hotels. At 20 hotels, Daily Closing p95 was 668 ms and Billing p95 was 449 ms. Workstation activity varied between runs. This sample cleared the proposed 750 ms read threshold. The mixed-operation and independent staff-session benchmark remains open.

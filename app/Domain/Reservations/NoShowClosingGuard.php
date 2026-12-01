@@ -17,12 +17,20 @@ final class NoShowClosingGuard
         return self::query($hotelId, $businessDate)?->count('r.id') ?? 0;
     }
 
-    public static function bookings(int $hotelId, string $businessDate): array
+    /** @return array{count: int, bookings: list<array{id: string, reference: string, arrival: string}>} */
+    public static function snapshot(int $hotelId, string $businessDate): array
     {
-        return self::query($hotelId, $businessDate)?->orderBy('r.check_in')->orderBy('r.id')->limit(30)
-            ->get(['r.id', 'r.reference', 'r.check_in'])
-            ->map(fn ($row) => ['id' => (string) $row->id, 'reference' => $row->reference, 'arrival' => $row->check_in])
-            ->all() ?? [];
+        $rows = self::query($hotelId, $businessDate)
+            ?->select('r.id', 'r.reference', 'r.check_in')
+            ->selectRaw('COUNT(*) OVER () AS unresolved_total')
+            ->orderBy('r.check_in')->orderBy('r.id')->limit(30)->get() ?? collect();
+
+        return [
+            'count' => (int) ($rows->first()->unresolved_total ?? 0),
+            'bookings' => $rows->map(fn ($row) => [
+                'id' => (string) $row->id, 'reference' => $row->reference, 'arrival' => $row->check_in,
+            ])->all(),
+        ];
     }
 
     private static function query(int $hotelId, string $businessDate): ?Builder

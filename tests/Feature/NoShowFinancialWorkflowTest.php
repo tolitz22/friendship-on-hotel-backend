@@ -98,6 +98,46 @@ function noShowPayment(Hotel $hotel, int $folio, User $actor, User $reviewer, in
     return $payment;
 }
 
+it('reports an exact unresolved no-show total and a bounded ordered list through Daily Closing', function (): void {
+    [$hotel, $author, , $booking, , $base, , $payload] = noShowFixture($this);
+    $this->travelTo(new DateTimeImmutable('2026-11-22T10:00:00+08:00'));
+    $this->postJson($base.'/bookings/'.$booking.'/no-show')->assertOk();
+    $eligible = [$booking];
+    foreach (range(1, 31) as $number) {
+        $arrivedByBusinessDate = $number <= 30;
+        $id = DB::table('reservation_records')->insertGetId([
+            'hotel_id' => $hotel->id, 'guest_id' => $payload['guestId'], 'room_type_id' => $payload['roomTypeId'],
+            'reference' => 'QA-NOSHOW-LIST-'.$number, 'lifecycle_state' => 'no_show',
+            'check_in' => $arrivedByBusinessDate ? '2026-11-21' : '2026-11-23', 'check_out' => '2026-11-24',
+        ]);
+        DB::table('reservation_folios')->insert([
+            'hotel_id' => $hotel->id, 'reservation_record_id' => $id, 'created_by' => $author->id, 'currency' => 'PHP',
+        ]);
+        if ($arrivedByBusinessDate) {
+            $eligible[] = $id;
+        }
+    }
+
+    DB::enableQueryLog();
+    try {
+        DB::flushQueryLog();
+        $response = $this->getJson($base.'/finance/business-day')->assertOk()
+            ->assertJsonPath('data.unresolvedNoShowCount', 31)
+            ->assertJsonPath('data.canClose', false)
+            ->assertJsonCount(30, 'data.unresolvedNoShowBookings');
+        $correctionLookups = collect(DB::getQueryLog())->filter(fn (array $statement): bool =>
+            str_contains(strtolower($statement['query']), 'select distinct')
+            && str_contains($statement['query'], 'no_show_fee_correction_proposals')
+        )->count();
+        expect($correctionLookups)->toBe(1);
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+    expect(array_column($response->json('data.unresolvedNoShowBookings'), 'id'))
+        ->toBe(array_map('strval', array_slice($eligible, 0, 30)));
+});
+
 function noShowApply($test, string $path, array $extra = []): string
 {
     $review = $path.'/no-show-financial-review';
