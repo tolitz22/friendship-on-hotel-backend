@@ -58,6 +58,7 @@
 | Messaging, attachment and push regression | PASS, 54 tests and 762 assertions on SQLite. Covers tenant and recipient scoping, attachment validation and private downloads, idempotency and unread counts, device eligibility, mocked encrypted transport, abandoned leases, retry timing and scoped pruning. |
 | Push CLI with delivery disabled | On loopback PostgreSQL `foh_qa_browser`, `pms:push-check --scan` sampled two synthetic hotels, one hotel alert and zero eligible devices. It exited 1 with the two expected invalid-key codes. `pms:push-deliver` and `pms:push-prune` exited 0 with delivery disabled. No external push was sent. |
 | Latest PHP syntax rerun | PASS, 560 PHP files under `app`, `routes`, `database`, `tests` and `scripts`. |
+| Local messaging and attachment recovery | PASS, exact download after a separate Laravel process restart, one persisted row on replay, cross-hotel 404 and anonymous 401. Independent Chromium sessions also verified a committed message retry, offline recipient recovery, alert, read status and PDF download at 390px. [Local recovery evidence](QA-LOCAL-BROWSER.md) |
 
 ## Isolation and safety
 
