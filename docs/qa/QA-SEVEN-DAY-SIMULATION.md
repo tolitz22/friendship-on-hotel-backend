@@ -2,14 +2,14 @@
 
 Run `QA-20261130-01` is **IN PROGRESS**. The carry-forward cashier and closing regression has executed. The full hotel simulation remains open.
 
-`php artisan test tests/Feature/SevenBusinessDayClosingTest.php --no-ansi` passed with 279 assertions on SQLite in 2.18 seconds, PostgreSQL 16.11 in 19.54 seconds and MySQL 8.4.13 in 127.75 seconds. The engine timings include migrations. The test simulated seven business dates with one hotel, front-desk cashier, housekeeping employee, and independent manager. It used the application API for setup, booking, check-in, checkout, cashier, payables, review and close actions. State carried forward within the run. The test advances the simulated wall clock and verifies the business clock advances only after the close endpoint succeeds.
+`php artisan test tests/Feature/SevenBusinessDayClosingTest.php --no-ansi` passed with 345 assertions on SQLite in 2.51 seconds, PostgreSQL 16.11 in 18.65 seconds and MySQL 8.4.13 in 133.01 seconds. The engine timings include migrations. The test simulated seven business dates with one hotel, a front-desk cashier, a housekeeping employee, and two managers. It used the application API for setup, booking, check-in, checkout, cashier, payables, review and close actions. State carried forward within the run. The test advances the simulated wall clock and verifies the business clock advances only after the close endpoint succeeds.
 
 | Simulated date | Expected drawer | Count | Independently verified journal debits and credits | Next business date |
 |---|---:|---:|---:|---|
 | 2026-12-01 | ₱500.00 | ₱500.00 | ₱0.00 each | 2026-12-02 |
 | 2026-12-02 | ₱1,620.00 | ₱1,620.00 | ₱0.00 each | 2026-12-03 |
 | 2026-12-03 | ₱500.00 | ₱500.00 | ₱0.00 each | 2026-12-04 |
-| 2026-12-04 | ₱500.00 | ₱500.00 | ₱0.00 each | 2026-12-05 |
+| 2026-12-04 | ₱500.00 | ₱500.00 | ₱4,200.00 each | 2026-12-05 |
 | 2026-12-05 | ₱2,690.00 | ₱2,665.00 | ₱545.00 each | 2026-12-06 |
 | 2026-12-06 | ₱500.00 | ₱512.00 | ₱12.00 each | 2026-12-07 |
 | 2026-12-07 | ₱13,990.00 | ₱13,990.00 | ₱0.00 each | 2026-12-08 |
@@ -22,4 +22,8 @@ On day 6 the manager attempted a transfer while the destination had a dated inve
 
 The day 3 early arrival rejected both direct check-in and the ordinary early-arrival approval request for the priced stay. A manager previewed and saved a priced amendment that added one ₱1,120 night before front desk checked in the guest. On day 5 that guest paid ₱2,240 and checked out. Total retained cash was ₱16,850 over six distinct receipts.
 
-The exact seven close dates and clock version 7 persisted within the fixture. Every duplicate close was rejected. The full QA-17 gate still requires deposits, paid cancellation and no-show accounting, recovery, and the complete end-of-week reconciliation.
+On day 1 one manager recorded ₱800 of synthetic bank-transfer evidence against the future booking. A second verified it against the synthetic statement. Day 7 retained the confirmed future booking, both nights, and that verified evidence, with no deposit journal for this active booking. The unpaid cancellation endpoint rejected the deposit-backed booking.
+
+On day 4 reception marked a different guest as a no-show after the local arrival cutoff. An independent manager approved the ₱1,000 fee. Two managers reviewed ₱1,600 of synthetic bank evidence, posted the deposit liability once, allocated ₱1,000 to the fee, and documented an external ₱600 refund. The PMS response confirmed it sent no funds. Daily Closing reported an unresolved no-show before the review and a passing integrity check afterward. Four balanced journals left a net bank debit and a revenue credit of ₱1,000 each, with zero remaining deposit liability or receivable and no drawer movement.
+
+The exact seven close dates and clock version 7 persisted within the fixture. Every duplicate close was rejected. Recovery, approved discounts and voids, and a complete end-of-week reconciliation remain open. The supported unpaid cancellation path rejects bookings with payment evidence. A successful cancellation of a paid stay requires an approved financial policy and workflow.

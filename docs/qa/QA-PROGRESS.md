@@ -53,6 +53,8 @@
 | Daily Closing read optimization | No-show list cap, exact count and single correction lookup verified on SQLite, PostgreSQL and MySQL. The broader SQLite no-show and close regression passed 125 tests and 2,032 assertions. Direct controller SQL count fell from 35 to 25. |
 | Latest read sample | 580 HTTP 200 responses, p95 596 ms overall and 668 ms for Daily Closing at 20 hotels. Mixed traffic remains open. |
 | Early arrival in seven-day fixture | PASS, 279 assertions on each of SQLite, PostgreSQL and MySQL. Priced early arrival required a reviewed extra night before check-in. |
+| Full SQLite rerun after the Daily Closing change | PASS with 759 tests and 7,605 assertions, one real-engine-only skip verified separately and one Windows symlink warning. This run preceded the seven-day deposit and no-show extension. |
+| Seven-day deposit and no-show extension | PASS, 345 assertions on each of SQLite, PostgreSQL and MySQL. Covers future deposit evidence, staged no-show fee and deposit recognition, allocation, external refund evidence and independent journal totals. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) |
 
 ## Isolation and safety
 

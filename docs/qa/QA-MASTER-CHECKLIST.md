@@ -10,7 +10,7 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 | QA00-004 | MySQL isolation | P0 | MySQL 8.4/InnoDB | Named QA DB verified before migrations | Verified MySQL 8.4.13 and disposable database | PASS | Loopback port 53306 | QA-BLK-001 |
 | QA00-005 | Deterministic two-hotel fixture | P0 | Isolated migrated DB | Unique synthetic roles/data for two hotels | Two durable synthetic hotels and distinct admins. Property A has an additional admin plus front desk, housekeeping and maintenance accounts, and one priced booking. Role session acceptance pending. | IN PROGRESS | Local | — |
 | QA00-006 | Browser evidence safety | P1 | Playwright installed | Generated state/artifacts not tracked | Missing ignore entries found and fixed; local artifacts retained | PASS | Frontend `.gitignore` | QA-DEF-003 |
-| QA01-001 | Backend SQLite suite | P0 | Dependencies installed | Full suite passes; skips explained | 755 passed, 7,306 assertions, one opt-in skip separately covered and one Windows symlink warning | PASS | `php artisan test` | — |
+| QA01-001 | Backend SQLite suite | P0 | Dependencies installed | Full suite passes; skips explained | 759 passed, 7,605 assertions, one opt-in skip separately covered and one Windows symlink warning. The latest seven-day change was retested separately. | PASS | `php artisan test` | — |
 | QA01-002 | Backend syntax | P0 | PHP files | Zero syntax failures | 548 files checked with zero failures | PASS | `php -l` | — |
 | QA01-003 | Backend formatting | P2 | Pint | Zero deviations | Broad baseline drift | FAIL | `vendor/bin/pint --test` | QA-DEF-004 |
 | QA01-004 | Backend dependency audit | P0 | Composer lock | No actionable high-risk advisory | Five initial Symfony advisories cleared after lockfile update | PASS | `composer audit --locked` | QA-DEF-001 |
@@ -27,18 +27,18 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 | QA07-001 | Billing/payments | P0 | Financial fixture | Ledger/payment invariants pass | Automated coverage observed passing; full reconciliation pending | IN PROGRESS | PHPUnit | — |
 | QA08-001 | Cashier reconciliation | P0 | Synthetic balanced/variance shifts | Balanced, shortage and overage controls pass | ₱25 shortage and ₱12 overage passed in API feature tests with exact journal lines. Real loopback API and PostgreSQL agreed on a ₱500 balanced admin drawer. Real browser disposition and operation races pending. | IN PROGRESS | PHPUnit, loopback API and PostgreSQL | — |
 | QA09-001 | Expenses/payables | P0 | Financial fixture | Expense/liability workflows reconcile | Relevant automated tests observed passing; independent reconciliation pending | IN PROGRESS | PHPUnit | — |
-| QA10-001 | Cancellation/no-show | P0 | Financial fixture | Supported policy and journals pass | Not started | NOT STARTED | — | — |
-| QA11-001 | Daily Closing | P0 | Seven-day fixture | Each date closes exactly once | Unit/integration coverage observed; simulation pending | IN PROGRESS | PHPUnit | — |
+| QA10-001 | Cancellation/no-show | P0 | Financial fixture | Supported policy and journals pass | Unpaid cancellation, paid-cancellation guard, no-show fee, deposit recognition, allocation and recorded refund reconcile in the seven-day scenario. More operational acceptance remains open. | IN PROGRESS | PHPUnit and dual-engine probes | — |
+| QA11-001 | Daily Closing | P0 | Seven-day fixture | Each date closes exactly once | Seven consecutive API closes advanced the clock once per day and rejected replays. Broader reports, browser acceptance and recovery remain open. | IN PROGRESS | PHPUnit | — |
 | QA12-001 | Financial integrity | P0 | Persistent synthetic hotel | Diagnostics and independent totals reconcile | Automated diagnostics observed; persistent run pending | IN PROGRESS | PHPUnit/CLI | — |
 | QA13-001 | Reports | P1 | Synthetic known totals | Reports match independent expectations | Not started | NOT STARTED | — | — |
 | QA14-001 | Messaging/push/storage | P1 | Safe local doubles | Auth, ordering, retry and storage behavior pass | Not started | NOT STARTED | — | — |
 | QA15-001 | Desktop/mobile UX | P1 | Browser viewports | Critical workflows usable | Mock matrix, cookie smoke, 390px real cashier workflow, and four live manager workspaces at all six widths passed. Other live pages, roles and workflows remain open. | IN PROGRESS | Playwright | QA-DEF-005 |
 | QA16-001 | Dual-engine concurrency/recovery | P0 | PostgreSQL/MySQL QA DBs | Real lock/race tests pass | Both row-lock tests and 29 race commands passed per engine, including cash/checkout overlap, turnover and enforced check-in versus room-impact maintenance. Other readiness races, contention measurements and broader recovery remain open. | IN PROGRESS | Local engines | QA-BLK-001, QA-DEF-008 |
-| QA17-001 | Seven-day simulation | P0 | Persistent synthetic hotel | Seven legitimate closes/reconciliations | 279 assertions passed. Added the priced early arrival with reviewed extra room-night charge and subsequent paid checkout. Remaining master scenarios are open. | IN PROGRESS | SevenBusinessDayClosingTest on SQLite, PostgreSQL and MySQL | — |
+| QA17-001 | Seven-day simulation | P0 | Persistent synthetic hotel | Seven legitimate closes/reconciliations | 345 assertions passed, including priced early arrival, deposit evidence carried forward, no-show fee and refund reconciliation. Recovery, voids, discounts and full end-of-week reconciliation remain open. | IN PROGRESS | SevenBusinessDayClosingTest on SQLite, PostgreSQL and MySQL | — |
 | QA18-001 | Local performance | P1 | Isolated workloads | Measurements recorded, no integrity loss | Latest four-worker read sample met the proposed p95 at 20 hotels. Mixed-operation and independent-session workloads remain open. | IN PROGRESS | QA-LOCAL-PERFORMANCE.md | QA-DEF-007 |
 | QA19-001 | Final local regression | P0 | Earlier gates complete | All mandatory local gates pass | Not started | NOT STARTED | — | — |
 | QA20-001 | Deployed/external acceptance | P0 | Explicit authorization/access | External evidence collected | No deployment authorization; deliberately untouched | BLOCKED | Railway/Grafana/professional UAT | QA-BLK-002 |
 
 ## Status counts
 
-PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 15; NOT STARTED 4; N/A 0.
+PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 16; NOT STARTED 3; N/A 0.
