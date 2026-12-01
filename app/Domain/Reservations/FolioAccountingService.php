@@ -39,9 +39,11 @@ final class FolioAccountingService
         $adjustments = DB::table('folio_adjustments')->where('hotel_id', $folio->hotel_id)
             ->where('folio_id', $folio->id)->get(['kind', 'amount_minor']);
         $payments = DB::table('folio_payment_records')->where('hotel_id', $folio->hotel_id)
-            ->where('folio_id', $folio->id)->get(['status', 'amount_minor']);
+            ->where('folio_id', $folio->id)->get(['status', 'amount_minor', 'method']);
 
-        return $this->summarize($folio, $entries, $adjustments, $payments);
+        $refunded = $payments->contains('method', 'paymongo')
+            ? \App\Services\Finance\LiveBookingRefundService::postedPrincipal((int)$folio->hotel_id,(int)$folio->id) : 0;
+        return $this->summarize($folio, $entries, $adjustments, $payments, $refunded);
     }
 
     /** @return Collection<int, array> */
@@ -57,19 +59,21 @@ final class FolioAccountingService
         $adjustments = DB::table('folio_adjustments')->where('hotel_id', $hotelId)->whereIn('folio_id', $ids)
             ->get(['folio_id', 'kind', 'amount_minor'])->groupBy('folio_id');
         $payments = DB::table('folio_payment_records')->where('hotel_id', $hotelId)->whereIn('folio_id', $ids)
-            ->get(['folio_id', 'status', 'amount_minor'])->groupBy('folio_id');
+            ->get(['folio_id', 'status', 'amount_minor', 'method'])->groupBy('folio_id');
+        $gatewayFolios=$payments->filter(fn($rows)=>$rows->contains('method','paymongo'))->keys()->all();
+        $refunds=\App\Services\Finance\LiveBookingRefundService::postedPrincipalByFolio($hotelId,$gatewayFolios);
 
-        return $folios->mapWithKeys(function (object $folio) use ($hotelId, $unrevised, $adjustments, $payments, $reader): array {
+        return $folios->mapWithKeys(function (object $folio) use ($hotelId, $unrevised, $adjustments, $payments, $reader, $refunds): array {
             abort_unless((int) $folio->hotel_id === $hotelId, 404);
             $entries = $unrevised->get($folio->id) ?? $reader->amounts($folio);
 
             return [$folio->id => $this->summarize(
-                $folio, $entries, $adjustments->get($folio->id, []), $payments->get($folio->id, []),
+                $folio, $entries, $adjustments->get($folio->id, []), $payments->get($folio->id, []), (int)($refunds[$folio->id]??0),
             )];
         });
     }
 
-    private function summarize(object $folio, iterable $entries, iterable $adjustments, iterable $payments): array
+    private function summarize(object $folio, iterable $entries, iterable $adjustments, iterable $payments, int $gatewayRefunded=0): array
     {
         // Using PHP integer sums avoids database-specific coercion of large DECIMAL values.
         $roomSubtotal = 0;
@@ -97,7 +101,6 @@ final class FolioAccountingService
         $net = $this->checkedAdd($roomSubtotal, $debits) - $credits;
         // Preserve original gross payment evidence; the provisional collectible
         // amount must exclude already returned gateway principal.
-        $gatewayRefunded = \App\Services\Finance\LiveBookingRefundService::postedPrincipal((int)$folio->hotel_id,(int)$folio->id);
         $staffConfirmed = max(0,$staffConfirmed-$gatewayRefunded);
         return [
             'folioId' => (string) $folio->id,

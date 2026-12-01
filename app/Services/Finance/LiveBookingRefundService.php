@@ -21,6 +21,12 @@ final class LiveBookingRefundService {
         return (int)DB::table('live_booking_refund_links as l')->join('live_gateway_exceptions as e','e.id','=','l.exception_id')
             ->where('l.hotel_id',$hotel)->where('l.folio_id',$folio)->where('e.hotel_id',$hotel)->where('e.status','posted')->sum('e.amount_minor');
     }
+    public static function postedPrincipalByFolio(int $hotel,array $ids):array {
+        if($ids===[]||!Schema::hasTable('live_booking_refund_links'))return [];
+        return DB::table('live_booking_refund_links as l')->join('live_gateway_exceptions as e','e.id','=','l.exception_id')
+            ->where('l.hotel_id',$hotel)->where('e.hotel_id',$hotel)->whereIn('l.folio_id',$ids)->where('e.status','posted')
+            ->groupBy('l.folio_id')->selectRaw('l.folio_id, SUM(e.amount_minor) AS total')->pluck('total','folio_id')->all();
+    }
     public static function assertNoUnresolved(Hotel $hotel,string $payment):void {
         abort_if(DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('provider_payment_id',$payment)
             ->where('status','!=','posted')->exists(),409,'Unresolved gateway refund or dispute requires review.');

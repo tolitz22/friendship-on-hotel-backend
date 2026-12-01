@@ -228,6 +228,8 @@ it('imports live payout refund and dispute evidence once, without altering money
 });
 
 it('posts partial and full expired-hold refund deductions once without a booking or cash entry', function (): void {
+    // This case intentionally replays many requests; production route throttles stay intact.
+    $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
     [$hotel,$hold,$secret]=sandboxPaymentFixture();
     $key='sk_live_refundfixture';
     $date=now($hotel->timezone?:'Asia/Manila')->toDateString();
