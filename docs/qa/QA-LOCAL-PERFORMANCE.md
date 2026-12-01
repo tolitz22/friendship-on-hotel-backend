@@ -49,4 +49,50 @@ Both runs returned 580 HTTP 200 responses. Timing varies with workstation activi
 
 The initial in-process profile recorded 35 database statements for Daily Closing and 12 for a 20-row Billing page. After consolidating the unresolved no-show count and detail query, the Daily Closing controller issued 25 statements on the same Property 01 fixture. SQL time in these spot samples was 63.7 ms before and 48.5 ms after. These counts exclude HTTP middleware.
 
-The four-worker rerun returned 580 HTTP 200 responses. Overall p95 was 134 ms at 1 hotel, 193 ms at 5 hotels, and 596 ms at 20 hotels. At 20 hotels, Daily Closing p95 was 668 ms and Billing p95 was 449 ms. Workstation activity varied between runs. This sample cleared the proposed 750 ms read threshold. The mixed-operation and independent staff-session benchmark remains open.
+The four-worker rerun returned 580 HTTP 200 responses. Overall p95 was 134 ms at 1 hotel, 193 ms at 5 hotels, and 596 ms at 20 hotels. At 20 hotels, Daily Closing p95 was 668 ms and Billing p95 was 449 ms. Workstation activity varied between runs. This sample cleared the proposed 750 ms read threshold.
+
+## Mixed operational traffic
+
+Run `node scripts/qa-local-mixed-load.mjs` from the backend after setting the local `DB_USERNAME`, `DB_PASSWORD`, and `FOH_QA_LOCAL_WRITES=isolated-fixture`. On Windows with a PHP batch shim, set `FOH_QA_PHP_BINARY` to the executable returned by `php -r 'echo PHP_BINARY;'`. The harness verifies the named performance database and its twenty synthetic properties. It starts a private loopback pool at port 8192 and above and shuts down its own processes. Synthetic bookings, messages, charges, drawers and tasks remain in the disposable database. Each run selects future booking dates beyond the existing fixture stays. `FOH_QA_MIXED_WORKERS` allows 4, 8 or 12 processes. `FOH_QA_MIXED_OPCACHE=1` enables opcode caching for those processes. Omit positional arguments to run all three sizes or supply one or more of `1`, `5`, and `20`.
+
+Three independently authenticated staff members per active hotel perform five concurrent streams. The mix includes 31-night calendar reads, guest lists, Billing, Daily Closing, historical reconciliation, housekeeping queues, and inboxes. Each property also creates one priced booking and room assignment, submits and independently reconciles a drawer, completes one assigned cleaning task, and sends and reads one message. Booking, payment and message submissions each replay once. Timings include the complete HTTP request and JSON parsing. Account provisioning, sign-in, post-run database checks and sign-out are outside the timed interval.
+
+This Windows workstation used PHP 8.3.11, Node 22.12.0 and PostgreSQL 16.11 in Docker. The pre-run database held 20 properties, 1,000 rooms, 1,000 guests and 2,001 reservation records in 17,519,075 bytes, including the one-property workload smoke run. The four-worker matrix run ID was `903b2319-36fc-4dfb-9932-bd575688683c`.
+
+| Active hotels | Staff sessions | Timed requests | 5xx | Elapsed | p50 | p95 | Max |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 3 | 32 | 0 | 1.986 s | 119 ms | 310 ms | 741 ms |
+| 5 | 15 | 160 | 0 | 4.804 s | 532 ms | 785 ms | 943 ms |
+| 20 | 60 | 640 | 0 | 17.575 s | 1,978 ms | 2,805 ms | 3,480 ms |
+
+At 20 hotels, calendar p95 was 1,956 ms, Billing 2,076 ms, Daily Closing 2,293 ms and payment posting 2,109 ms. A spot sample during the workload showed PHP worker working sets near 51 MiB, PostgreSQL at 58.33% Docker CPU and 73.72 MiB of Docker-reported memory, two connections to the performance database including the observer, and zero observed lock waits. This sample does not characterize peak connections or the production database profile.
+
+All 26 exercised drawers reconciled to the independent 162,000-centavo count. PostgreSQL verified one idempotency claim and one assigned booking per operation with no overlapping confirmed assignment, one 112,000-centavo charge, one matching net cash receipt and confirmed payment, and one completed task and message per operation. The 26 net receipts totaled 2,912,000 centavos. Every modeled cross-property read returned HTTP 404. The 5- and 20-hotel p95 exceeded the proposed 750 ms threshold with four workers. Route outputs were retained locally in Windows TEMP as `foh-qa-mixed-4w.jsonl`.
+
+### Eight workers and opcode caching
+
+The synchronized run `060a6765-6693-4d78-98b6-6be2b0d0e9b5` used `FOH_QA_MIXED_WORKERS=8` and `FOH_QA_MIXED_OPCACHE=1`. Run `eaf2d175-b448-475e-9ece-e0c74e7c4c52` added `FOH_QA_MIXED_PACE_MS=400`. This option starts each property 400 ms apart and inserts a 400 ms wait before each request in each stream. The wait counts toward elapsed workload time. Request latency starts after the wait. Both runs executed the same 832 requests and verified the same payment, housekeeping and tenant invariants independently.
+
+| Active hotels | Synchronized peak in flight | Synchronized elapsed | Synchronized p95 | Paced peak in flight | Paced elapsed | Paced p95 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 5 | 1.156 s | 191 ms | 5 | 5.074 s | 194 ms |
+| 5 | 25 | 2.704 s | 481 ms | 10 | 6.720 s | 200 ms |
+| 20 | 100 | 8.990 s | 1,438 ms | 22 | 12.936 s | 307 ms |
+
+The 20-hotel paced route p95 was 353 ms for Calendar, 262 ms for Billing, 275 ms for Daily Closing, 227 ms for the historical report, and 180 ms for payment posting. The 20-hotel synchronized sample remained above 750 ms. Both matrices had zero 5xx responses and zero unreconciled or duplicated benchmark transactions. After the three matrices and smoke test, the fixture held 2,079 reservations in 18,428,387 bytes, with no remaining API access tokens. The local logs are `foh-qa-mixed-8w-opcache.jsonl` and `foh-qa-mixed-8w-paced.jsonl` in Windows TEMP.
+
+A 20-hotel synchronized run with 12 opcode-cached workers, `9ffd01c5-18f8-4de2-872f-d09935b5f66d`, completed 640 requests in 9.735 seconds with 100 peak in flight, p50 1,027 ms, p95 1,739 ms, and no 5xx responses. The measured p95 was higher than with eight workers in this sample. All integrity checks passed again. The final database contained 2,099 reservations, including 99 new benchmark stays with 99 receipts and 99 reconciled drawers, occupied 18,674,147 bytes, and had zero remaining API access tokens. The additional log is `foh-qa-mixed-12w-opcache.jsonl` in Windows TEMP.
+
+### SQL timing spot check
+
+In a separate process, the Laravel HTTP kernel was invoked for the authenticated manager of Property 01 on the same database with `DB::listen` recording statement timings. The second pass through the five read routes measured the following results, including middleware and response serialization and excluding network and queuing. The first calendar request in an earlier process took 3,121 ms despite 39 ms of SQL time. A subsequent two-pass probe measured 122 ms on the first calendar request and 24 ms on the second.
+
+| Route | Statements | Cumulative SQL | Slowest statement | Kernel request time |
+|---|---:|---:|---:|---:|
+| Calendar | 11 | 19.42 ms | 2.47 ms | 23.86 ms |
+| Guest list | 5 | 7.55 ms | 1.58 ms | 10.03 ms |
+| Billing | 15 | 24.30 ms | 2.48 ms | 27.48 ms |
+| Daily Closing | 28 | 46.46 ms | 2.84 ms | 50.72 ms |
+| Historical report | 40 | 65.45 ms | 2.87 ms | 74.51 ms |
+
+The tested property has 50 rooms and 50 guests. Timings are spot measurements at that size. Background queue throughput, large property histories, peak lock contention and critical browser page-ready times remain open.

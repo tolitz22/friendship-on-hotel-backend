@@ -62,6 +62,7 @@
 | Messaging browser regression with controlled provider | PASS, 22 cases across desktop and mobile Chromium. Covers private socket authorization, simulated heartbeat failure and reconnect, polling fallback, announcements, uploads, retry and role-scoped actions. |
 | Reporting regression | PASS, 37 tests and 295 assertions on SQLite. Covers half-open demand dates, independent occupancy coverage, tax export scoping, open and closed accounting dates, revenue reversals, and housekeeping counts. Full report acceptance remains open. |
 | Seven-day historical reconciliation | PASS, 453 assertions on each of SQLite, PostgreSQL 16.11 and MySQL 8.4.13. Every closed report matched independent counts and totals after the final rollover. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) |
+| Independent-session mixed traffic | 3,136 timed requests across three matrices and a 20-hotel retest, no 5xx responses. The 20-hotel paced p95 was 307 ms. Synchronized burst p95 stayed above 750 ms in all three pool configurations. PostgreSQL independently reconciled every measured cash receipt and assignment. [Mixed traffic evidence](QA-LOCAL-PERFORMANCE.md) |
 
 ## Isolation and safety
 
@@ -73,4 +74,4 @@
 
 ## Next action
 
-Run the mixed-traffic benchmark with independent staff sessions, verify the remaining browser workflows and readiness races, and extend the seven-day scenario through financial corrections and recovery. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)
+Verify the remaining browser workflows and readiness races, extend the seven-day scenario through financial corrections and recovery, and measure critical browser page readiness and background processing under load. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)
