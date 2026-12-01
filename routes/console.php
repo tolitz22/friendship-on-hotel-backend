@@ -26,3 +26,8 @@ Artisan::command('pms:online-payments-reconcile', function (): void {
     $this->info('Reconciled sandbox sessions: '.app(\App\Domain\Reservations\OnlineBookingPaymentService::class)->sweep());
 })->purpose('Reconcile and expire website sandbox payment sessions');
 \Illuminate\Support\Facades\Schedule::command('pms:online-payments-reconcile')->everyMinute()->withoutOverlapping(10);
+
+Artisan::command('pms:online-live-payments-reconcile', function (): void {
+    $this->info('Live sessions reconciled: '.app(\App\Domain\Reservations\LiveGatewayPaymentService::class)->sweep());
+})->purpose('Retrieve known live merchant sessions and preserve verified receipts');
+\Illuminate\Support\Facades\Schedule::command('pms:online-live-payments-reconcile')->everyMinute()->withoutOverlapping(10);

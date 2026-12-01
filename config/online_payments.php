@@ -3,7 +3,10 @@
 declare(strict_types=1);
 
 return [
-    // Internal conversion only. No live gateway transport exists yet.
+    // Independent live gates. Leave checkout disabled until full finance acceptance.
+    'live_checkout_enabled' => env('BOOKING_PAYMONGO_LIVE_CHECKOUT_ENABLED', false),
+    'live_retrieval_enabled' => env('BOOKING_PAYMONGO_LIVE_RETRIEVAL_ENABLED', false),
+    'live_credentials' => env('BOOKING_PAYMONGO_LIVE_CREDENTIALS_JSON', '{}'),
     'live_conversion_enabled' => env('BOOKING_PAYMONGO_LIVE_CONVERSION_ENABLED', false),
     'live_merchant_map' => env('BOOKING_PAYMONGO_LIVE_MERCHANT_MAP', ''),
     'sandbox_enabled' => env('BOOKING_PAYMONGO_SANDBOX_ENABLED', false),

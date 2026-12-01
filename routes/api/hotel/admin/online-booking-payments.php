@@ -12,3 +12,6 @@ Route::post('/online-booking-payments/{hold}/reconcile', [OnlineBookingPaymentCo
 Route::get('/online-booking-gateway-accounting', [GatewayAccountingPreviewController::class, 'index'])->middleware('throttle:60,1');
 Route::post('/online-booking-gateway-accounting/payouts', [GatewayAccountingPreviewController::class, 'store'])->middleware('throttle:15,1');
 Route::post('/online-booking-gateway-accounting/payouts/{payout}/review', [GatewayAccountingPreviewController::class, 'review'])->whereUuid('payout')->middleware('throttle:15,1');
+
+Route::get('/online-booking-live-payments', [\App\Http\Controllers\Api\LiveGatewayPaymentController::class, 'index'])->middleware('throttle:60,1');
+Route::post('/online-booking-live-payments/{hold}/reconcile', [\App\Http\Controllers\Api\LiveGatewayPaymentController::class, 'reconcile'])->whereUuid('hold')->middleware('throttle:10,1');

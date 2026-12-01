@@ -16,6 +16,8 @@ Route::prefix('hotels/{slug}')->where(['slug' => '[a-z0-9]+(?:-[a-z0-9]+)*'])->m
     Route::get('/policies', [PublicBookingCatalogController::class, 'policies']);
     Route::get('/availability', [PublicBookingCatalogController::class, 'availability']);
     Route::post('/quotes', [PublicBookingCatalogController::class, 'quote'])->middleware('throttle:10,1,public-booking-quotes');
+    Route::post('/live-payment-sessions', [\App\Http\Controllers\Api\LiveGatewayPaymentController::class, 'store'])->middleware('throttle:5,1,live-checkout');
+    Route::post('/live-payment-sessions/{hold}/status', [\App\Http\Controllers\Api\LiveGatewayPaymentController::class, 'status'])->whereUuid('hold')->middleware('throttle:15,1,live-checkout-status');
     Route::post('/payment-sessions', [OnlineBookingPaymentController::class, 'store'])->middleware('throttle:5,1,public-payment-session');
     Route::post('/payment-sessions/{hold}/status', [OnlineBookingPaymentController::class, 'status'])->whereUuid('hold')->middleware('throttle:15,1,public-payment-status');
     Route::post('/bookings', [PublicReservationController::class, 'store'])->middleware('throttle:5,1,public-booking-create');

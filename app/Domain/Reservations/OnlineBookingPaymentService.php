@@ -67,6 +67,7 @@ final class OnlineBookingPaymentService
             $hold = $this->hold($hotel, $id, $secret);
             DB::table('room_types')->where('hotel_id', $hotel->id)->where('id', $hold->room_type_id)->lockForUpdate()->firstOrFail();
             $hold = DB::table('online_booking_holds')->where('hotel_id', $hotel->id)->where('id', $id)->lockForUpdate()->firstOrFail();
+            abort_if(DB::table('online_booking_live_sessions')->where('hold_id', $id)->exists(), 409, 'Checkout is assigned to the live gateway.');
             $previous = $this->row((int) $hotel->id, $id);
             if ($previous !== null) return [$previous, false, $hold];
             abort_unless($this->live($hold), 409, 'Hold expired or released.');
