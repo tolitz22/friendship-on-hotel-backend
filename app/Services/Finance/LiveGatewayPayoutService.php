@@ -64,6 +64,7 @@ final class LiveGatewayPayoutService
         return DB::transaction(function()use($hotel,$actor,$input,$e){
             $hotel=PlatformHotelAccess::lock((int)$hotel->id);
             $this->gate();
+            abort_if(\App\Domain\Reservations\LiveGatewayWebhookService::returnedPayout((int)$hotel->id,$e['provider_payout_id']),409,'Returned payout requires reviewed reconciliation.');
             $existing=$this->query($hotel)->where('provider_payout_id',$e['provider_payout_id'])->first();
             if($existing!==null){
                 abort_unless(hash_equals($existing->provider_evidence_sha256,$e['provider_evidence_sha256'])
@@ -117,6 +118,7 @@ final class LiveGatewayPayoutService
             abort_unless($row->status==='pending',409,'Payout already resolved.');
             $journal=null;
             if($target==='posted'){
+                abort_if(\App\Domain\Reservations\LiveGatewayWebhookService::returnedPayout((int)$hotel->id,$row->provider_payout_id),409,'Returned payout requires reviewed reconciliation.');
                 abort_unless($e!==null&&hash_equals($row->provider_evidence_sha256,$e['provider_evidence_sha256']),409,'Provider payout changed. Reject and investigate.');
                 $clock=DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->lockForUpdate()->first();
                 abort_unless($clock!==null&&$clock->status==='open'&&$clock->business_date===$row->bank_deposit_date,409,'Bank deposit must match the open business date.');
@@ -182,6 +184,7 @@ final class LiveGatewayPayoutService
         $posted=0;$issues=app(LiveGatewayRefundPostingService::class)->integrity($hotel);
         foreach($this->query($hotel)->where('status','posted')->cursor() as $row){
             $posted+=(int)$row->net_minor;
+            if(\App\Domain\Reservations\LiveGatewayWebhookService::returnedPayout((int)$hotel->id,$row->provider_payout_id))$issues[]=['reason'=>'gateway_payout_returned','payoutId'=>$row->id];
             try{$this->verifyPosted($hotel,$row);}catch(\Throwable){$issues[]=['reason'=>'gateway_payout_journal_mismatch','payoutId'=>$row->id];}
         }
         $balance=DB::table('financial_posting_lines as l')->join('financial_posting_journals as j','j.id','=','l.journal_id')

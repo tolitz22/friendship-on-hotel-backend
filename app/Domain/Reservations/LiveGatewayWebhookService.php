@@ -69,14 +69,30 @@ final class LiveGatewayWebhookService {
             return ['status'=>$row->status,'replayed'=>!$inserted];
         },3);
     }
-    public static function assertNoPendingRisk(Hotel $hotel,string $payment):void {
-        if(!Schema::hasTable('live_gateway_events'))return;
-        $pending=DB::table('live_gateway_events as w')->where('w.hotel_id',$hotel->id)->where('w.payment_id',$payment)
+    private static function pendingRiskQuery(int $hotelId) {
+        return DB::table('live_gateway_events as w')->where('w.hotel_id',$hotelId)
             ->whereIn('w.event_type',self::RISKS)->where('w.status','!=','processed')
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_gateway_exceptions as e')
                 ->whereColumn('e.hotel_id','w.hotel_id')->whereColumn('e.provider_resource_id','w.resource_id')
-                ->whereColumn('e.provider_payment_id','w.payment_id')->where('e.status','posted'))->exists();
-        abort_if($pending,409,'Authenticated gateway refund or dispute notification requires reconciliation.');
+                ->whereColumn('e.provider_payment_id','w.payment_id')->where('e.status','posted'));
+    }
+    public static function hasPendingRisk(Hotel $hotel,string $payment):bool {
+        return Schema::hasTable('live_gateway_events')&&self::pendingRiskQuery((int)$hotel->id)->where('w.payment_id',$payment)->exists();
+    }
+    public static function assertNoPendingRisk(Hotel $hotel,string $payment):void {
+        abort_if(self::hasPendingRisk($hotel,$payment),409,'Authenticated gateway refund or dispute notification requires reconciliation.');
+    }
+    public static function returnedPayout(int $hotelId,string $payout):bool {
+        return Schema::hasTable('live_gateway_events')&&DB::table('live_gateway_events')->where('hotel_id',$hotelId)
+            ->where('event_type','payout.returned')->where('resource_id',$payout)->exists();
+    }
+    public static function closingRisk(int $hotelId):bool {
+        if(!Schema::hasTable('live_gateway_events'))return false;
+        return self::pendingRiskQuery($hotelId)->whereExists(fn($q)=>$q->selectRaw('1')->from('online_booking_live_receipts as r')
+            ->whereColumn('r.hotel_id','w.hotel_id')->whereColumn('r.provider_payment_id','w.payment_id'))->exists()
+            ||DB::table('live_gateway_events as w')->where('w.hotel_id',$hotelId)->where('w.event_type','payout.returned')
+                ->whereExists(fn($q)=>$q->selectRaw('1')->from('live_gateway_payouts as p')->whereColumn('p.hotel_id','w.hotel_id')
+                    ->whereColumn('p.provider_payout_id','w.resource_id'))->exists();
     }
     private function actor(Hotel $hotel,array $entry):int {
         $actor=$entry['webhookActorId']??null;

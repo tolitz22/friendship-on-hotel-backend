@@ -46,6 +46,9 @@ final class FinancialBusinessDayCloseService
             $hotel=\App\Models\Hotel::findOrFail($hotelId);
             if(app(LiveGatewayRefundPostingService::class)->integrity($hotel)!==[]) $blockers['gateway_refund_integrity']='Repair gateway refund journal integrity before closing.';
         }
+        if (\App\Domain\Reservations\LiveGatewayWebhookService::closingRisk($hotelId)) {
+            $blockers['gateway_webhook_risk']='Reconcile mapped gateway refund, dispute or returned payout notifications before closing.';
+        }
         return $blockers;
     }
 

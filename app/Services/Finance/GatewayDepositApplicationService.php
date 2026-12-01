@@ -157,6 +157,7 @@ final class GatewayDepositApplicationService
         foreach (DB::table('folio_payment_records')->where('hotel_id',$hotel->id)->where('folio_id',$folio->id)->where('method','paymongo')->get() as $payment) {
             try {
                 $receipt=$this->verifiedConvertedReceipt($hotel,$folio,$payment);
+                if (\App\Domain\Reservations\LiveGatewayWebhookService::hasPendingRisk($hotel,$receipt->provider_payment_id)) $issues[]='gateway_webhook_risk_unresolved';
                 $allocated=$this->allocated($hotel,$folio,$payment,$receipt);
                 $refunded=app(LiveBookingRefundService::class)->verifiedPrincipal($hotel,$receipt,$folio,$payment);
                 abort_unless($allocated+$refunded<=(int)$payment->amount_minor,409,'Refund and allocations exceed receipt.');
