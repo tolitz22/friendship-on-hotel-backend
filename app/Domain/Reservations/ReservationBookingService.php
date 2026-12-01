@@ -19,6 +19,8 @@ final class ReservationBookingService
 {
     public function create(Hotel $hotel, int $actorId, array $data): array
     {
+        $source = $data['bookingSource'] ?? 'direct';
+        abort_unless(in_array($source, BookingSource::STAFF, true), 422, 'Invalid staff booking source.');
         $period = new StayPeriod($data['checkIn'], $data['checkOut']);
         if ($period->nights() < (int) config('booking.minimum_nights', 1)
             || $period->nights() > (int) config('booking.maximum_nights', 31)) {
@@ -52,9 +54,13 @@ final class ReservationBookingService
         if ($paymentPlan !== null) {
             $fingerprintFields['paymentPlan'] = $paymentPlan;
         }
+        // Omitted source preserves legacy idempotency fingerprints.
+        if (isset($data['bookingSource'])) {
+            $fingerprintFields['bookingSource'] = $source;
+        }
         $fingerprint = hash('sha256', json_encode($fingerprintFields, JSON_THROW_ON_ERROR));
 
-        return DB::transaction(function () use ($hotel, $actorId, $data, $period, $fingerprint, $paymentPlan): array {
+        return DB::transaction(function () use ($hotel, $actorId, $data, $period, $fingerprint, $paymentPlan, $source): array {
             \App\Services\PlatformHotelAccess::requireNewBooking(\App\Services\PlatformHotelAccess::lock((int) $hotel->id));
             // Lock a stable parent row, not a possibly empty set of reservation rows.
             $type = DB::table('room_types')->where('hotel_id', $hotel->id)
@@ -123,6 +129,7 @@ final class ReservationBookingService
                 'check_in' => $period->arrival,
                 'check_out' => $period->departure,
                 'lifecycle_state' => 'confirmed',
+                'booking_source' => $source,
                 ...($paymentPlan === null ? [] : ['payment_plan' => json_encode($paymentPlan, JSON_THROW_ON_ERROR)]),
                 'created_at' => now(),
                 'updated_at' => now(),
@@ -268,6 +275,7 @@ final class ReservationBookingService
         return [
             'id' => (string) $row->id,
             'reference' => $row->reference,
+            'bookingSource' => $row->booking_source,
             'hotelId' => (string) $row->hotel_id,
             'guestId' => (string) $row->guest_id,
             'roomTypeId' => (string) $row->room_type_id,

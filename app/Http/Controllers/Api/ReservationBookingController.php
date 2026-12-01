@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Domain\Reservations\ReservationBookingService;
+use App\Domain\Reservations\BookingSource;
+use Illuminate\Validation\Rule;
 use App\Domain\Reservations\ReservationStayLifecycleService;
 use App\Models\Hotel;
 use Illuminate\Http\JsonResponse;
@@ -17,6 +19,7 @@ final class ReservationBookingController
     {
         $data = Validator::make($request->all(), [
             'idempotencyKey' => ['required', 'string', 'min:8', 'max:100'],
+            'bookingSource' => ['sometimes', 'required', 'string', Rule::in(BookingSource::STAFF)],
             'guestId' => ['required', 'integer', 'min:1'],
             'roomTypeId' => ['required', 'integer', 'min:1'],
             'ratePlanId' => ['sometimes', 'integer', 'min:1'],

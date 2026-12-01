@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Domain\Reservations\NoShowWorkflow;
+use App\Domain\Reservations\BookingSource;
+use Illuminate\Validation\Rule;
 use App\Models\Hotel;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -31,6 +33,7 @@ final class ReservationRecordController
             'id' => (string) $record->id,
             'hotelId' => (string) $record->hotel_id,
             'reference' => $record->reference,
+            'bookingSource' => $record->booking_source,
             'guestName' => $guest === null ? null : trim($guest->first_name.' '.$guest->last_name),
             'guestPhone' => $guest?->phone,
             'roomTypeName' => $record->roomType?->name,
@@ -76,6 +79,7 @@ final class ReservationRecordController
             'sort_dir' => ['sometimes', 'in:asc,desc'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'booking_source' => ['sometimes', 'string', Rule::in(BookingSource::ALL)],
             'search' => ['sometimes', 'string', 'max:100'],
             'filter' => ['sometimes', 'in:all,needs_room,arrivals,in_house,completed,checked_out,cancelled,no_show'],
         ]);
@@ -83,6 +87,9 @@ final class ReservationRecordController
         $perPage = (int) ($data['per_page'] ?? 20);
         $query = $hotel->reservationRecords()
             ->with(['roomType:id,name', 'assignedRoom:id,number']);
+        if (isset($data['booking_source'])) {
+            $query->where('booking_source', $data['booking_source']);
+        }
         $filter = $data['filter'] ?? 'all';
         if ($filter === 'needs_room') {
             $query->where('lifecycle_state', 'confirmed')->whereNull('assigned_room_id');
@@ -149,6 +156,7 @@ final class ReservationRecordController
                 'id' => (string) $record->id,
                 'hotelId' => (string) $record->hotel_id,
                 'reference' => $record->reference,
+                'bookingSource' => $record->booking_source,
                 'guestName' => isset($guestNames[$record->guest_id])
                     ? trim($guestNames[$record->guest_id]->first_name.' '.$guestNames[$record->guest_id]->last_name)
                     : null,

@@ -266,3 +266,34 @@ it('persists an unpaid collection plan without recording money and protects its 
     expect(DB::table('folio_payment_records')->count())->toBe(0);
     expect(DB::table('folio_entries')->where('entry_type', 'room_night')->sum('amount_minor'))->toEqual(500000);
 });
+
+
+it('records staff booking sources and filters only the selected hotel channel', function (): void {
+    [$hotel, $type, $guest] = bookingTestHotel(2);
+    bookingAdmin($hotel);
+    $path = '/api/v1/hotels/'.$hotel->id;
+    $payload = bookingPayload($type, $guest) + ['bookingSource' => 'phone'];
+    $id = $this->postJson($path.'/bookings', $payload)->assertCreated()
+        ->assertJsonPath('data.bookingSource', 'phone')->json('data.id');
+    $this->postJson($path.'/bookings', $payload)->assertOk()
+        ->assertJsonPath('data.bookingSource', 'phone');
+    $this->postJson($path.'/bookings', array_replace($payload, ['bookingSource' => 'walk_in']))
+        ->assertStatus(409);
+    $this->postJson($path.'/bookings', bookingPayload($type, $guest, 'request-0002'))
+        ->assertCreated()->assertJsonPath('data.bookingSource', 'direct');
+    $this->getJson($path.'/reservation-records?booking_source=phone')
+        ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id);
+    $this->getJson($path.'/reservation-records/'.$id)->assertOk()
+        ->assertJsonPath('data.bookingSource', 'phone');
+});
+
+it('rejects website and arbitrary sources on the staff booking API', function (): void {
+    [$hotel, $type, $guest] = bookingTestHotel();
+    bookingAdmin($hotel);
+    foreach (['website', 'unknown', 'invalid', null] as $source) {
+        $this->postJson('/api/v1/hotels/'.$hotel->id.'/bookings',
+            bookingPayload($type, $guest) + ['bookingSource' => $source])
+            ->assertUnprocessable()->assertJsonValidationErrors('bookingSource');
+    }
+    expect(DB::table('reservation_records')->where('hotel_id', $hotel->id)->count())->toBe(0);
+});
