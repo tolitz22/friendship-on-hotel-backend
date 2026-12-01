@@ -130,6 +130,7 @@ jobs:
           php artisan db:wipe --force --no-interaction --quiet
           php artisan migrate --force --no-interaction
           php scripts/real-engine-booking-race.php
+          php scripts/real-engine-cash-checkout-race.php
           php scripts/real-engine-group-race.php
           php scripts/real-engine-supplier-payment-race.php
           php scripts/real-engine-reimbursement-race.php
@@ -218,6 +219,7 @@ jobs:
           php artisan db:wipe --force --no-interaction --quiet
           php artisan migrate --force --no-interaction
           php scripts/real-engine-booking-race.php
+          php scripts/real-engine-cash-checkout-race.php
           php scripts/real-engine-group-race.php
           php scripts/real-engine-supplier-payment-race.php
           php scripts/real-engine-reimbursement-race.php

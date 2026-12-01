@@ -21,8 +21,8 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 | QA01-009 | MySQL clean migration | P0 | QA00-004 | All migrations apply on MySQL 8.4 | All migrations applied | PASS | MySQL 8.4.13 | QA-BLK-001 |
 | QA02-001 | Authentication and tenant regression | P0 | Backend suite | Auth and Hotel A/B isolation pass | SQLite auth tests and real cookie checks passed. Receptionist rotated the initial password, lost the old session, and was denied manager Daily Closing and Property B. Broader role and access matrix pending. | IN PROGRESS | PHPUnit and local Playwright | — |
 | QA03-001 | Hotel onboarding | P0 | Persistent synthetic DB | Supported setup workflow completes | Real API created the property fixtures and operational setup. Browser verified the first sign-in and required password change for a new receptionist. Other onboarding scenarios remain open. | IN PROGRESS | Loopback API, PostgreSQL and local Playwright | — |
-| QA04-001 | Booking and inventory | P0 | QA fixture | Supported booking/collision cases pass | Real API created one two-night booking and safely replayed it. PostgreSQL contains exactly two matching room-night entries. Engine concurrency pending. | IN PROGRESS | PHPUnit, loopback API and PostgreSQL | — |
-| QA05-001 | Front desk lifecycle | P0 | QA fixture | Supported lifecycle succeeds | Not started | NOT STARTED | — | — |
+| QA04-001 | Booking and inventory | P0 | QA fixture | Supported booking/collision cases pass | Real API safely replayed a two-night booking. Both engines passed last-room and group races. Remaining acceptance workflows are tracked in the master specification. | IN PROGRESS | PHPUnit, loopback API and dual-engine probes | — |
+| QA05-001 | Front desk lifecycle | P0 | QA fixture | Supported lifecycle succeeds | Seven-day API simulation verified early arrival, extension, transfer, group arrivals and paid checkout. Both engines passed duplicate checkout race. Live front desk browser lifecycle remains open. | IN PROGRESS | PHPUnit and dual-engine probes | — |
 | QA06-001 | Housekeeping/maintenance | P1 | QA fixture/browser | Supported task workflows pass | Mock task workflows passed. Real-api operational acceptance pending. | IN PROGRESS | PHPUnit/Playwright | QA-DEF-005 |
 | QA07-001 | Billing/payments | P0 | Financial fixture | Ledger/payment invariants pass | Automated coverage observed passing; full reconciliation pending | IN PROGRESS | PHPUnit | — |
 | QA08-001 | Cashier reconciliation | P0 | Synthetic balanced/variance shifts | Balanced, shortage and overage controls pass | ₱25 shortage and ₱12 overage passed in API feature tests with exact journal lines. Real loopback API and PostgreSQL agreed on a ₱500 balanced admin drawer. Real browser disposition and operation races pending. | IN PROGRESS | PHPUnit, loopback API and PostgreSQL | — |
@@ -33,7 +33,7 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 | QA13-001 | Reports | P1 | Synthetic known totals | Reports match independent expectations | Not started | NOT STARTED | — | — |
 | QA14-001 | Messaging/push/storage | P1 | Safe local doubles | Auth, ordering, retry and storage behavior pass | Not started | NOT STARTED | — | — |
 | QA15-001 | Desktop/mobile UX | P1 | Browser viewports | Critical workflows usable | Mock matrix, cookie smoke, 390px real cashier workflow, and four live manager workspaces at all six widths passed. Other live pages, roles and workflows remain open. | IN PROGRESS | Playwright | QA-DEF-005 |
-| QA16-001 | Dual-engine concurrency/recovery | P0 | PostgreSQL/MySQL QA DBs | Real lock/race tests pass | Both row-lock tests and all 28 existing races per engine passed. Additional critical race scenarios and recovery evidence remain open. | IN PROGRESS | Local engines | QA-BLK-001 |
+| QA16-001 | Dual-engine concurrency/recovery | P0 | PostgreSQL/MySQL QA DBs | Real lock/race tests pass | Both row-lock tests, 28 baseline races and ordinary cash retry/duplicate checkout passed per engine. Remaining critical race scenarios and recovery evidence are open. | IN PROGRESS | Local engines | QA-BLK-001 |
 | QA17-001 | Seven-day simulation | P0 | Persistent synthetic hotel | Seven legitimate closes/reconciliations | 279 assertions passed. Added the priced early arrival with reviewed extra room-night charge and subsequent paid checkout. Remaining master scenarios are open. | IN PROGRESS | SevenBusinessDayClosingTest on SQLite, PostgreSQL and MySQL | — |
 | QA18-001 | Local performance | P1 | Isolated workloads | Measurements recorded, no integrity loss | Latest four-worker read sample met the proposed p95 at 20 hotels. Mixed-operation and independent-session workloads remain open. | IN PROGRESS | QA-LOCAL-PERFORMANCE.md | QA-DEF-007 |
 | QA19-001 | Final local regression | P0 | Earlier gates complete | All mandatory local gates pass | Not started | NOT STARTED | — | — |
@@ -41,4 +41,4 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 
 ## Status counts
 
-PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 14; NOT STARTED 5; N/A 0.
+PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 15; NOT STARTED 4; N/A 0.
