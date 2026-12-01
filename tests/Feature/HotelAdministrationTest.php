@@ -55,3 +55,46 @@ it('denies writes without hotel admin membership or a write-capable token', func
         'name'=>'Standard','maxOccupancy'=>2,
     ])->assertForbidden();
 });
+
+
+it('writes hotel logos to private object storage while preserving legacy reads and authorization', function (): void {
+    \Illuminate\Support\Facades\Storage::fake('room-type-bucket');
+    $admin = User::create(['name'=>'Brand Admin','email'=>'brand-admin@example.test','password'=>'safe-example-password']);
+    $hotel = Hotel::create(['name'=>'Brand Hotel']);
+    $other = Hotel::create(['name'=>'Other Brand Hotel']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$admin->id,'role'=>'admin']);
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWf0AAAAASUVORK5CYII=';
+    $hotel->logo_data = $png;
+    $hotel->save();
+    $url = '/api/v1/hotels/'.$hotel->id.'/logo';
+    $this->getJson($url)->assertOk()->assertJsonPath('data',$png);
+    $this->putJson($url,['logo'=>$png])->assertOk()->assertJsonPath('data',$png);
+    $saved = $hotel->fresh();
+    expect($saved->logo_data)->toBeNull();
+    expect($saved->logo_object_key)->toStartWith('hotels/'.$hotel->id.'/branding/');
+    expect($saved->logo_hash)->toBe(hash('sha256',$png));
+    \Illuminate\Support\Facades\Storage::disk('room-type-bucket')->assertExists($saved->logo_object_key);
+    $this->getJson($url)->assertOk()->assertJsonPath('data',$png);
+    $this->putJson($url,['logo'=>$png])->assertOk();
+    expect($hotel->fresh()->logo_object_key)->toBe($saved->logo_object_key);
+    $this->putJson($url,['logo'=>'data:image/png;base64,AAAA'])->assertUnprocessable();
+    $this->getJson('/api/v1/hotels/'.$other->id.'/logo')->assertForbidden();
+    $this->putJson($url,['logo'=>null])->assertOk()->assertJsonPath('data',null);
+    expect($hotel->fresh()->logo_object_key)->toBeNull();
+    $this->getJson($url)->assertOk()->assertJsonPath('data',null);
+});
+
+it('does not replace an existing logo when object storage writes fail', function (): void {
+    $admin = User::create(['name'=>'Brand Admin','email'=>'brand-failure@example.test','password'=>'safe-example-password']);
+    $hotel = Hotel::create(['name'=>'Brand Hotel']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$admin->id,'role'=>'admin']);
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWf0AAAAASUVORK5CYII=';
+    $hotel->logo_data = $png;
+    $hotel->save();
+    \Illuminate\Support\Facades\Storage::shouldReceive('disk')->with('room-type-bucket')->andThrow(new \RuntimeException('unavailable'));
+    $this->putJson('/api/v1/hotels/'.$hotel->id.'/logo',['logo'=>$png])->assertStatus(503);
+    expect($hotel->fresh()->logo_data)->toBe($png);
+    expect($hotel->fresh()->logo_object_key)->toBeNull();
+});
