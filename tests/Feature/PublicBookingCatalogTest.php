@@ -271,4 +271,64 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     DB::table('financial_posting_lines')->where('journal_id',$allocation->journal_id)->where('line_number',2)->update(['credit_minor'=>139999]);
     expect($checker->findings($hotel,$folio))->toContain('gateway_receipt_or_application_mismatch');
     $this->postJson($application)->assertConflict();
+
+    // OB-8B.6C: a different pre-arrival booking with independently retrieved
+    // synthetic refund deductions. Restore the prior tamper fixture first.
+    DB::table('financial_posting_lines')->where('journal_id',$allocation->journal_id)->where('line_number',2)->update(['credit_minor'=>140000]);
+    DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->update(['business_date'=>$businessDate]);
+    $refundQuote=[...$paidQuote,'checkIn'=>now($hotel->timezone?:'Asia/Manila')->addDays(6)->toDateString(),
+        'checkOut'=>now($hotel->timezone?:'Asia/Manila')->addDays(7)->toDateString()];
+    $refundToken=$this->postJson($public.'/quotes',$refundQuote)->assertOk()->json('data.quoteToken');
+    $refundSecret=bin2hex(random_bytes(32));
+    $refundHold=$this->postJson($holdPath,['quoteToken'=>$refundToken,'checkoutSecret'=>$refundSecret])->assertCreated()->json('data.id');
+    DB::table('online_booking_live_receipts')->insert([...$evidence,'hold_id'=>$refundHold,
+        'mode'=>'live','provider_session_id'=>'cs_bookingrefundfixture','provider_payment_id'=>'pay_bookingrefundfixture',
+        'provider_paid_at'=>now(),'verified_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+    $this->postJson($bookingPath,[...$submission,'holdId'=>$refundHold,'checkoutSecret'=>$refundSecret])->assertCreated();
+    $receipt=DB::table('online_booking_live_receipts')->where('hold_id',$refundHold)->first();
+    $bookingId=(int)$receipt->reservation_record_id;
+    $refundFolio=DB::table('reservation_folios')->where('reservation_record_id',$bookingId)->first();
+    config(['online_payments.live_exception_import_enabled'=>true,'online_payments.live_refund_posting_enabled'=>true,
+        'online_payments.live_booking_refund_enabled'=>false]);
+    $refundProvider=['data'=>['id'=>'po_bookingrefund','type'=>'payout','attributes'=>['organization'=>['id'=>'org_fixture'],'currency'=>'PHP','status'=>'deposited']]];
+    $ra=['payment_id'=>'pay_bookingrefundfixture','organization_id'=>'org_fixture','payout_id'=>'po_bookingrefund',
+        'livemode'=>true,'currency'=>'PHP','transaction_at'=>now()->timestamp,'fee'=>0];
+    $refundTransactions=['pagination'=>['next_cursor'=>null],'data'=>[
+        ['id'=>'ref_bookingpartial','type'=>'refund','attributes'=>[...$ra,'balance_transaction_id'=>'bal_bookingpartial','amount'=>50000,'net_amount'=>50000]],
+        ['id'=>'ref_bookingfinal','type'=>'refund','attributes'=>[...$ra,'balance_transaction_id'=>'bal_bookingfinal','amount'=>90000,'net_amount'=>90000]],
+    ]];
+    \Illuminate\Support\Facades\Http::fake([
+        'https://api.paymongo.com/v1/payouts/po_bookingrefund'=>\Illuminate\Support\Facades\Http::response($refundProvider),
+        'https://api.paymongo.com/v1/payouts/po_bookingrefund/transactions*'=>\Illuminate\Support\Facades\Http::response($refundTransactions),
+    ]);
+    $refundPath='/api/v1/hotels/'.$hotel->id.'/online-booking-live-exceptions';
+    $this->postJson($refundPath.'/import',['payoutId'=>'po_bookingrefund'])->assertOk()->assertJsonPath('data.imported',2);
+    $first=DB::table('live_gateway_exceptions')->where('provider_resource_id','ref_bookingpartial')->value('id');
+    $last=DB::table('live_gateway_exceptions')->where('provider_resource_id','ref_bookingfinal')->value('id');
+    $post=['note'=>'Reviewed original unused advance and provider evidence','accountingReviewed'=>true];
+    $cancel=['note'=>'Full refund verified and free cancellation reviewed','cancellationReviewed'=>true];
+    $this->postJson($refundPath.'/'.$first.'/post-booking-refund',$post)->assertConflict();
+    config(['online_payments.live_booking_refund_enabled'=>true]);
+    Sanctum::actingAs($payoutReviewer,['hotel:read','hotel:write']);
+    foreach([$first,$last] as $id)$this->postJson($refundPath.'/'.$id.'/review',['note'=>'Reviewed synthetic refund evidence','evidenceReviewed'=>true])->assertOk();
+    $this->postJson($refundPath.'/'.$first.'/post-booking-refund',[...$post,'accountingReviewed'=>false])->assertUnprocessable();
+    $firstJournal=$this->postJson($refundPath.'/'.$first.'/post-booking-refund',$post)->assertOk()
+        ->assertJsonPath('data.bookingRefund.remainingAdvanceMinor',90000)->json('data.refundJournalId');
+    $this->postJson($refundPath.'/'.$first.'/post-booking-refund',$post)->assertOk()->assertJsonPath('data.refundJournalId',$firstJournal);
+    $this->postJson($refundPath.'/'.$first.'/cancel-refunded-booking',$cancel)->assertConflict();
+    expect(app(\App\Domain\Reservations\FolioAccountingService::class)->summary($hotel,$bookingId)['provisionalDifferenceMinor'])->toBe(190000);
+    $this->postJson($refundPath.'/'.$last.'/post-booking-refund',$post)->assertOk()
+        ->assertJsonPath('data.bookingRefund.remainingAdvanceMinor',0)->assertJsonPath('data.bookingRefund.canCancel',true);
+    expect(DB::table('reservation_records')->where('id',$bookingId)->value('lifecycle_state'))->toBe('confirmed');
+    $statement=app(\App\Domain\Reservations\FolioSettlementService::class)->statement($hotel,$bookingId);
+    expect($statement['verifiedRefundsMinor'])->toBe(140000);
+    expect($statement['unallocatedVerifiedDepositsMinor'])->toBe(0);
+    $this->postJson($refundPath.'/'.$last.'/cancel-refunded-booking',$cancel)->assertOk()->assertJsonPath('data.status','cancelled')->assertJsonPath('data.refundIssued',false);
+    $this->postJson($refundPath.'/'.$last.'/cancel-refunded-booking',$cancel)->assertOk();
+    expect(app(\App\Domain\Reservations\FolioAccountingService::class)->summary($hotel,$bookingId)['netRecordedChargesMinor'])->toBe(0);
+    expect(DB::table('live_booking_refund_links')->where('folio_id',$refundFolio->id)->count())->toBe(2);
+    expect(DB::table('live_booking_refund_cancellations')->where('reservation_record_id',$bookingId)->count())->toBe(1);
+    expect(DB::table('folio_adjustments')->where('folio_id',$refundFolio->id)->count())->toBe(1);
+    expect(DB::table('online_booking_holds')->where('id',$refundHold)->value('status'))->toBe('converted');
+    expect(app(\App\Services\Finance\LiveBookingRefundService::class)->integrity($hotel))->toBe([]);
 });
