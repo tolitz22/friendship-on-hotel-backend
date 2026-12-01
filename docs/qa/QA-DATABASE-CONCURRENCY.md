@@ -19,4 +19,16 @@ The probe also releases payment and checkout workers together for an unpaid, che
 
 For an opt-in synthetic property, the cash checkout probe also races a front-desk check-in against an administrator opening a room-impact maintenance order. The room starts with a current approved inspection. On both engines, check-in won the observed race and wrote one lifecycle event. The maintenance order then committed, leaving the room unready for a subsequent arrival. The probe also accepts the inverse order only if check-in returns a conflict and leaves the booking confirmed with no check-in event. That inverse order was covered by the sequential feature test. Further readiness races and lock-contention measurements remain open.
 
+The expanded probe forced five write-first interleavings on both engines. The parent held a real transaction after each readiness-sensitive write. A separate process hit the engine's one-second lock timeout on the hotel `FOR UPDATE` query. After the parent committed, a fresh process returned conflict for the same request.
+
+| Held change | Competing operation | Persisted state after retry |
+|---|---|---|
+| Room-impact maintenance on a ready room | Check-in | Booking confirmed, no check-in event |
+| Readiness policy opt-in | Check-in without an inspection | Booking confirmed, no check-in event |
+| New housekeeping task after a ready inspection | Check-in | Booking confirmed, no check-in event |
+| Current dated inventory block | Room inspection | No inspection approval |
+| Checkout and an unfinished turnover task | Room inspection | Exactly one turnover link, no inspection approval |
+
+The probe checks the database engine's specific lock error and the hotel-lock statement. The one-second timeout forces an observable wait in a small fixture. Sustained lock contention and production-capacity measurements remain open.
+
 All 29 distinct CI race commands passed again on each engine after the scripts were changed to exit nonzero on uncaught exceptions. The pre-change logs showed no uncaught errors. A run against a deliberately invalid database name exited 1 without creating fixtures. The repeat logs are `foh-qa-pgsql-hardened-races.log` and `foh-qa-mysql-hardened-races.log` in Windows TEMP. The separate engine feature suites and the backup drill are tracked in their own records.

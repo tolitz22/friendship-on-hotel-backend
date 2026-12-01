@@ -5,11 +5,13 @@ declare(strict_types=1);
 use App\Domain\Reservations\CashierShiftService;
 use App\Domain\Reservations\ReadinessEnforcementPolicyService;
 use App\Domain\Reservations\ReservationStayLifecycleService;
+use App\Domain\Reservations\RoomInventoryService;
 use App\Domain\Reservations\RoomReadinessService;
 use App\Http\Controllers\Api\HousekeepingTaskController;
 use App\Http\Controllers\Api\MaintenanceWorkOrderController;
 use App\Models\Hotel;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\TransientToken;
@@ -37,6 +39,11 @@ if (($argv[1] ?? null) === 'worker') {
     if (trim((string) fgets(STDIN)) !== 'go') {
         exit(2);
     }
+    $expectLockTimeout = str_starts_with($operation, 'blocked-');
+    if ($expectLockTimeout) {
+        $operation = substr($operation, strlen('blocked-'));
+        DB::statement($engine === 'mysql' ? 'SET SESSION innodb_lock_wait_timeout = 1' : "SET lock_timeout TO '1000ms'");
+    }
     try {
         $result = match ($operation) {
             'payment' => app(CashierShiftService::class)->receive($hotel, (int) $actorId, (int) $parameter, (int) $recordId, [
@@ -50,20 +57,40 @@ if (($argv[1] ?? null) === 'worker') {
             'checkin' => app(ReservationStayLifecycleService::class)->transition(
                 $hotel, (int) $actorId, (int) $recordId, 'check_in',
             )['status'],
-            'maintenance' => 'http_'.app(MaintenanceWorkOrderController::class)->store(
-                staffRequest(User::findOrFail((int) $actorId), [
-                    'roomId' => (int) $parameter, 'title' => 'Synthetic safety restriction',
-                    'description' => 'Room requires maintenance before its next arrival.',
-                    'priority' => 'urgent', 'affectsRoom' => true,
-                ]), $hotel,
-            )->getStatusCode(),
+            'room-inspection' => recordRoomInspection($hotel, (int) $actorId, (int) $recordId)['inspection']['status'],
+            'maintenance' => 'http_'.recordMaintenance($hotel, (int) $actorId, (int) $parameter),
             'cleaning', 'inspection' => raceHousekeeping($operation, $hotel, (int) $actorId, $recordId, (int) $parameter),
         };
         fwrite(STDOUT, $result."\n");
     } catch (HttpExceptionInterface $error) {
         fwrite(STDOUT, 'http_'.$error->getStatusCode()."\n");
+    } catch (QueryException $error) {
+        $lockTimeout = $engine === 'pgsql' ? ($error->errorInfo[0] ?? null) === '55P03'
+            : (int) ($error->errorInfo[1] ?? 0) === 1205;
+        if (! $expectLockTimeout || ! $lockTimeout
+            || ! preg_match('/\bhotels\b.*\bfor update\b/i', $error->getSql())) {
+            throw $error;
+        }
+        fwrite(STDOUT, "lock_timeout\n");
     }
     exit;
+}
+
+function recordMaintenance(Hotel $hotel, int $actor, int $room): int
+{
+    return app(MaintenanceWorkOrderController::class)->store(staffRequest(User::findOrFail($actor), [
+        'roomId' => $room, 'title' => 'Synthetic safety restriction',
+        'description' => 'Room requires maintenance before its next arrival.',
+        'priority' => 'urgent', 'affectsRoom' => true,
+    ]), $hotel)->getStatusCode();
+}
+
+function recordRoomInspection(Hotel $hotel, int $actor, int $room): array
+{
+    return app(RoomReadinessService::class)->inspect($hotel, $room, $actor, [
+        'cleaningVerified' => true, 'safetyVerified' => true, 'amenitiesVerified' => true,
+        'note' => 'Synthetic room inspection completed.',
+    ]);
 }
 
 function staffRequest(User $user, array $payload): Request
@@ -164,6 +191,44 @@ function createCheckedInStay(Hotel $hotel, int $actor, int $type, string $number
     return [$room->id, $booking, $folio];
 }
 
+function createArrival(Hotel $hotel, int $type, int $room): int
+{
+    $today = now($hotel->timezone);
+    return DB::table('reservation_records')->insertGetId([
+        'hotel_id' => $hotel->id, 'room_type_id' => $type, 'assigned_room_id' => $room,
+        'reference' => 'QA-RACE-ARRIVAL-'.$room, 'lifecycle_state' => 'confirmed',
+        'check_in' => $today->toDateString(), 'check_out' => $today->copy()->addDay()->toDateString(),
+    ]);
+}
+
+function checkInEvents(Hotel $hotel, int $arrival): \Illuminate\Database\Query\Builder
+{
+    return DB::table('reservation_booking_events')->where('hotel_id', $hotel->id)
+        ->where('reservation_record_id', $arrival)->where('event_type', 'check_in');
+}
+
+function expectHeldReadinessChange(Hotel $hotel, int $actor, string $operation, int $record, callable $change): void
+{
+    DB::transaction(static function () use ($hotel, $actor, $operation, $record, $change): void {
+        $change();
+        if (runRace(['blocked-'.$operation], $hotel->id, $actor, $record, 0) !== ['lock_timeout']) {
+            throw new RuntimeException('The '.$operation.' worker did not wait for the uncommitted readiness change.');
+        }
+    });
+    if (runRace([$operation], $hotel->id, $actor, $record, 0) !== ['http_409']) {
+        throw new RuntimeException('The '.$operation.' worker did not reject the committed readiness blocker.');
+    }
+}
+
+function checkHeldReadinessChange(Hotel $hotel, int $actor, int $arrival, callable $change): void
+{
+    expectHeldReadinessChange($hotel, $actor, 'checkin', $arrival, $change);
+    $state = DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $arrival)->value('lifecycle_state');
+    if ($state !== 'confirmed' || checkInEvents($hotel, $arrival)->exists()) {
+        throw new RuntimeException('A blocked check-in must leave the booking confirmed without a lifecycle event.');
+    }
+}
+
 $hotel = Hotel::create(['name' => 'QA cash checkout race', 'timezone' => 'Asia/Manila', 'currency' => 'PHP']);
 $actor = User::create(['name' => 'QA cashier', 'email' => 'qa-race-'.bin2hex(random_bytes(8)).'@example.test',
     'password' => bin2hex(random_bytes(24))]);
@@ -250,12 +315,7 @@ app(ReadinessEnforcementPolicyService::class)->change($hotel, $manager->id, [
     'expectedRevision' => 0, 'enforceAtCheckIn' => true,
     'reason' => 'Enable readiness for this disposable race fixture only.',
 ]);
-$today = now($hotel->timezone);
-$arrival = DB::table('reservation_records')->insertGetId([
-    'hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'assigned_room_id' => $room,
-    'reference' => 'QA-RACE-NEXT-ARRIVAL', 'lifecycle_state' => 'confirmed',
-    'check_in' => $today->toDateString(), 'check_out' => $today->copy()->addDay()->toDateString(),
-]);
+$arrival = createArrival($hotel, $type->id, $room);
 $arrivalRace = runRace(['maintenance', 'checkin'], $hotel->id, $manager->id, $arrival, $room, $actor->id);
 $workOrder = DB::table('maintenance_work_orders')->where('hotel_id', $hotel->id)->where('room_id', $room)->sole();
 $expectedState = match ($arrivalRace) {
@@ -264,8 +324,7 @@ $expectedState = match ($arrivalRace) {
     default => throw new RuntimeException('Unexpected check-in and maintenance results: '.json_encode($arrivalRace)),
 };
 $arrivalState = DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $arrival)->value('lifecycle_state');
-$checkinEvents = DB::table('reservation_booking_events')->where('hotel_id', $hotel->id)
-    ->where('reservation_record_id', $arrival)->where('event_type', 'check_in');
+$checkinEvents = checkInEvents($hotel, $arrival);
 $roomStatus = $readiness->show($hotel, $room);
 if ($arrivalState !== $expectedState || $checkinEvents->count() !== (int) ($expectedState === 'checked_in')
     || ($expectedState === 'checked_in' && (int) $checkinEvents->value('actor_id') !== $actor->id)
@@ -274,3 +333,70 @@ if ($arrivalState !== $expectedState || $checkinEvents->count() !== (int) ($expe
     throw new RuntimeException('Check-in and maintenance results did not match the committed state.');
 }
 echo "$engine: competing check-in and room-impact maintenance produced ".implode(', ', $arrivalRace)."; state is $arrivalState.\n";
+
+$maintainedRoom = $hotel->rooms()->create(['room_type_id' => $type->id, 'number' => 'QA-103']);
+$ready = recordRoomInspection($hotel, $manager->id, $maintainedRoom->id);
+if (! $ready['advisoryReady']) {
+    throw new RuntimeException('The maintenance-first probe requires a ready room.');
+}
+$maintainedArrival = createArrival($hotel, $type->id, $maintainedRoom->id);
+checkHeldReadinessChange($hotel, $actor->id, $maintainedArrival, static function () use ($hotel, $manager, $maintainedRoom): void {
+    if (recordMaintenance($hotel, $manager->id, $maintainedRoom->id) !== 201) {
+        throw new RuntimeException('The maintenance-first probe could not open the work order.');
+    }
+});
+echo "$engine: holding new maintenance blocked concurrent check-in; a fresh attempt saw the restriction.\n";
+
+$policy = app(ReadinessEnforcementPolicyService::class);
+$policy->change($hotel, $manager->id, ['expectedRevision' => 1, 'enforceAtCheckIn' => false,
+    'reason' => 'Start the synthetic opt-in contention scenario.']);
+$uninspectedRoom = $hotel->rooms()->create(['room_type_id' => $type->id, 'number' => 'QA-104']);
+$uninspectedArrival = createArrival($hotel, $type->id, $uninspectedRoom->id);
+checkHeldReadinessChange($hotel, $actor->id, $uninspectedArrival, static function () use ($hotel, $manager, $policy): void {
+    $policy->change($hotel, $manager->id, ['expectedRevision' => 2, 'enforceAtCheckIn' => true,
+        'reason' => 'Test a concurrent synthetic readiness opt-in.']);
+});
+echo "$engine: holding readiness opt-in blocked concurrent check-in; a fresh attempt enforced the policy.\n";
+
+$cleaningRoom = $hotel->rooms()->create(['room_type_id' => $type->id, 'number' => 'QA-105']);
+if (! recordRoomInspection($hotel, $manager->id, $cleaningRoom->id)['advisoryReady']) {
+    throw new RuntimeException('The housekeeping-first probe requires a ready room.');
+}
+$cleaningArrival = createArrival($hotel, $type->id, $cleaningRoom->id);
+checkHeldReadinessChange($hotel, $actor->id, $cleaningArrival, static function () use ($hotel, $manager, $cleaningRoom): void {
+    $posted = app(HousekeepingTaskController::class)->store(staffRequest($manager, [
+        'roomId' => $cleaningRoom->id, 'type' => 'checkout_clean', 'note' => 'Synthetic cleaning was requested.',
+    ]), $hotel);
+    if ($posted->getStatusCode() !== 201) {
+        throw new RuntimeException('Could not create the new housekeeping task.');
+    }
+});
+echo "$engine: holding a new housekeeping task blocked check-in; the committed task invalidated prior readiness.\n";
+
+$blockedRoom = $hotel->rooms()->create(['room_type_id' => $type->id, 'number' => 'QA-106']);
+expectHeldReadinessChange($hotel, $cleaner->id, 'room-inspection', $blockedRoom->id,
+    static function () use ($hotel, $manager, $blockedRoom): void {
+        $today = now($hotel->timezone);
+        app(RoomInventoryService::class)->block($hotel, $manager->id, [
+            'roomId' => $blockedRoom->id, 'checkIn' => $today->toDateString(), 'checkOut' => $today->copy()->addDay()->toDateString(),
+            'reason' => 'Synthetic dated repair restriction.',
+        ]);
+    });
+if ($readiness->show($hotel, $blockedRoom->id)['inspection'] !== null) {
+    throw new RuntimeException('The blocked room inspection must leave no approval.');
+}
+echo "$engine: holding a dated inventory block prevented a concurrent inspection and its retry.\n";
+
+[$departingRoom, $departingBooking] = createCheckedInStay($hotel, $actor->id, $type->id, 'QA-107');
+if (runRace(['payment'], $hotel->id, $actor->id, $departingBooking, $shift) !== ['posted']) {
+    throw new RuntimeException('Could not fund the synthetic departure.');
+}
+expectHeldReadinessChange($hotel, $cleaner->id, 'room-inspection', $departingRoom,
+    static function () use ($hotel, $actor, $departingBooking): void {
+        app(ReservationStayLifecycleService::class)->transition($hotel, $actor->id, $departingBooking, 'check_out');
+    });
+if ($readiness->show($hotel, $departingRoom)['inspection'] !== null
+    || DB::table('reservation_turnover_links')->where('hotel_id', $hotel->id)->where('reservation_record_id', $departingBooking)->count() !== 1) {
+    throw new RuntimeException('The departure must retain exactly one turnover link and no new approval.');
+}
+echo "$engine: a checkout holding its turnover transaction blocked inspection; the committed unfinished task kept the room unready.\n";

@@ -63,6 +63,7 @@
 | Reporting regression | PASS, 37 tests and 295 assertions on SQLite. Covers half-open demand dates, independent occupancy coverage, tax export scoping, open and closed accounting dates, revenue reversals, and housekeeping counts. Full report acceptance remains open. |
 | Seven-day historical reconciliation | PASS, 453 assertions on each of SQLite, PostgreSQL 16.11 and MySQL 8.4.13. Every closed report matched independent counts and totals after the final rollover. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) |
 | Independent-session mixed traffic | 3,136 timed requests across three matrices and a 20-hotel retest, no 5xx responses. The 20-hotel paced p95 was 307 ms. Synchronized burst p95 stayed above 750 ms in all three pool configurations. PostgreSQL independently reconciled every measured cash receipt and assignment. [Mixed traffic evidence](QA-LOCAL-PERFORMANCE.md) |
+| Forced readiness interleavings | PASS on PostgreSQL and MySQL. Holdings for maintenance, housekeeping, policy opt-in, inventory blocks and turnover blocked competing check-ins or inspections at the hotel-row lock. Fresh retries rejected the committed blockers. [Concurrency evidence](QA-DATABASE-CONCURRENCY.md) |
 
 ## Isolation and safety
 
