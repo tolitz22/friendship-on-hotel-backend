@@ -188,3 +188,31 @@ it('does not allow a front desk user to change a room type photo', function (): 
     editCatalogStaff($hotel, 'front_desk');
     $this->patchJson('/api/v1/hotels/'.$hotel->id.'/room-types/'.$type->id, ['photo' => null])->assertForbidden();
 });
+
+
+it('keeps legacy room pictures readable and stores new pictures on a private configured disk', function (): void {
+    $hotel = Hotel::create(['name' => 'Bucket Photo Hotel']);
+    [$legacy] = editCatalogSeed($hotel);
+    editCatalogStaff($hotel);
+    $base = '/api/v1/hotels/'.$hotel->id.'/room-types';
+    $png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWf0AAAAASUVORK5CYII=';
+    config(['filesystems.room_type_photo_storage' => 'database']);
+    $this->patchJson($base.'/'.$legacy->id, ['photo' => $png])->assertOk();
+    \Illuminate\Support\Facades\Storage::fake('room-type-bucket');
+    config(['filesystems.room_type_photo_storage' => 'bucket']);
+
+    $id = $this->postJson($base, ['name' => 'Bucket Deluxe', 'maxOccupancy' => 2, 'photo' => $png])
+        ->assertCreated()->json('data.id');
+    $row = DB::table('room_type_photos')->where('room_type_id', $id)->first();
+    expect($row->photo_data)->toBe('');
+    expect($row->object_key)->toStartWith('hotels/'.$hotel->id.'/room-types/'.$id.'/');
+    \Illuminate\Support\Facades\Storage::disk('room-type-bucket')->assertExists($row->object_key);
+    $this->getJson($base.'/'.$legacy->id.'/photo')->assertOk()->assertJsonPath('data', $png);
+    $this->getJson($base.'/'.$id.'/photo')->assertOk()->assertJsonPath('data', $png);
+
+    // Write-mode changes must not hide previously uploaded object-backed images.
+    config(['filesystems.room_type_photo_storage' => 'database']);
+    $this->getJson($base.'/'.$id.'/photo')->assertOk()->assertJsonPath('data', $png);
+    \Illuminate\Support\Facades\Storage::disk('room-type-bucket')->put($row->object_key, 'corrupt bytes');
+    $this->getJson($base.'/'.$id.'/photo')->assertStatus(503);
+});

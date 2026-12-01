@@ -97,7 +97,7 @@ class RoomCatalogController
     {
         $record = $hotel->roomTypes()->findOrFail($type);
         $photo = DB::table('room_type_photos')->where('room_type_id', $record->id)->first();
-        return response()->json(['data' => $photo?->photo_data, 'photoHash' => $photo?->photo_hash])
+        return response()->json(['data' => RoomTypePhoto::read($photo), 'photoHash' => $photo?->photo_hash])
             ->header('Cache-Control', 'private, no-store');
     }
 
