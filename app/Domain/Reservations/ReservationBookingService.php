@@ -44,9 +44,17 @@ final class ReservationBookingService
         if (isset($data['taxReviewToken'])) {
             $fingerprintFields['taxReviewToken'] = $data['taxReviewToken'];
         }
+        $paymentPlan = isset($data['paymentPlan']) ? [
+            'advanceMinor' => (int) $data['paymentPlan']['advanceMinor'],
+            'advanceTiming' => $data['paymentPlan']['advanceTiming'],
+            'securityMinor' => (int) $data['paymentPlan']['securityMinor'],
+        ] : null;
+        if ($paymentPlan !== null) {
+            $fingerprintFields['paymentPlan'] = $paymentPlan;
+        }
         $fingerprint = hash('sha256', json_encode($fingerprintFields, JSON_THROW_ON_ERROR));
 
-        return DB::transaction(function () use ($hotel, $actorId, $data, $period, $fingerprint): array {
+        return DB::transaction(function () use ($hotel, $actorId, $data, $period, $fingerprint, $paymentPlan): array {
             \App\Services\PlatformHotelAccess::requireNewBooking(\App\Services\PlatformHotelAccess::lock((int) $hotel->id));
             // Lock a stable parent row, not a possibly empty set of reservation rows.
             $type = DB::table('room_types')->where('hotel_id', $hotel->id)
@@ -97,6 +105,15 @@ final class ReservationBookingService
             $taxActivation = app(BookingTaxChargeActivation::class);
             $taxCharge = $taxActivation->reviewedPlan((int) $hotel->id, $quote, $data['taxReviewToken'] ?? null);
 
+            if ($paymentPlan !== null) {
+                abort_unless($quote !== null && $quote['currency'] === 'PHP', 422, 'Payment plans require a priced PHP booking.');
+                $roomTotal = $taxCharge !== null
+                    ? array_sum(array_column($taxCharge['plan']['roomNightCharges'], 'amountMinor'))
+                    : (int) $quote['roomSubtotalMinor'];
+                abort_if($paymentPlan['advanceMinor'] > $roomTotal, 422, 'Advance payment cannot exceed booked room charges.');
+            }
+
+            // A collection plan is not payment evidence, a folio credit, or a journal.
             $id = DB::table('reservation_records')->insertGetId([
                 'hotel_id' => $hotel->id,
                 'room_type_id' => $type->id,
@@ -106,6 +123,7 @@ final class ReservationBookingService
                 'check_in' => $period->arrival,
                 'check_out' => $period->departure,
                 'lifecycle_state' => 'confirmed',
+                ...($paymentPlan === null ? [] : ['payment_plan' => json_encode($paymentPlan, JSON_THROW_ON_ERROR)]),
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
@@ -258,6 +276,7 @@ final class ReservationBookingService
             'checkOut' => $row->check_out,
             'status' => $row->lifecycle_state,
             'idempotentReplay' => $replayed,
+            ...($row->payment_plan === null ? [] : ['paymentPlan' => json_decode($row->payment_plan, true, 512, JSON_THROW_ON_ERROR)]),
         ];
     }
 }

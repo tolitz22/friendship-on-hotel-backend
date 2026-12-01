@@ -24,6 +24,10 @@ final class ReservationBookingController
             'dynamicQuoteToken' => ['sometimes', 'string', 'regex:/^[a-f0-9]{64}$/'],
             'corporateCode' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/', 'prohibits:promoCode'],
             'promoCode' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/', 'prohibits:corporateCode'],
+            'paymentPlan' => ['sometimes', 'array:advanceMinor,advanceTiming,securityMinor', 'required_array_keys:advanceMinor,advanceTiming,securityMinor'],
+            'paymentPlan.advanceMinor' => ['required_with:paymentPlan', 'integer', 'min:0', 'max:100000000'],
+            'paymentPlan.advanceTiming' => ['required_with:paymentPlan', 'in:after_booking,check_in'],
+            'paymentPlan.securityMinor' => ['required_with:paymentPlan', 'integer', 'min:0', 'max:100000000'],
             'checkIn' => ['required', 'date_format:Y-m-d'],
             'checkOut' => ['required', 'date_format:Y-m-d', 'after:checkIn'],
         ])->validate();

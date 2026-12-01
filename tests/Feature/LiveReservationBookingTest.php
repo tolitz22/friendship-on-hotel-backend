@@ -247,3 +247,22 @@ it('shows actionable hotel notifications and moves due checkouts to overdue at n
     $this->getJson($url)->assertOk()->assertJsonMissing(['bookingId' => (string) $ownDeparture]);
     $this->travelBack();
 });
+
+it('persists an unpaid collection plan without recording money and protects its retry key', function (): void {
+    [$hotel, $type, $guest] = bookingTestHotel();
+    bookingAdmin($hotel);
+    $actorId = DB::table('hotel_memberships')->where('hotel_id', $hotel->id)->value('user_id');
+    $rate = DB::table('room_rate_plans')->insertGetId([
+        'hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'created_by' => $actorId,
+        'name' => 'Demo rate', 'nightly_minor' => 250000, 'currency' => 'PHP',
+    ]);
+    $path = '/api/v1/hotels/'.$hotel->id.'/bookings';
+    $plan = ['advanceMinor' => 200000, 'advanceTiming' => 'after_booking', 'securityMinor' => 100000];
+    $payload = array_replace(bookingPayload($type, $guest), ['ratePlanId' => $rate, 'paymentPlan' => $plan]);
+    $this->postJson($path, $payload)->assertCreated()->assertJsonPath('data.paymentPlan', $plan);
+    $this->postJson($path, $payload)->assertOk()->assertJsonPath('data.paymentPlan', $plan);
+    $this->postJson($path, array_replace($payload, ['paymentPlan' => array_replace($plan, ['securityMinor' => 0])]))->assertConflict();
+    expect(DB::table('reservation_records')->count())->toBe(1);
+    expect(DB::table('folio_payment_records')->count())->toBe(0);
+    expect(DB::table('folio_entries')->where('entry_type', 'room_night')->sum('amount_minor'))->toEqual(500000);
+});

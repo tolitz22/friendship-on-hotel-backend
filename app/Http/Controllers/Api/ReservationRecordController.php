@@ -40,6 +40,7 @@ final class ReservationRecordController
             'checkIn' => $record->check_in->format('Y-m-d'),
             'checkOut' => $record->check_out->format('Y-m-d'),
             'lifecycleState' => $record->lifecycle_state,
+            'paymentPlan' => $record->payment_plan === null ? null : json_decode($record->payment_plan, true, 512, JSON_THROW_ON_ERROR),
             'noShowEligibleAt' => $record->lifecycle_state === 'confirmed'
                 ? NoShowWorkflow::eligibleAt($hotel, $record->check_in->format('Y-m-d'))->toIso8601String() : null,
             'noShowReviewRequired' => $record->lifecycle_state === 'no_show'
@@ -160,6 +161,7 @@ final class ReservationRecordController
                 'checkIn' => $record->check_in->format('Y-m-d'),
                 'checkOut' => $record->check_out->format('Y-m-d'),
                 'lifecycleState' => $record->lifecycle_state,
+            'paymentPlan' => $record->payment_plan === null ? null : json_decode($record->payment_plan, true, 512, JSON_THROW_ON_ERROR),
                 'createdAt' => $record->created_at?->toISOString(),
                 'updatedAt' => $record->updated_at?->toISOString(),
                 'createdDate' => $record->created_at?->copy()->setTimezone($hotel->timezone ?: 'Asia/Manila')->format('Y-m-d'),
