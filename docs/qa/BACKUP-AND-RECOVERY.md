@@ -18,4 +18,10 @@ Later in the same run, the team repeated the custom-format dump and single-trans
 
 Laravel's HTTP kernel connected to the restored database using the current code. A synthetic receptionist downloaded attachment 5 from conversation 9 with HTTP 200 and the matching SHA-256. An administrator from the other property received HTTP 404. The temporary access tokens were removed. `pms:financial-integrity --hotel=1` exited 0 and confirmed that the open date still required manager night-audit review before closing.
 
-These timings cover small synthetic dumps and restore commands. Deployed scheduling, encrypted off-host retention, a journal-bearing restore, and end-to-end recovery objectives under representative conditions remain open.
+## Receipt and expense journal restore
+
+After the first local HTTP payment interruption drill, a second custom-format dump restored `foh_qa_performance` into the newly named `foh_qa_performance_restore_20261201` database. Dump took 0.49 seconds, restore took 4.97 seconds, and the archive was 674,098 bytes. Source and destination matched on 20 hotels, 2,100 reservations, 100 cashier shifts, one journal and two journal lines.
+
+Direct PostgreSQL comparisons matched booking 2100, shift 100 and payment 100 on source and restore. The single receipt had 120,000 centavos tendered, 8,000 change and 112,000 retained. The restored shift retained 50,000 centavos of opening float and a reconciled 157,000-centavo count with zero variance after the expense. Journal 1 matched a 5,000-centavo operating expense debit and 5,000-centavo cashier cash credit. `pms:financial-integrity --hotel=1` exited 0 against the restored database, with the expected pending night-audit review for Daily Closing. [Payment interruption evidence](QA-DATABASE-CONCURRENCY.md)
+
+These timings cover local synthetic dumps and restore commands. Deployed scheduling, encrypted off-host retention, operational recovery with a complete accounting history, and end-to-end recovery objectives under representative conditions remain open.

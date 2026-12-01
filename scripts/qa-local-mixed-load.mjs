@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
@@ -18,7 +19,9 @@ const run = randomUUID();
 const password = 'QA!' + randomBytes(24).toString('hex');
 const selectedCounts = process.argv.slice(2).map(Number);
 const counts = selectedCounts.length ? selectedCounts : [1, 5, 20];
+const recoverPayment = process.env.FOH_QA_RECOVER_PAYMENT === '1';
 assert.ok(counts.every(count => [1, 5, 20].includes(count)) && new Set(counts).size === counts.length);
+if (recoverPayment) assert.deepEqual(counts, [1], 'Isolate the restarted cashier worker in the one-hotel scenario.');
 assert.equal(process.env.FOH_QA_LOCAL_WRITES, 'isolated-fixture');
 assert.ok(process.env.DB_USERNAME && process.env.DB_PASSWORD, 'Specify the local PostgreSQL QA credentials.');
 const env = {
@@ -27,6 +30,7 @@ const env = {
     CACHE_STORE: 'array', SESSION_DRIVER: 'array', QUEUE_CONNECTION: 'sync', MAIL_MAILER: 'array', LOG_CHANNEL: 'null',
     STAFF_REALTIME_ENABLED: 'false', PMS_PUSH_ENABLED: 'false', FINANCE_SIMPLIFIED_CASHIER_MODE: 'true',
     FINANCE_ENABLE_VERIFIED_SETTLEMENT: 'true', FINANCE_ENABLE_LIVE_FOLIO_TAX: 'false',
+    FINANCE_ENABLE_EXPENSE_POSTING: recoverPayment ? 'true' : 'false',
 };
 
 function fixture(mode, value) {
@@ -80,19 +84,79 @@ async function ready(worker, process) {
     throw new Error('Benchmark worker did not become ready.');
 }
 
+async function startWorker(index) {
+    const child = spawn(php, ['-d', `opcache.enable_cli=${Number(opcache)}`, '-S', `${host}:${ports[index]}`,
+        '../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php'],
+        {cwd: 'public', env, stdio: 'ignore'});
+    workers[index] = {child, closed: once(child, 'exit')};
+    await ready(index, child);
+}
+
+async function stopWorker({child, closed}) {
+    child.kill();
+    await closed;
+}
+
+async function signIn(property, role, worker) {
+    const {token} = await http(worker, '/auth/login', {data: {email: property.staff[role].email, password}});
+    const session = {worker, token};
+    sessions.push(session);
+    const profile = await http(worker, '/auth/me', {token});
+    assert.deepEqual(profile.hotels.map(hotel => [hotel.name, hotel.role]), [[property.name, role]]);
+    property.actors[role] = session;
+}
+
 async function connect(properties) {
     // Limit login concurrency and warm the authenticated property on the actual worker used by each actor.
     for (const [index, property] of properties.entries()) {
         property.actors = {};
         for (const [offset, role] of ['admin', 'front_desk', 'housekeeping'].entries()) {
-            const worker = (index + offset) % ports.length;
-            const {token} = await http(worker, '/auth/login', {data: {email: property.staff[role].email, password}});
-            sessions.push({worker, token});
-            const profile = await http(worker, '/auth/me', {token});
-            assert.deepEqual(profile.hotels.map(hotel => [hotel.name, hotel.role]), [[property.name, role]]);
-            property.actors[role] = {worker, token};
+            await signIn(property, role, (index + offset) % ports.length);
         }
     }
+}
+
+async function postWithLostResponse(property, path, data) {
+    const session = property.actors.front_desk;
+    const {worker, token} = session;
+    const receipt = Promise.withResolvers();
+    const proxy = createHttpServer(async (incoming, response) => {
+        try {
+            assert.equal(incoming.method, 'POST');
+            assert.equal(incoming.url, '/receipt');
+            assert.ok(incoming.headers.authorization === `Bearer ${token}`, 'Unexpected proxy caller.');
+            const chunks = [];
+            for await (const chunk of incoming) chunks.push(chunk);
+            const original = await http(worker, path, {token, status: 201, data: JSON.parse(Buffer.concat(chunks))});
+            receipt.resolve(original);
+        } catch (error) {
+            receipt.reject(error);
+        } finally {
+            response.destroy();
+        }
+    }).listen(0, host);
+    let payment;
+    try {
+        await once(proxy, 'listening');
+        const lost = fetch(`http://${host}:${proxy.address().port}/receipt`, {method: 'POST',
+            headers: {'Content-Type': 'application/json', Authorization: `Bearer ${token}`},
+            body: JSON.stringify(data), signal: AbortSignal.timeout(10000)});
+        [payment] = await Promise.all([receipt.promise,
+            assert.rejects(lost, error => error instanceof TypeError && error.cause?.code === 'UND_ERR_SOCKET')]);
+    } finally {
+        proxy.closeAllConnections();
+        await new Promise((resolve, reject) => proxy.close(error => error ? reject(error) : resolve()));
+    }
+
+    const oldPid = workers[worker].child.pid;
+    await stopWorker(workers[worker]);
+    await startWorker(worker);
+    assert.notEqual(workers[worker].child.pid, oldPid);
+    await http(worker, '/auth/logout', {token, method: 'POST'});
+    sessions.splice(sessions.indexOf(session), 1);
+    await http(worker, path, {token, data, status: 401});
+    await signIn(property, 'front_desk', worker);
+    return {payment, oldPid, newPid: workers[worker].child.pid};
 }
 
 function summary(samples) {
@@ -119,6 +183,7 @@ async function hotelMix(property, phase, samples) {
     const cleaner = (kind, path, options) => request('housekeeping', kind, path, options);
     const room = rooms[phase];
     const clientId = randomUUID();
+    let recovery;
     const backgroundReads = (async () => {
         for (let i = 0; i < 3; i++) {
             await cleaner('inbox', messageBase);
@@ -159,12 +224,35 @@ async function hotelMix(property, phase, samples) {
         const shift = await desk('open shift', '/cashier-shifts', {status: 201, data: {openingFloatMinor: 50000}});
         const cash = {requestKey: key, reference: key, amountMinor: 112000, cashTenderedMinor: 120000, changeGivenMinor: 8000};
         const endpoint = `/cashier-shifts/${shift.id}/bookings/${booking.id}/cash-receipts`;
-        const payment = await desk('record payment', endpoint, {status: 201, data: cash});
+        let payment;
+        if (recoverPayment) {
+            const result = await postWithLostResponse(property, local + endpoint, cash);
+            payment = result.payment;
+            recovery = {oldPid: result.oldPid, newPid: result.newPid, shift: Number(shift.id), payment: Number(payment.paymentId)};
+        } else {
+            payment = await desk('record payment', endpoint, {status: 201, data: cash});
+        }
         const replay = await desk('replay payment', endpoint, {data: cash});
         assert.equal(replay.paymentId, payment.paymentId);
+        assert.equal(replay.replayed, true);
         assert.equal(payment.status, 'staff_confirmed');
-        const close = await desk('submit shift', `/cashier-shifts/${shift.id}/close`, {data: {countedCashMinor: 162000}});
-        assert.equal(close.expectedCashMinor, 162000);
+        let countedCashMinor = 162000;
+        if (recovery) {
+            await desk('reject modified retry', endpoint, {status: 409, data: {
+                ...cash, cashTenderedMinor: cash.cashTenderedMinor + 1000, changeGivenMinor: cash.changeGivenMinor + 1000,
+            }});
+            await admin('set routine expense policy', '/expenses/policy', {method: 'PUT',
+                data: {routineLimitMinor: 10000, reason: 'Synthetic recovery fixture.'}});
+            const expense = await desk('record expense', `/cashier-shifts/${shift.id}/expense-payouts`, {status: 201, data: {
+                requestKey: 'recover-expense-' + run, payee: 'QA paper supplies', description: 'Synthetic recovery drill expense',
+                department: 'rooms', category: 'cleaning_supplies', serviceDate: date, amountMinor: 5000,
+            }});
+            recovery.expense = Number(expense.expenseId);
+            recovery.journal = Number(expense.journalId);
+            countedCashMinor -= 5000;
+        }
+        const close = await desk('submit shift', `/cashier-shifts/${shift.id}/close`, {data: {countedCashMinor}});
+        assert.equal(close.expectedCashMinor, countedCashMinor);
         assert.equal(close.varianceMinor, 0);
         const reviewed = await admin('reconcile shift', `/cashier-shifts/${shift.id}/reconcile`, {data: {
             decision: 'reconcile', note: 'Independently verified synthetic mixed-workload drawer.',
@@ -185,19 +273,13 @@ async function hotelMix(property, phase, samples) {
     const failed = results.find(result => result.status === 'rejected');
     if (failed) throw failed.reason;
     const [booking, task, conversation] = results.map(result => result.value);
-    return {hotel, booking, task, conversation, room, clientId, key, housekeeper: staff.housekeeping.id, manager: staff.admin.id};
+    return {hotel, booking, task, conversation, room, clientId, key, recovery, housekeeper: staff.housekeeping.id, manager: staff.admin.id};
 }
 
 try {
     const hotels = fixture('setup', {run, password, count: Math.max(...counts)});
-    for (const [index, port] of ports.entries()) {
-        const child = spawn(php, ['-d', `opcache.enable_cli=${Number(opcache)}`, '-S', `${host}:${port}`,
-            '../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php'],
-            {cwd: 'public', env, stdio: 'ignore'});
-        workers.push({child, closed: once(child, 'exit')});
-        await ready(index, child);
-    }
-    console.log(JSON.stringify({run, workers: workers.map(({child}) => child.pid), opcache, paceMs, counts}));
+    for (const index of ports.keys()) await startWorker(index);
+    console.log(JSON.stringify({run, workers: workers.map(({child}) => child.pid), opcache, paceMs, counts, recoverPayment}));
     await connect(hotels.slice(0, Math.max(...counts)));
     for (const count of counts) {
         const samples = [];
@@ -218,6 +300,12 @@ try {
         const denied = await http(0, `/hotels/${active[0].foreignHotel}/finance/folios`,
             {token: active[0].actors.admin.token, status: 404});
         assert.equal(denied, undefined);
+        if (recoverPayment) {
+            const {booking, recovery} = stays[0];
+            console.log(JSON.stringify({booking, ...recovery, replayed: true, revokedSessionStatus: 401,
+                modifiedRetryStatus: 409, drawerVarianceMinor: 0}));
+            continue;
+        }
         const byRoute = Object.fromEntries([...new Set(samples.map(sample => sample.kind))].sort().map(kind =>
             [kind, summary(samples.filter(sample => sample.kind === kind))]));
         console.log(JSON.stringify({hotels: count, independentStaffSessions: count * 3, peakInFlight, durationMs, overall: summary(samples),
@@ -228,9 +316,6 @@ try {
         const result = await Promise.allSettled(sessions.map(session => http(session.worker, '/auth/logout', {token: session.token, method: 'POST'})));
         assert.ok(result.every(item => item.status === 'fulfilled'), 'A temporary session could not be revoked.');
     } finally {
-        await Promise.all(workers.map(async ({child, closed}) => {
-            child.kill();
-            await closed;
-        }));
+        await Promise.all(workers.map(stopWorker));
     }
 }

@@ -66,6 +66,9 @@
 | Forced readiness interleavings | PASS on PostgreSQL and MySQL. Holdings for maintenance, housekeeping, policy opt-in, inventory blocks and turnover blocked competing check-ins or inspections at the hotel-row lock. Fresh retries rejected the committed blockers. [Concurrency evidence](QA-DATABASE-CONCURRENCY.md) |
 | Seven-day corrections, expiry recovery and week totals | PASS, 531 assertions on each of SQLite, PostgreSQL and MySQL. Verifies seven drawers, thirteen journals, audited void, provisional discount, expense correction and return, and payment replay after bearer expiry. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) |
 | Local attachment restore | PASS, six restored attachment hashes matched, authorized download returned the same bytes and a different property was denied. [Recovery evidence](BACKUP-AND-RECOVERY.md) |
+| Real HTTP payment interruption and restart | PASS on loopback PostgreSQL. A reset after commit and API restart preserved one receipt. The revoked token returned 401, the modified replay returned 409 and the valid replay returned the original ID. The drawer and journal reconciled. [Recovery evidence](QA-DATABASE-CONCURRENCY.md) |
+| Journal-bearing PostgreSQL restore | PASS for the recovered payment, reconciled drawer and routine expense journal. Source and restore matched and `pms:financial-integrity --hotel=1` exited 0 in the restore. [Backup evidence](BACKUP-AND-RECOVERY.md) |
+| Payment, drawer and expense regression after recovery probe | PASS, 37 tests and 901 assertions on SQLite. A separate one-property run verified all 32 routine mixed-workload requests with recovery mode disabled. |
 
 ## Isolation and safety
 
@@ -77,4 +80,4 @@
 
 ## Next action
 
-Verify the remaining browser workflows, exercise a payment interruption with a local process restart, and measure critical browser page readiness and background processing under load. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)
+Verify the remaining browser workflows, measure critical browser page readiness and background processing under load, and exercise a process restart within the same seven-day run. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)
