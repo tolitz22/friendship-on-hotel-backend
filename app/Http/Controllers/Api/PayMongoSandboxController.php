@@ -15,6 +15,9 @@ final class PayMongoSandboxController
     public function webhook(Request $request, PayMongoSandboxWebhook $service): JsonResponse
     {
         $result = $service->receive($request);
+        // The existing signed test-only transport authenticates and deduplicates the event.
+        // Reconciliation independently retrieves the session from PayMongo.
+        app(\App\Domain\Reservations\OnlineBookingPaymentService::class)->observeEvent((int) $result['id']);
         return response()->json(['data' => $result], $result['replayed'] ? 200 : 202);
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Http\Controllers\Api\PublicBookingCatalogController;
 use App\Http\Controllers\Api\PublicBookingHoldController;
 use App\Http\Controllers\Api\PublicReservationController;
+use App\Http\Controllers\Api\OnlineBookingPaymentController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('hotels/{slug}')->where(['slug' => '[a-z0-9]+(?:-[a-z0-9]+)*'])->middleware('throttle:30,1,public-booking')->group(function (): void {
@@ -15,6 +16,8 @@ Route::prefix('hotels/{slug}')->where(['slug' => '[a-z0-9]+(?:-[a-z0-9]+)*'])->m
     Route::get('/policies', [PublicBookingCatalogController::class, 'policies']);
     Route::get('/availability', [PublicBookingCatalogController::class, 'availability']);
     Route::post('/quotes', [PublicBookingCatalogController::class, 'quote'])->middleware('throttle:10,1,public-booking-quotes');
+    Route::post('/payment-sessions', [OnlineBookingPaymentController::class, 'store'])->middleware('throttle:5,1,public-payment-session');
+    Route::post('/payment-sessions/{hold}/status', [OnlineBookingPaymentController::class, 'status'])->whereUuid('hold')->middleware('throttle:15,1,public-payment-status');
     Route::post('/bookings', [PublicReservationController::class, 'store'])->middleware('throttle:5,1,public-booking-create');
     Route::post('/bookings/{hold}/status', [PublicReservationController::class, 'status'])->whereUuid('hold')->middleware('throttle:20,1,public-booking-status');
     Route::post('/booking-holds', [PublicBookingHoldController::class, 'store'])->middleware('throttle:5,1,public-booking-holds');

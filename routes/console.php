@@ -21,3 +21,8 @@ Artisan::command('pms:online-holds-expire', function (): void {
 })->purpose('Mark expired website holds for audit; inventory is released by time independently');
 
 \Illuminate\Support\Facades\Schedule::command('pms:online-holds-expire')->everyMinute()->withoutOverlapping(10);
+
+Artisan::command('pms:online-payments-reconcile', function (): void {
+    $this->info('Reconciled sandbox sessions: '.app(\App\Domain\Reservations\OnlineBookingPaymentService::class)->sweep());
+})->purpose('Reconcile and expire website sandbox payment sessions');
+\Illuminate\Support\Facades\Schedule::command('pms:online-payments-reconcile')->everyMinute()->withoutOverlapping(10);
