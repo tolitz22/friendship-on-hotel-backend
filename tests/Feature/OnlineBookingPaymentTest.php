@@ -96,3 +96,39 @@ it('flags late sandbox payments without reviving an expired hold', function (): 
     expect(DB::table('online_booking_holds')->where('id', $id)->value('status'))->toBe('expired');
     expect(DB::table('folio_payment_records')->count())->toBe(0);
 });
+
+it('rehearses gateway payout matching without posting real journals or folio credits', function (): void {
+    [$hotel, $hold, $secret] = sandboxPaymentFixture();
+    DB::table('online_booking_holds')->where('id', $hold)->update(['quote_snapshot' => json_encode([
+        'purpose' => 'public_quote', 'hotelId' => (string) $hotel->id,
+        'quote' => ['paymentChoice' => 'online', 'currency' => 'PHP', 'advanceMinor' => 140000, 'roomTotalMinor' => 280000],
+    ])]);
+    DB::table('online_booking_payments')->insert(['hold_id' => $hold, 'hotel_id' => $hotel->id,
+        'amount_minor' => 140000, 'currency' => 'PHP', 'reference' => 'PMS-TEST-'.$hold,
+        'status' => 'test_paid', 'provider_session_id' => 'cs_accounting', 'provider_payment_id' => 'pay_accounting',
+        'provider_fee_minor' => 3500, 'provider_net_minor' => 136500, 'observed_paid_at' => now()]);
+    $path = '/api/v1/hotels/'.$hotel->id.'/online-booking-gateway-accounting';
+    $this->getJson($path)->assertOk()->assertJsonPath('data.ledgerPosted', false)
+        ->assertJsonPath('data.payments.0.allocationPreview.remainingRoomMinor', 140000)
+        ->assertJsonPath('data.payments.0.receiptLines.0.accountCode', 'gateway_clearing');
+    $input = ['holdIds' => [$hold], 'reference' => 'TEST-PAYOUT-001', 'evidenceReference' => 'TEST-STATEMENT-001', 'netMinor' => 136500];
+    $this->postJson($path.'/payouts', [...$input, 'netMinor' => 136499])->assertUnprocessable();
+    $id = $this->postJson($path.'/payouts', $input)->assertOk()->assertJsonPath('data.status', 'pending')->json('data.id');
+    $this->postJson($path.'/payouts', $input)->assertOk()->assertJsonPath('data.id', $id);
+    $this->postJson($path.'/payouts', [...$input, 'reference' => 'TEST-PAYOUT-002', 'evidenceReference' => 'TEST-STATEMENT-002'])->assertConflict();
+    $this->postJson($path.'/payouts/'.$id.'/review', ['decision' => 'match', 'note' => 'Matched synthetic statement'])->assertForbidden();
+    $reviewer = User::create(['name' => 'Second test admin', 'email' => uniqid().'@example.test', 'password' => 'TestPassword123!']);
+    HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $reviewer->id, 'role' => 'admin', 'is_active' => true]);
+    Sanctum::actingAs($reviewer, ['hotel:read', 'hotel:write']);
+    $this->postJson($path.'/payouts/'.$id.'/review', ['decision' => 'match', 'note' => 'Matched synthetic statement'])
+        ->assertOk()->assertJsonPath('data.status', 'matched')->assertJsonPath('data.ledgerPosted', false);
+    $this->postJson($path.'/payouts/'.$id.'/review', ['decision' => 'match', 'note' => 'Matched synthetic statement'])->assertOk();
+    DB::table('online_booking_holds')->where('id', $hold)->update(['status' => 'expired', 'expires_at' => now()->subMinute()]);
+    $this->getJson($path)->assertOk()->assertJsonPath('data.payments.0.requiresRefundReview', true)
+        ->assertJsonPath('data.payments.0.allocationPreview', null);
+    expect(DB::table('sandbox_gateway_payouts')->count())->toBe(1);
+    expect(DB::table('sandbox_gateway_payout_items')->count())->toBe(1);
+    expect(DB::table('reservation_records')->count())->toBe(0);
+    expect(DB::table('folio_payment_records')->count())->toBe(0);
+    expect(DB::table('financial_posting_journals')->count())->toBe(0);
+});
