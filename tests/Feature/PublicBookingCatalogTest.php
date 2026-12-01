@@ -189,4 +189,39 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
         expect((int) (clone $lines)->sum('debit_minor'))->toBe((int) (clone $lines)->sum('credit_minor'));
         expect((clone $lines)->where('account_code', 'cashier_cash')->exists())->toBeFalse();
     }
+
+    // OB-8B.4: the deposit remains unapplied until an approved room-night
+    // receivable exists. All clock and stay mutations here are test fixtures.
+    $application = '/api/v1/hotels/'.$hotel->id.'/bookings/'.$live->reservation_record_id.'/payment-records/'.$live->folio_payment_record_id.'/gateway-application';
+    $this->postJson($application)->assertConflict();
+    config(['online_payments.deposit_application_enabled' => true]);
+    $this->postJson($application)->assertConflict(); // Still confirmed, not occupied.
+    $folio = DB::table('reservation_folios')->where('reservation_record_id',$live->reservation_record_id)->first();
+    $entry = DB::table('folio_entries')->where('folio_id',$folio->id)->where('entry_type','room_night')->first();
+    DB::table('reservation_records')->where('id',$live->reservation_record_id)->update(['lifecycle_state'=>'checked_in']);
+    DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->update(['business_date'=>$entry->stay_date]);
+    DB::table('financial_accounting_periods')->where('hotel_id',$hotel->id)->update(['ends_on'=>$entry->stay_date]);
+    $this->postJson($application)->assertOk()->assertJsonPath('data.appliedMinor',0)->assertJsonPath('data.remainingDepositMinor',140000);
+    $policy = DB::table('folio_night_tax_charge_evidence')->where('folio_entry_id',$entry->id)->value('tax_policy_id');
+    $assessmentService = app(\App\Services\Finance\FolioNightAssessmentService::class);
+    $prepared = $assessmentService->prepare((int)$hotel->id,(int)$entry->id,(int)$policy,(int)$user->id);
+    $reviewer = User::create(['name'=>'Gateway reviewer','email'=>uniqid().'@example.test','password'=>'TestPassword123!']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$reviewer->id,'role'=>'admin','is_active'=>true]);
+    $assessment = DB::table('financial_folio_night_assessments')->where('folio_entry_id',$entry->id)->first();
+    $assessmentService->approve((int)$hotel->id,(int)$assessment->id,(int)$reviewer->id);
+    $before = DB::table('financial_posting_journals')->count();
+    $this->postJson($application)->assertOk()->assertJsonPath('data.appliedMinor',140000)->assertJsonPath('data.remainingDepositMinor',0);
+    $this->postJson($application)->assertOk()->assertJsonPath('data.appliedMinor',0)->assertJsonPath('data.totalAppliedMinor',140000);
+    expect(DB::table('financial_posting_journals')->count())->toBe($before+1);
+    $allocation = DB::table('gateway_deposit_applications')->where('hold_id',$paidHold)->first();
+    expect((int)DB::table('folio_settlement_allocations')->where('id',$allocation->allocation_id)->value('amount_minor'))->toBe(140000);
+    $lines = DB::table('financial_posting_lines')->where('journal_id',$allocation->journal_id)->orderBy('line_number')->get();
+    expect($lines->pluck('account_code')->all())->toBe(['guest_deposit_liability','AR']);
+    expect((int)$lines[0]->debit_minor)->toBe(140000);
+    expect((int)$lines[1]->credit_minor)->toBe(140000);
+    $checker = app(\App\Services\Finance\GatewayDepositApplicationService::class);
+    expect($checker->findings($hotel,$folio))->toBe([]);
+    DB::table('financial_posting_lines')->where('journal_id',$allocation->journal_id)->where('line_number',2)->update(['credit_minor'=>139999]);
+    expect($checker->findings($hotel,$folio))->toContain('gateway_receipt_or_application_mismatch');
+    $this->postJson($application)->assertConflict();
 });
