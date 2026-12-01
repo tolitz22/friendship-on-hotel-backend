@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Domain\Reservations\OnlineBookingPolicyService;
+use App\Models\Hotel;
+use App\Models\HotelMembership;
+use App\Models\RoomType;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
+
+function sandboxPaymentFixture(): array
+{
+    $hotel = Hotel::create(['name' => 'Sandbox payments', 'currency' => 'PHP']);
+    $room = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Deluxe', 'max_occupancy' => 2]);
+    $user = User::create(['name' => 'Sandbox Admin', 'email' => uniqid().'@example.test', 'password' => 'TestPassword123!']);
+    HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $user->id, 'role' => 'admin', 'is_active' => true]);
+    Sanctum::actingAs($user, ['hotel:read', 'hotel:write']);
+    DB::table('hotel_public_profiles')->insert(['hotel_id' => $hotel->id, 'slug' => 'sandbox-payments', 'public_name' => 'Sandbox', 'publication_ready' => true]);
+    DB::table('online_booking_policy_versions')->insert(['hotel_id' => $hotel->id, 'revision' => 1,
+        'settings' => json_encode([...OnlineBookingPolicyService::DEFAULTS, 'activationRequested' => true]), 'created_by' => $user->id]);
+    config(['booking.public_catalog_enabled' => true, 'booking.public_catalog_hotel_ids' => (string) $hotel->id,
+        'booking.public_holds_enabled' => true, 'online_payments.sandbox_enabled' => true,
+        'online_payments.secret_key' => 'sk_test_fixture', 'online_payments.hotel_id' => $hotel->id,
+        'online_payments.return_url' => 'https://example.test/booking-return', 'online_payments.methods' => 'gcash,card',
+        'paymongo_sandbox.enabled' => true, 'paymongo_sandbox.hotel_id' => $hotel->id,
+        'paymongo_sandbox.webhook_secret' => str_repeat('x', 64)]);
+    $id = (string) Str::uuid();
+    $secret = bin2hex(random_bytes(32));
+    DB::table('online_booking_holds')->insert(['id' => $id, 'hotel_id' => $hotel->id, 'room_type_id' => $room->id,
+        'check_in' => now()->addDays(2)->toDateString(), 'check_out' => now()->addDays(3)->toDateString(),
+        'status' => 'held', 'expires_at' => now()->addMinutes(15), 'checkout_secret_hash' => hash('sha256', $secret),
+        'quote_token_hash' => hash('sha256', $id), 'quote_snapshot' => json_encode(['purpose' => 'public_quote',
+            'hotelId' => (string) $hotel->id, 'quote' => ['paymentChoice' => 'online', 'currency' => 'PHP', 'advanceMinor' => 140000]])]);
+    return [$hotel, $id, $secret];
+}
+
+it('creates a single hosted test checkout and verifies a paid event without financial writes', function (): void {
+    [$hotel, $id, $secret] = sandboxPaymentFixture();
+    $path = '/api/v1/public/hotels/sandbox-payments/payment-sessions';
+    $reference = 'PMS-TEST-'.$id;
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://api.paymongo.com/v2/checkout_sessions' => Http::response(['data' => ['id' => 'cs_fixture', 'attributes' => ['checkout_url' => 'https://checkout.paymongo.com/cs_fixture']]]),
+        'https://api.paymongo.com/v1/checkout_sessions/cs_fixture' => Http::response(['data' => ['id' => 'cs_fixture', 'attributes' => [
+            'reference_number' => $reference, 'status' => 'active', 'payments' => [['id' => 'pay_fixture', 'attributes' => [
+                'status' => 'paid', 'currency' => 'PHP', 'livemode' => false, 'amount' => 140000, 'fee' => 1000, 'net_amount' => 139000]]]]]]),
+    ]);
+    $input = ['holdId' => $id, 'checkoutSecret' => $secret, 'amountMinor' => 1];
+    config(['online_payments.sandbox_enabled' => false]);
+    $this->postJson($path, $input)->assertNotFound();
+    config(['online_payments.sandbox_enabled' => true]);
+    $this->postJson($path, $input)->assertOk()->assertJsonPath('data.amountMinor', 140000)->assertJsonPath('data.status', 'active');
+    $this->postJson($path, $input)->assertOk()->assertJsonPath('data.status', 'active');
+    Http::assertSentCount(1);
+    Http::assertSent(fn ($request) => $request['data']['attributes']['line_items'][0]['amount'] === 140000);
+    $this->postJson($path.'/'.$id.'/status', ['checkoutSecret' => bin2hex(random_bytes(32))])->assertNotFound();
+    $event = ['data' => ['id' => 'evt_fixture_paid', 'attributes' => ['type' => 'checkout_session.payment.paid', 'livemode' => false,
+        'data' => ['id' => 'cs_fixture', 'attributes' => ['reference_number' => $reference]]]]];
+    $raw = json_encode($event, JSON_THROW_ON_ERROR);
+    $time = (string) now()->timestamp;
+    $sig = hash_hmac('sha256', $time.'.'.$raw, str_repeat('x', 64));
+    $webhook = '/api/v1/integrations/paymongo/sandbox/events';
+    $this->call('POST', $webhook, [], [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json',
+        'HTTP_PAYMONGO_SIGNATURE' => 't='.$time.',te='.str_repeat('0',64).',li='], $raw)->assertUnauthorized();
+    $headers = ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json', 'HTTP_PAYMONGO_SIGNATURE' => 't='.$time.',te='.$sig.',li='];
+    $this->call('POST', $webhook, [], [], [], $headers, $raw)->assertStatus(202);
+    $this->call('POST', $webhook, [], [], [], $headers, $raw)->assertOk();
+    Http::assertSentCount(2);
+    $this->postJson($path.'/'.$id.'/status', ['checkoutSecret' => $secret])->assertOk()
+        ->assertJsonPath('data.status', 'test_paid')->assertJsonPath('data.gatewayVerified', true)
+        ->assertJsonPath('data.bookingConfirmed', false)->assertJsonPath('data.ledgerPosted', false)->assertJsonPath('data.checkoutUrl', null);
+    $this->getJson('/api/v1/hotels/'.$hotel->id.'/online-booking-payments')->assertOk()->assertJsonPath('data.payments.0.netMinor', 139000);
+    expect(DB::table('folio_payment_records')->count())->toBe(0);
+    expect(DB::table('reservation_records')->count())->toBe(0);
+    expect(DB::table('financial_posting_journals')->count())->toBe(0);
+});
+
+it('flags late sandbox payments without reviving an expired hold', function (): void {
+    [$hotel, $id, $secret] = sandboxPaymentFixture();
+    $reference = 'PMS-TEST-'.$id;
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://api.paymongo.com/v2/checkout_sessions' => Http::response(['data' => ['id' => 'cs_late', 'attributes' => ['checkout_url' => 'https://checkout.paymongo.com/cs_late']]]),
+        'https://api.paymongo.com/v1/checkout_sessions/cs_late' => Http::response(['data' => ['id' => 'cs_late', 'attributes' => [
+            'reference_number' => $reference, 'status' => 'active', 'payments' => [['id' => 'pay_late', 'attributes' => [
+                'status' => 'paid', 'currency' => 'PHP', 'livemode' => false, 'amount' => 140000]]]]]]),
+    ]);
+    $this->postJson('/api/v1/public/hotels/sandbox-payments/payment-sessions', ['holdId' => $id, 'checkoutSecret' => $secret])->assertOk();
+    DB::table('online_booking_holds')->where('id', $id)->update(['expires_at' => now()->subMinute(), 'status' => 'expired']);
+    $this->postJson('/api/v1/hotels/'.$hotel->id.'/online-booking-payments/'.$id.'/reconcile')->assertOk()
+        ->assertJsonPath('data.status', 'late_test_payment')->assertJsonPath('data.holdActive', false);
+    expect(DB::table('online_booking_holds')->where('id', $id)->value('status'))->toBe('expired');
+    expect(DB::table('folio_payment_records')->count())->toBe(0);
+});

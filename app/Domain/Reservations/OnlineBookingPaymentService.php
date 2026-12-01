@@ -101,7 +101,7 @@ final class OnlineBookingPaymentService
                 ->update(['provider_session_id' => $session, 'updated_at' => now()]);
             if (!is_string($url) || parse_url($url, PHP_URL_SCHEME) !== 'https' || parse_url($url, PHP_URL_HOST) !== 'checkout.paymongo.com'
                 || parse_url($url, PHP_URL_USER) !== null || parse_url($url, PHP_URL_PASS) !== null
-                || ($response['attributes']['livemode'] ?? null) !== false) throw new \RuntimeException('Unexpected checkout response.');
+                || ($response['attributes']['livemode'] ?? false) !== false) throw new \RuntimeException('Unexpected checkout response.');
             DB::table('online_booking_payments')->where('hold_id', $id)->where('status', 'creating')->update([
                 'status' => 'active', 'checkout_url_encrypted' => Crypt::encryptString($url), 'updated_at' => now(),
             ]);
@@ -154,7 +154,7 @@ final class OnlineBookingPaymentService
             $resource = $this->client()->get('/v1/checkout_sessions/'.$session)->throw()->json('data');
             $attrs = $resource['attributes'] ?? [];
             $paid = array_values(array_filter($attrs['payments'] ?? [], fn ($p) => ($p['attributes']['status'] ?? null) === 'paid'));
-            if (($resource['id'] ?? null) !== $session || ($attrs['livemode'] ?? null) !== false || ($attrs['reference_number'] ?? null) !== $row->reference) {
+            if (($resource['id'] ?? null) !== $session || ($attrs['livemode'] ?? false) !== false || ($attrs['reference_number'] ?? null) !== $row->reference) {
                 $values = ['status' => 'mismatch', 'exception_code' => 'session_identity_mismatch'];
             } elseif (count($paid) > 0) {
                 $p = $paid[0]; $a = $p['attributes']; $pid = $p['id'] ?? null;
@@ -205,6 +205,10 @@ final class OnlineBookingPaymentService
     {
         if (!config('online_payments.sandbox_enabled', false)) return 0;
         $hotelId = $this->configuredHotel();
+        // A terminated process must not leave creation attempts hidden forever.
+        DB::table('online_booking_payments')->where('hotel_id', $hotelId)->where('status', 'creating')
+            ->where('updated_at', '<', now()->subMinutes(2))->update(['status' => 'creation_unknown',
+                'exception_code' => 'provider_creation_requires_review', 'updated_at' => now()]);
         $rows = DB::table('online_booking_payments')->where('hotel_id', $hotelId)
             ->whereNotNull('provider_session_id')->whereIn('status', ['active', 'creation_unknown', 'expiry_pending'])
             ->orderByRaw('CASE WHEN last_checked_at IS NULL THEN 0 ELSE 1 END')->orderBy('last_checked_at')->limit(20)->get(['hold_id']);
