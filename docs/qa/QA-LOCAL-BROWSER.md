@@ -18,3 +18,9 @@ The fixture remains available across test runs and the browser creates a fresh c
 With the same fixture and servers running, set `FOH_QA_LOCAL_WRITES=isolated-fixture` and supply the synthetic password in `FOH_QA_BROWSER_PASSWORD`. From the frontend repository run `npx.cmd playwright test --config=playwright.local-write.config.ts`. The test verifies the API origin and property name before opening a drawer and finishes by submitting a balanced count. Each successful run leaves a new reconciled synthetic shift in the fixture.
 
 The test passed at 390px on frontend commit `3762dfd`. It verified that expected cash stays hidden before the count, the confirmation is required, and the cashier returns to the drawer after reconciliation with no page overflow. A separate PostgreSQL query matched the opening, expected and counted cash at 51,234 centavos with zero variance and status `reconciled` for shift 2. Playwright saved the synthetic screenshot in the ignored `test-results` folder as `reconciled-mobile-drawer.png`.
+
+## Receptionist onboarding and permissions
+
+With the same write opt-in and fixture running, use `npx.cmd playwright test --config=playwright.local-write.config.ts staff-onboarding`. It verifies the property before creating each uniquely named synthetic receptionist through the staff API. The browser then changes the temporary password and confirms session revocation, access to the 390px front-desk workspace after signing in again, HTTP 403 for manager Daily Closing, and HTTP 404 for Property B.
+
+The test passed in 10.5 seconds on frontend `d313a3f`. The first attempt returned HTTP 500 before provisioning because the local PostgreSQL container was stopped. After restarting the named QA container, a database query confirmed that the preexisting six users, reservation, and two shifts survived. The new browser run then completed successfully.
