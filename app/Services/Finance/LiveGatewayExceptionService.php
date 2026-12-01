@@ -128,6 +128,7 @@ final class LiveGatewayExceptionService
             })->orderByDesc('r.verified_at')->limit(100)->get(['r.hold_id','r.provider_payment_id','r.gross_minor']);
         return ['hotelId'=>(string)$hotel->id,'enabled'=>(bool)config('online_payments.live_exception_import_enabled',false)&& (bool)config('online_payments.live_retrieval_enabled',false),
             'refundPostingEnabled'=>(bool)config('online_payments.live_refund_posting_enabled',false)&& (bool)config('online_payments.live_retrieval_enabled',false)&& (bool)config('online_payments.live_exception_import_enabled',false),
+            'chargebackEnabled'=>app(LiveGatewayChargebackService::class)->enabled(),
             'bookingRefundEnabled'=>(bool)config('online_payments.live_booking_refund_enabled',false)&& (bool)config('online_payments.live_refund_posting_enabled',false)&& (bool)config('online_payments.live_retrieval_enabled',false)&& (bool)config('online_payments.live_exception_import_enabled',false),
             'exceptions'=>$rows->map(fn($r)=>$this->present($r))->all(),'unappliedReceipts'=>$unapplied->map(fn($r)=>[
                 'holdId'=>$r->hold_id,'paymentId'=>$r->provider_payment_id,'grossMinor'=>(int)$r->gross_minor])->all()];
@@ -148,6 +149,7 @@ final class LiveGatewayExceptionService
             'ledgerPosted'=>$row->status==='posted','requiresFinancialReconciliation'=>$row->status!=='posted',
             'refundJournalId'=>$row->refund_journal_id===null?null:(string)$row->refund_journal_id,
             'postingNote'=>$row->posting_note,
+            'chargeback'=>app(LiveGatewayChargebackService::class)->preview($row,$receipt,$expired),
             'bookingRefund'=>app(LiveBookingRefundService::class)->preview($row,$receipt),
             'eligibleUnconvertedRefund'=>$row->kind==='refund'&&$row->status==='reviewed'&&$receipt!==null
                 &&in_array($receipt->status,['verified','unapplied_posted'],true)&&$receipt->reservation_record_id===null

@@ -117,7 +117,7 @@ final class LiveGatewayRefundPostingService
     }
     public function integrity(Hotel $hotel):array {
         if(!Schema::hasColumn('live_gateway_exceptions','refund_journal_id'))return [];
-        $issues=app(LiveBookingRefundService::class)->integrity($hotel);
+        $issues=[...app(LiveBookingRefundService::class)->integrity($hotel),...app(LiveGatewayChargebackService::class)->integrity($hotel)];
         foreach(DB::table('online_booking_live_receipts')->where('hotel_id',$hotel->id)->whereIn('status',['unapplied_posted','refunded'])->cursor() as $r){
             try{
                 $this->assertUnconverted($hotel,$r);
@@ -129,7 +129,7 @@ final class LiveGatewayRefundPostingService
         $unlinked=DB::table('live_gateway_exceptions as e')->where('e.hotel_id',$hotel->id)->where('e.status','posted')
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('online_booking_live_receipts as r')->whereColumn('r.hold_id','e.hold_id')
                 ->whereColumn('r.hotel_id','e.hotel_id')->whereColumn('r.provider_payment_id','e.provider_payment_id')
-                ->whereIn('r.status',['unapplied_posted','refunded','converted']))->exists();
+                ->whereIn('r.status',['unapplied_posted','refunded','converted','charged_back']))->exists();
         if($unlinked)$issues[]=['reason'=>'posted_gateway_refund_receipt_missing'];
         $orphan=DB::table('financial_posting_journals as j')->where('j.hotel_id',$hotel->id)->where('j.source_type','gateway_unapplied_refund')
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_gateway_exceptions as e')->whereColumn('e.refund_journal_id','j.id')->whereColumn('e.hotel_id','j.hotel_id')->where('e.status','posted'))->exists();
