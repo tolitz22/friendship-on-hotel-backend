@@ -453,6 +453,11 @@ final class FolioSettlementService
                 ->where('folio_id', $folio->id)->where('status', 'pending')->exists()) {
             $blockers[] = 'Pending room-night tax allocation must be reviewed.';
         }
+        if (array_filter($payments, fn (array $p): bool => $p['method'] === 'paymongo') !== []) {
+            foreach (app(\App\Services\Finance\GatewayDepositApplicationService::class)->findings($hotel, $folio) as $finding) {
+                $blockers[] = 'Gateway deposit integrity requires finance review: '.$finding.'.';
+            }
+        }
         $signed = DB::table('folio_settlement_signoffs')->where('hotel_id', $hotel->id)
             ->where('folio_id', $folio->id)->first();
 

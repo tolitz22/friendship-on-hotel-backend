@@ -29,7 +29,7 @@ final class ExtendedFinancialIntegrityDiagnostics
                 continue;
             }
             $statement = app(FolioSettlementService::class)->statement($hotel, (int) $booking->id);
-            foreach (self::folioFindings($statement) as $reason) {
+            foreach (array_unique([...self::folioFindings($statement), ...app(GatewayDepositApplicationService::class)->findings($hotel, $folio)]) as $reason) {
                 $issues[] = ['reason' => $reason, 'folioId' => (string) $folio->id, 'bookingId' => (string) $booking->id];
             }
         }

@@ -64,3 +64,5 @@ Route::post('/finance/business-day/close', [FinancialBusinessDayController::clas
 Route::get('/night-audit/preview', NightAuditPreviewController::class);
 Route::get('/night-audit/review', [NightAuditReviewController::class,'show']);
 Route::post('/night-audit/review', [NightAuditReviewController::class,'store'])->middleware('throttle:10,1');
+
+Route::post('/bookings/{booking}/payment-records/{payment}/gateway-application', [\App\Http\Controllers\Api\GatewayDepositApplicationController::class, 'apply'])->whereNumber('booking')->whereNumber('payment')->middleware('throttle:10,1');

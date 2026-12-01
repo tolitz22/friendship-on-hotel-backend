@@ -1,0 +1,9 @@
+# OB-8B.4 — Gateway advance application
+
+Default off: BOOKING_PAYMONGO_DEPOSIT_APPLICATION_ENABLED=false. Leave all live checkout/conversion flags disabled until release acceptance.
+
+Admin POST /api/v1/hotels/{hotel}/bookings/{booking}/payment-records/{payment}/gateway-application takes no amounts from the client. It checks the converted live receipt, provider verification, exact original receipt and deposit journals (including reversal status), unsigned folio, active room-night entries, and independently approved assessment journals. It applies only approved nights through the open business date for checked-in/checked-out website reservations. Under the hotel and financial clock locks each application creates the existing settlement allocation, an exact Dr guest_deposit_liability / Cr AR journal and a unique link to the assessment and receipt. Repeated calls cannot apply a night twice; unused advance stays a liability until more nights are approved. No revenue, tax, cashier cash or bank posting occurs.
+
+Conservative scope: no discounts/adjustments, tax corrections, active refunds or existing allocations from other payments before gateway application; finance must reconcile exceptions. Apply gateway advance before ordinary allocation. Ordinary allocation for remaining staff payments follows the existing PMS path and is not converted into an accounting journal by this feature. No-show, cancellation, gateway refund, disputes, live payout, general mixed-payment accounting and historical reconciliation remain pending. Integrity diagnostics and folio sign-off detect altered/missing gateway receipt/application journals. The current read-only report does not reconcile external gateway or bank balances.
+
+No live credentials or financial records are changed by deployment. Validate on synthetic fixtures and full database CI before enabling.
