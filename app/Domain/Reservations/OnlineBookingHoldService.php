@@ -106,8 +106,15 @@ final class OnlineBookingHoldService
     public function expire(): int
     {
         // Conditional update cannot overwrite released/converted records.
-        return DB::table('online_booking_holds')->where('status', 'held')->where('expires_at', '<=', now())
+        $count = DB::table('online_booking_holds')->where('status', 'held')->where('expires_at', '<=', now())
             ->update(['status' => 'expired', 'updated_at' => now()]);
+        // Terminal holds cannot convert, so discard their unverified contact data.
+        foreach (['expired', 'released'] as $status) {
+            DB::table('online_booking_requests')->where('status', 'pending')
+                ->whereIn('hold_id', DB::table('online_booking_holds')->where('status', $status)->select('id'))
+                ->update(['status' => $status, 'guest_payload' => null, 'updated_at' => now()]);
+        }
+        return $count;
     }
 
     private function status(object $row): string

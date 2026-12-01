@@ -89,4 +89,53 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     expect(DB::table('online_booking_holds')->where('id', $next)->value('status'))->toBe('expired');
     expect(DB::table('reservation_records')->count())->toBe(0);
     expect(DB::table('folio_entries')->count())->toBe(0);
+
+    // OB-7: unpaid hotel collection only, and explicit tax-aware activation.
+    $bookingPath = $public.'/bookings';
+    $requestPath = '/api/v1/hotels/'.$hotel->id.'/online-booking-requests';
+    $guestDetails = ['firstName' => 'Online', 'lastName' => 'Guest', 'email' => 'online@example.test', 'phone' => '+639123456789'];
+    $this->postJson($bookingPath, ['holdId' => $hold, 'checkoutSecret' => $secret, 'guest' => $guestDetails, 'acceptTerms' => true])->assertNotFound();
+    config(['booking.public_reservations_enabled' => true, 'booking.dynamic_pricing_enabled' => true,
+        'booking.tax_charge_writes_enabled' => true, 'booking.tax_charge_hotel_ids' => (string) $hotel->id,
+        'financial_accounting.enable_live_folio_tax' => true]);
+    DB::table('financial_business_clocks')->insert(['hotel_id' => $hotel->id, 'business_date' => now($hotel->timezone ?: 'Asia/Manila')->toDateString(), 'status' => 'open']);
+    $prepaidToken = $this->postJson($public.'/quotes', $quote)->assertOk()->json('data.quoteToken');
+    $prepaidSecret = bin2hex(random_bytes(32));
+    $prepaid = $this->postJson($holdPath, ['quoteToken' => $prepaidToken, 'checkoutSecret' => $prepaidSecret])->assertCreated()->json('data.id');
+    $this->postJson($bookingPath, ['holdId' => $prepaid, 'checkoutSecret' => $prepaidSecret, 'guest' => $guestDetails, 'acceptTerms' => true])->assertConflict();
+    $this->postJson($holdPath.'/'.$prepaid.'/release', ['checkoutSecret' => $prepaidSecret])->assertOk();
+    $manual = [...OnlineBookingPolicyService::DEFAULTS, 'revision' => 2, 'activationRequested' => true, 'securityDepositMinor' => 50000];
+    $this->putJson('/api/v1/hotels/'.$hotel->id.'/online-booking-settings', $manual)->assertOk();
+    $quote['paymentChoice'] = 'hotel';
+    $manualToken = $this->postJson($public.'/quotes', $quote)->assertOk()->json('data.quoteToken');
+    $manualSecret = bin2hex(random_bytes(32));
+    $manualHold = $this->postJson($holdPath, ['quoteToken' => $manualToken, 'checkoutSecret' => $manualSecret])->assertCreated()->json('data.id');
+    $submission = ['holdId' => $manualHold, 'checkoutSecret' => $manualSecret, 'guest' => $guestDetails, 'acceptTerms' => true];
+    $this->postJson($bookingPath, [...$submission, 'acceptTerms' => false])->assertUnprocessable();
+    $this->postJson($bookingPath, $submission)->assertStatus(202)->assertJsonPath('data.status', 'pending');
+    $this->postJson($bookingPath, $submission)->assertOk()->assertJsonPath('data.idempotentReplay', true);
+    $this->postJson($bookingPath, [...$submission, 'guest' => [...$guestDetails, 'firstName' => 'Changed']])->assertConflict();
+    expect(DB::table('reservation_records')->count())->toBe(0);
+    $this->getJson($requestPath)->assertOk()->assertJsonPath('data.requests.0.guest.email', 'online@example.test');
+    $this->postJson($bookingPath.'/'.$manualHold.'/status', ['checkoutSecret' => bin2hex(random_bytes(32))])->assertNotFound();
+    $reference = $this->postJson($requestPath.'/'.$manualHold.'/confirm')->assertOk()->assertJsonPath('data.status', 'confirmed')->json('data.reference');
+    $this->postJson($requestPath.'/'.$manualHold.'/confirm')->assertOk()->assertJsonPath('data.reference', $reference);
+    $this->postJson($bookingPath, $submission)->assertOk()->assertJsonPath('data.reference', $reference)->assertJsonMissingPath('data.guest');
+    expect(DB::table('reservation_records')->where('booking_source', 'website')->count())->toBe(1);
+    expect((int) DB::table('folio_entries')->where('entry_type', 'room_night')->sum('amount_minor'))->toBe(280000);
+    expect(DB::table('online_booking_holds')->where('id', $manualHold)->value('status'))->toBe('converted');
+    expect(DB::table('online_booking_requests')->where('hold_id', $manualHold)->value('guest_payload'))->toBeNull();
+
+    // Automatic confirmation on another night, using only an explicit audit actor.
+    $this->putJson('/api/v1/hotels/'.$hotel->id.'/online-booking-settings', [...$manual, 'revision' => 3, 'confirmationMode' => 'automatic'])->assertOk();
+    $autoQuote = [...$quote, 'checkIn' => $input['checkOut'], 'checkOut' => now($hotel->timezone ?: 'Asia/Manila')->addDays(4)->toDateString()];
+    $autoToken = $this->postJson($public.'/quotes', $autoQuote)->assertOk()->json('data.quoteToken');
+    $autoSecret = bin2hex(random_bytes(32));
+    $autoHold = $this->postJson($holdPath, ['quoteToken' => $autoToken, 'checkoutSecret' => $autoSecret])->assertCreated()->json('data.id');
+    $auto = [...$submission, 'holdId' => $autoHold, 'checkoutSecret' => $autoSecret];
+    $this->postJson($bookingPath, $auto)->assertConflict();
+    expect(DB::table('online_booking_requests')->where('hold_id', $autoHold)->exists())->toBeFalse();
+    config(['booking.public_actor_map' => $hotel->id.':'.$user->id]);
+    $this->postJson($bookingPath, $auto)->assertCreated()->assertJsonPath('data.status', 'confirmed');
+    expect(DB::table('reservation_records')->where('booking_source', 'website')->count())->toBe(2);
 });
