@@ -66,6 +66,16 @@ final class LiveGatewayChargebackService {
             &&(int)$e->posted_by!==(int)$e->imported_by&&(int)$link->posted_by===(int)$e->posted_by,409,'Chargeback review linkage mismatch.');
         $this->verifyJournal($hotel,$r->receipt_journal_id,'gateway_chargeback_receipt',$r->hold_id,$this->receiptLines($r));
         $this->verifyJournal($hotel,$link->journal_id,'gateway_chargeback_lost',$e->id,$this->lines($e));
+        if($link->posting_business_date!==null){
+            abort_unless($link->original_paid_date===$this->date($hotel,$r->provider_paid_at)
+                &&$link->original_deduction_date===$this->date($hotel,$e->provider_transaction_at)
+                &&$link->original_paid_date<=$link->original_deduction_date&&$link->original_deduction_date<=$link->decision_date
+                &&$link->decision_date<=$link->posting_business_date
+                &&DB::table('financial_posting_journals')->where('hotel_id',$hotel->id)->whereIn('id',[$r->receipt_journal_id,$link->journal_id])
+                    ->where('business_date',$link->posting_business_date)->count()===2,409,'Historical correction date linkage mismatch.');
+            if($link->original_paid_date!==$link->posting_business_date||$link->original_deduction_date!==$link->posting_business_date||$link->decision_date!==$link->posting_business_date)
+                abort_unless(is_string($link->historical_reason)&&strlen(trim($link->historical_reason))>=20,409,'Historical correction review missing.');
+        }
     }
     public function post(Hotel $hotel,int $actor,string $id,array $input):array {
         $this->gate();

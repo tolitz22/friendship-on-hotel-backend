@@ -101,6 +101,7 @@ final class LiveDisputeRecoveryService {
             if($r->status==='posted'){$this->verify($hotel,$r,$e);return $this->present($r);}
             abort_unless($r->status==='pending'&&$proof!==null&&hash_equals($r->evidence_sha256,$proof['evidence_sha256'])
                 &&(int)$r->amount_minor===$proof['amount_minor'],409,'Recovery evidence changed.');
+            abort_if(\App\Domain\Reservations\LiveGatewayWebhookService::returnedPayout((int)$hotel->id,$r->provider_payout_id),409,'Recovery payout return requires separate reconciliation.');
             $clock=DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->lockForUpdate()->first();
             abort_unless($clock!==null&&$clock->status==='open'&&$clock->business_date===$r->bank_date,409,'Bank credit must match open business date.');
             $j=app(FinancialJournalPostingService::class)->post((int)$hotel->id,'gateway-recovery-'.$id,'gateway_dispute_recovery',$id,

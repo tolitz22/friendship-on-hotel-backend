@@ -476,6 +476,13 @@ it('posts final lost chargeback on an expired unused receipt with independent ou
     $this->postJson($path.'/'.$id.'/review',['note'=>'Reviewed synthetic deduction evidence','evidenceReviewed'=>true])->assertOk();
     $this->postJson($path.'/'.$id.'/post-chargeback',[...$post,'finalLossReviewed'=>false])->assertUnprocessable();
     $this->postJson($path.'/'.$id.'/post-chargeback',[...$post,'decisionDate'=>'2000-01-01'])->assertConflict();
+    $priorDate=now($hotel->timezone?:'Asia/Manila')->subDay()->toDateString();
+    DB::table('financial_accounting_periods')->where('hotel_id',$hotel->id)->update(['starts_on'=>$priorDate]);
+    DB::table('online_booking_live_receipts')->where('hold_id',$hold)->update(['provider_paid_at'=>now()->subDay()]);
+    $this->postJson($path.'/'.$id.'/post-chargeback',$post)->assertConflict();
+    config(['online_payments.live_chargeback_history_enabled'=>true]);
+    $this->postJson($path.'/'.$id.'/post-chargeback',$post)->assertConflict();
+    $post=[...$post,'historicalCorrectionReviewed'=>true,'historicalReason'=>'Original payment and later deduction belong to this open accounting period.'];
     $journal=$this->postJson($path.'/'.$id.'/post-chargeback',$post)->assertOk()
         ->assertJsonPath('data.chargeback.outcome','lost')->assertJsonPath('data.chargeback.outcomeApiVerified',false)
         ->assertJsonPath('data.ledgerPosted',true)->json('data.chargeback.journalId');
@@ -494,6 +501,45 @@ it('posts final lost chargeback on an expired unused receipt with independent ou
     $this->getJson($payouts)->assertOk()->assertJsonPath('data.metrics.chargebackDeductionMinor',142000)
         ->assertJsonPath('data.metrics.ledgerClearingMinor',-5500)->assertJsonPath('data.metrics.reconciled',true);
     $this->postJson($path.'/'.$id.'/post-chargeback',[...$post,'decisionReference'=>'DECISION-OTHER'])->assertConflict();
+    $stored=DB::table('live_gateway_chargebacks')->where('exception_id',$id)->first();
+    expect($stored->original_paid_date)->toBe($priorDate);
+    expect($stored->posting_business_date)->toBe($date);
+    expect(DB::table('financial_posting_journals')->where('id',$journal)->value('business_date'))->toBe($date);
+    // A later standalone bank credit restores the unapplied liability, not revenue.
+    $bankHash=hash('sha256','bank_fixture:000123456789');
+    config(['online_payments.live_credentials'=>json_encode([(string)$hotel->id=>['merchantId'=>'merchant_fixture',
+        'secretKey'=>$key,'returnUrl'=>'https://example.test/return','methods'=>['gcash'],'payoutOrganizationId'=>'org_fixture',
+        'payoutBankDestinationSha256'=>$bankHash]]),'online_payments.live_dispute_recovery_enabled'=>false]);
+    $resource=['data'=>['id'=>'po_recoveryfixture','type'=>'payout','attributes'=>[
+        'organization'=>['id'=>'org_fixture'],'currency'=>'PHP','status'=>'deposited','bank_id'=>'bank_fixture',
+        'bank_account_number'=>'000123456789','last_payout_transfer'=>['receiver_account_number'=>'000123456789'],
+        'amount'=>0,'adjustment_amount'=>140000,'net_amount'=>140000,'converted_net_amount'=>140000,'status_updated_at'=>now()->timestamp]]];
+    $adjustment=['pagination'=>['next_cursor'=>null],'data'=>[['id'=>'adj_recoveryfixture','type'=>'adjustment','attributes'=>[
+        'amount'=>140000,'currency'=>'PHP','livemode'=>true,'organization_id'=>'org_fixture','payout_id'=>'po_recoveryfixture',
+        'balance_transaction_id'=>'bal_recoveryfixture','transaction_at'=>now()->timestamp]]]];
+    Http::fake(['https://api.paymongo.com/v1/payouts/po_recoveryfixture'=>Http::response($resource),
+        'https://api.paymongo.com/v1/payouts/po_recoveryfixture/transactions*'=>Http::response($adjustment)]);
+    $recovery=$path.'/'.$id.'/recovery';
+    $input=['payoutId'=>'po_recoveryfixture','adjustmentId'=>'adj_recoveryfixture','bankAmountMinor'=>140000,'bankDate'=>$date,
+        'bankReference'=>'BANK-RECOVERY-001','statementReference'=>'STATEMENT-RECOVERY-001','statementSha256'=>str_repeat('e',64),
+        'decisionReference'=>'DECISION-RECOVERY-001','decisionSha256'=>str_repeat('f',64),'recoveryEvidenceReviewed'=>true];
+    $this->postJson($recovery,$input)->assertConflict();
+    config(['online_payments.live_dispute_recovery_enabled'=>true]);
+    $this->postJson($recovery,[...$input,'bankAmountMinor'=>139999])->assertUnprocessable();
+    $this->postJson($recovery,$input)->assertOk()->assertJsonPath('data.status','pending');
+    $review=['note'=>'Independently matched the actual synthetic recovery bank credit and dispute decision','recoveryEvidenceReviewed'=>true];
+    $this->postJson($recovery.'/review',$review)->assertForbidden();
+    $importer=User::findOrFail(DB::table('live_gateway_exceptions')->where('id',$id)->value('imported_by'));
+    Sanctum::actingAs($importer,['hotel:read','hotel:write']);
+    $recoveryJournal=$this->postJson($recovery.'/review',$review)->assertOk()->assertJsonPath('data.requiresDisposition',true)->json('data.journalId');
+    $this->postJson($recovery.'/review',$review)->assertOk()->assertJsonPath('data.journalId',$recoveryJournal);
+    $lines=DB::table('financial_posting_lines')->where('journal_id',$recoveryJournal)->orderBy('line_number')->get();
+    expect($lines->pluck('account_code')->all())->toBe(['hotel_bank','unapplied_gateway_receipts']);
+    expect((int)$lines[0]->debit_minor)->toBe(140000);
+    expect((int)$lines[1]->credit_minor)->toBe(140000);
+    expect(DB::table('financial_posting_journals')->count())->toBe(3);
+    $this->getJson($payouts)->assertOk()->assertJsonPath('data.metrics.ledgerClearingMinor',-5500)->assertJsonPath('data.metrics.reconciled',true);
+    Sanctum::actingAs($reviewer,['hotel:read','hotel:write']);
     DB::table('financial_posting_lines')->where('journal_id',$journal)->where('account_code','gateway_clearing')->update(['credit_minor'=>141999]);
     $this->postJson($path.'/'.$id.'/post-chargeback',$post)->assertConflict();
     $this->getJson($payouts)->assertOk()->assertJsonPath('data.metrics.reconciled',false);
