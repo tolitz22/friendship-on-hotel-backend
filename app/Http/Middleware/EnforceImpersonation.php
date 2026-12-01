@@ -63,9 +63,11 @@ final class EnforceImpersonation
             $hotel = $request->route('hotel');
             $hotelId = $hotel instanceof \App\Models\Hotel ? $hotel->getKey() : $hotel;
             abort_unless((string) $hotelId === (string) $record->hotel_id, 404);
-            abort_if(str_contains($route, '/messages') || str_contains($route, '/push-') || str_contains($route, '/conversations'), 403);
+            abort_if(str_contains($route, '/messages') || str_contains($route, '/push-') || str_contains($route, '/conversations') || str_contains($route, '/realtime'), 403);
         }
 
-        return $next($request)->header('Cache-Control', 'private, no-store');
+        $response = $next($request);
+        $response->headers->set('Cache-Control', 'private, no-store');
+        return $response;
     }
 }
