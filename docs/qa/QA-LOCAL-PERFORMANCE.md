@@ -95,7 +95,7 @@ In a separate process, the Laravel HTTP kernel was invoked for the authenticated
 | Daily Closing | 28 | 46.46 ms | 2.84 ms | 50.72 ms |
 | Historical report | 40 | 65.45 ms | 2.87 ms | 74.51 ms |
 
-The tested property has 50 rooms and 50 guests. Timings are spot measurements at that size. Background queue throughput and large property histories remain open. [Readiness lock benchmark](QA-DATABASE-CONCURRENCY.md)
+The tested property has 50 rooms and 50 guests. Timings are spot measurements at that size. Large property histories remain open. [Readiness lock benchmark](QA-DATABASE-CONCURRENCY.md)
 
 ## Production-build browser readiness
 
@@ -125,4 +125,27 @@ The loaded spot run on frontend `228a0a9` recorded the following timings. All te
 | Cashier Shifts | 654 ms | 659 ms |
 | Daily Closing | 945 ms | 1,214 ms |
 
-The loaded run measured 493–1,595 ms on this loopback setup. The small idle and loaded samples represent different workstation conditions. Burst performance, browser network variation, broader journeys and background worker throughput remain open. Logs are `foh-qa-workspace-readiness-load.log` and `foh-qa-workspace-overlap-load.jsonl` in Windows TEMP.
+The loaded run measured 493–1,595 ms on this loopback setup. The small idle and loaded samples represent different workstation conditions. Burst performance, browser network variation and broader journeys remain open. Logs are `foh-qa-workspace-readiness-load.log` and `foh-qa-workspace-overlap-load.jsonl` in Windows TEMP.
+
+## Background push worker throughput
+
+Use the isolated PostgreSQL fixture with the same connection settings as the mixed harness, `APP_ENV=testing`, `FOH_QA_LOCAL_WRITES=isolated-fixture`, and `PMS_PUSH_ENABLED=false`. Run `php scripts/qa-local-push-worker.php`. The script requires the named performance database, its 20 synthetic properties, and no registered devices. It uses an in-process PSR-18 provider that only accepts the fixture's exact synthetic destinations and topics. This still exercises the real Web Push encryption and `pms:push-deliver` command, including discovery, per-recipient authorization, duplicate suppression and queue updates. Provider responses stay inside the process.
+
+The script creates two synthetic devices at each property and a total of 406 intended deliveries. Property 01 has 102 deliveries so its work exceeds the command's 100-item batch. Other properties each have 16. Setup commits before worker timing and the script removes only the synthetic rows it created. To coordinate with concurrent load, set `FOH_QA_PUSH_FOREGROUND_LOG` to a fresh local log path. Wait for the worker's `fixtures_committed` marker, then start `node scripts/qa-local-mixed-load.mjs 20`. Tee its output to the foreground log. The worker starts after the load's 20-hotel phase marker. Keep push disabled in the API worker processes.
+
+The first overlap attempt held fixture inserts open throughout the worker run. The PostgreSQL foreign-key locks caused artificial foreground contention and produced a 13.3-second p95. That result was discarded. With setup committed before worker timing, the same workload completed all 640 foreground requests at 336 ms p95, though setup still overlapped some early foreground requests. The final coordination starts foreground activity after setup completes. A Windows PowerShell log encoding mismatch in the first coordinated attempt delayed the worker until after the foreground run. The script now reads both UTF-8 and PowerShell's UTF-16LE output, and the retest uses fresh log paths.
+
+The test seeds one claimed row, advances the synthetic clock beyond its lease, and returns a 429 with `Retry-After: 300` on its first provider attempt. It verifies that the worker drains the next batch without sending that row early, then retries at the specified deadline and stops sending once all deliveries are complete. This is an internal worker measurement with synthetic time and a provider double. Live provider timings, production scheduling and device delivery remain external checks.
+
+Discovery previously read the full hotel-wide feed even when every eligible administrator had opted out of it. The regression counted 16 reservation queries in a single property with private-only preferences. Discovery now skips that feed for such batches. The same test counts zero reservation queries, finds the private delivery, and verifies that enabling new-booking alerts resumes hotel-wide discovery.
+
+The discovery, transport, delivery queue and readiness suite passed 14 tests and 84 assertions on each of SQLite, PostgreSQL 16, and MySQL 8.4.
+
+| Timed worker phase | Cumulative provider attempts | Cumulative unique deliveries | Before change | After change |
+|---|---:|---:|---:|---:|
+| Recover lease and claim initial batch | 404 | 403 | 12.515 s | 9.195 s |
+| Drain overflow without an early retry | 406 | 405 | 2.753 s | 0.734 s |
+| Retry at the provider deadline | 407 | 406 | 2.430 s | 0.723 s |
+| Rediscover completed work | 407 | 406 | 2.432 s | 0.668 s |
+
+These are spot measurements under paced foreground traffic. Exactly 406 intended device-topic pairs were delivered across the four phases, and only the mocked 429 generated an additional send. All 407 requests used encrypted envelopes for their fixture recipients. The first optimized pass processed about 44 provider attempts per second. In the corrected coordinated run `7b9b23754ded9bb2`, all four worker invocations overlapped the foreground window `10:12:02.485` through `10:12:32.633` UTC. The foreground made 640 requests at 204 ms p95 and 260 ms maximum, with zero 5xx, 20 reconciled drawers and HTTP 404 for the foreign-property read. PostgreSQL confirmed zero remaining test subscriptions, endpoint owners, queue rows, recipients and conversations after cleanup. Local logs are `foh-qa-push-final-under-load.jsonl` and `foh-qa-push-final-overlap-load.jsonl` in Windows TEMP.

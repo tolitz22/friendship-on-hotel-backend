@@ -13,6 +13,8 @@ use RuntimeException;
 
 final class PushTransport
 {
+    public function __construct(private readonly ?ClientInterface $client = null) {}
+
     public function runtimeIssues(): array
     {
         $issues = [];
@@ -44,7 +46,7 @@ final class PushTransport
         }
 
         // Web Push v11 accepts a PSR-18 client, not a numeric timeout.
-        $client ??= new Client([
+        $client ??= $this->client ?? new Client([
             'timeout' => 10,
             'connect_timeout' => 5,
             'allow_redirects' => false,

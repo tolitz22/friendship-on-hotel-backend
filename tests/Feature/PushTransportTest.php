@@ -71,6 +71,20 @@ it('does not turn an optional runtime performance notice into a transport failur
     }
 });
 
+it('uses an injected provider client when the background worker constructs its sender', function (): void {
+    $handler = new MockHandler([new Response(201)]);
+    $sender = (new PushTransport(new Client(['handler' => HandlerStack::create($handler)])))->make();
+    $subscription = Subscription::create([
+        'endpoint' => 'https://push-qa.example.test/synthetic-test-only',
+        'publicKey' => TEST_VAPID_PUBLIC_KEY,
+        'authToken' => rtrim(strtr(base64_encode(random_bytes(16)), '+/', '-_'), '='),
+        'contentEncoding' => 'aes128gcm',
+    ]);
+
+    expect($sender->sendOneNotification($subscription, '{}')->isSuccess())->toBeTrue()
+        ->and($handler->count())->toBe(0);
+});
+
 it('reports only a safe exception type rather than private exception contents', function (): void {
     $transport = app(PushTransport::class);
     expect($transport->diagnostic(new RuntimeException('SECRET-TEST-VAPID-KEY')))

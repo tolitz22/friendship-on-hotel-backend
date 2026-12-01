@@ -36,14 +36,23 @@ final class PushDeliveryDiscovery
             $this->queue->enqueueBatch((function () use ($hotel, $preferences, $devices): iterable {
                 $scope = app(PushRecipientScope::class);
                 $roles = [];
-                foreach ($devices as $userId => $registered) $roles[$userId] = $scope->role($hotel, (int)$userId);
-                foreach ($this->notifications->all($hotel) as $alert) {
-                    foreach ($devices as $userId => $registered) {
-                        if ($roles[$userId] !== 'admin' || ! ($preferences[$userId][$alert['kind']] ?? false)) {
-                            continue;
-                        }
-                        foreach ($registered as $device) {
-                            yield ['deviceId' => $device->id, 'alert' => $alert];
+                $hotelDevices = [];
+                $hotelPreferenceKeys = array_fill_keys(array_diff(PushPreferences::KINDS, StaffMessageNotifications::KINDS), true);
+                foreach ($devices as $userId => $registered) {
+                    $roles[$userId] = $scope->role($hotel, (int) $userId);
+                    if ($roles[$userId] === 'admin' && in_array(true, array_intersect_key($preferences[$userId], $hotelPreferenceKeys), true)) {
+                        $hotelDevices[$userId] = $registered;
+                    }
+                }
+                if ($hotelDevices !== []) {
+                    foreach ($this->notifications->all($hotel) as $alert) {
+                        foreach ($hotelDevices as $userId => $registered) {
+                            if (! ($preferences[$userId][$alert['kind']] ?? false)) {
+                                continue;
+                            }
+                            foreach ($registered as $device) {
+                                yield ['deviceId' => $device->id, 'alert' => $alert];
+                            }
                         }
                     }
                 }

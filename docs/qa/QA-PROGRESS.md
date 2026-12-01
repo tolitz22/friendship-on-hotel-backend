@@ -71,6 +71,7 @@
 | Payment, drawer and expense regression after recovery probe | PASS, 37 tests and 901 assertions on SQLite. A separate one-property run verified all 32 routine mixed-workload requests with recovery mode disabled. |
 | Readiness lock contention | PASS for consistency, 780 writes per engine at 5, 25 and 100 workers. At 100 workers, one-hotel p95 was 3,254 ms on PostgreSQL and 3,691 ms on MySQL. Across ten hotels it was 433 ms and 676 ms. [Contention evidence](QA-DATABASE-CONCURRENCY.md) |
 | Browser workspace readiness | PASS for live rendering on the production build. 30 idle navigations and ten timed navigations overlapped with a paced 20-hotel workload. The loaded spot sample ran 493–1,595 ms; one idle Daily Closing sample took 3.085 s. [Performance evidence](QA-LOCAL-PERFORMANCE.md) |
+| Background push worker during mixed traffic | PASS for internal processing with a synthetic provider. 406 unique deliveries took 407 encrypted attempts, including one 429 retry. All 640 foreground requests completed at 204 ms p95 with no 5xx or drawer discrepancies. [Performance evidence](QA-LOCAL-PERFORMANCE.md) |
 
 ## Isolation and safety
 
@@ -82,4 +83,4 @@
 
 ## Next action
 
-Verify remaining browser workflows, measure background processing under load, and exercise a process restart within the same seven-day run. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)
+Verify the remaining browser workflows and exercise a process restart within the same seven-day run. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)
