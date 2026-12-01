@@ -63,3 +63,33 @@ it('expires cached results after thirty seconds without caching partial response
     $this->travel(31)->seconds();
     expect($cache->read('metrics', $filters, $load)['calls'])->toBe(3);
 });
+
+it('serves bounded stale data only for transient failures and recovers without changing observation time', function (): void {
+    Http::fake(['https://demo.grafana.net/*' => Http::sequence()
+        ->push(['status' => 'success', 'data' => ['resultType' => 'streams', 'result' => []]])
+        ->push('private provider body', 503)
+        ->push('private provider body', 401)
+        ->push(['status' => 'success', 'data' => ['resultType' => 'streams', 'result' => []]])]);
+    $first = $this->getJson('/api/v1/platform/monitoring')->assertOk()->json('data');
+    $this->travel(31)->seconds();
+    $this->getJson('/api/v1/platform/monitoring')->assertOk()
+        ->assertJsonPath('data.state', 'unavailable')->assertJsonPath('data.stale', true)
+        ->assertJsonPath('data.reason', 'upstream_unavailable')->assertJsonPath('data.observedAt', $first['observedAt'])
+        ->assertJsonMissing(['private provider body']);
+    $this->getJson('/api/v1/platform/monitoring')->assertOk()
+        ->assertJsonPath('data.reason', 'authentication_failed')->assertJsonMissingPath('data.stale');
+    $this->getJson('/api/v1/platform/monitoring')->assertOk()->assertJsonPath('data.state', 'ready')->assertJsonMissingPath('data.stale');
+});
+
+it('does not serve stale results beyond fifteen minutes or across filter changes', function (): void {
+    $cache = app(\App\Logging\PlatformMonitoringCache::class);
+    $ready = fn () => ['state' => 'ready', 'observedAt' => '2026-11-27T12:00:00Z', 'counts' => ['requests' => 2]];
+    $failed = fn () => ['state' => 'unavailable', 'reason' => 'upstream_unavailable'];
+    $filters = [60, 'all', 'all', null];
+    $cache->read('metrics', $filters, $ready);
+    $this->travel(31)->seconds();
+    expect($cache->read('metrics', $filters, $failed)['stale'])->toBeTrue();
+    expect($cache->read('metrics', [15, 'all', 'all', null], $failed))->not->toHaveKey('stale');
+    $this->travel(16)->minutes();
+    expect($cache->read('metrics', $filters, $failed))->not->toHaveKey('stale');
+});

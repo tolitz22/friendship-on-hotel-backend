@@ -131,8 +131,19 @@ final class PlatformMonitoringMetrics
             }
             $available = ($result['counts'] !== null ? 1 : 0) + ($result['latencyState'] !== 'unavailable' ? 1 : 0) + ($result['trend'] !== null ? 1 : 0);
             $result['state'] = $available === 3 ? 'ready' : ($available > 0 ? 'partial' : 'unavailable');
+            if ($available !== 3) {
+                $result['reason'] = 'invalid_response';
+                foreach (['counts', 'latency', 'trend'] as $name) {
+                    $response = $responses[$name] ?? null;
+                    if (! $response instanceof Response || ! $response->successful()) {
+                        $result['reason'] = PlatformMonitoringConnection::failureReason($response);
+                        break;
+                    }
+                }
+            }
         } catch (Throwable) {
             // Do not leak credentials, provider responses or exception text.
+            $result['reason'] = 'connection_failed';
         }
 
         return $result;

@@ -6,6 +6,23 @@ namespace App\Logging;
 
 final class PlatformMonitoringConnection
 {
+    // Only fixed diagnostic codes cross the API boundary; never provider bodies or credentials.
+    public static function failureReason(mixed $response): string
+    {
+        if (! $response instanceof \Illuminate\Http\Client\Response) {
+            return 'connection_failed';
+        }
+
+        return match ($response->status()) {
+            401 => 'authentication_failed',
+            403 => 'permission_denied',
+            404 => 'datasource_not_found',
+            429 => 'upstream_rate_limited',
+            502, 503, 504 => 'upstream_unavailable',
+            default => $response->serverError() ? 'upstream_unavailable' : 'invalid_response',
+        };
+    }
+
     public static function settings(): ?array
     {
         $settings = config('platform.monitoring', []);

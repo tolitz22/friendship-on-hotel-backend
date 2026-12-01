@@ -41,7 +41,7 @@ final class PlatformMonitoring
             if (! $response->successful() || strlen($response->body()) > 4 * 1024 * 1024
                 || $response->json('status') !== 'success' || $response->json('data.resultType') !== 'streams'
                 || ! is_array($response->json('data.result'))) {
-                return array_replace($result, ['state' => 'unavailable']);
+                return array_replace($result, ['state' => 'unavailable', 'reason' => PlatformMonitoringConnection::failureReason($response)]);
             }
             $events = [];
             $received = 0;
@@ -64,7 +64,7 @@ final class PlatformMonitoring
             return array_replace($result, ['state' => 'ready', 'sampleSize' => count($events), 'limitReached' => $received >= self::LIMIT, 'events' => $events]);
         } catch (Throwable) {
             // No remote response, exception, credentials, or arbitrary log lines exposed.
-            return array_replace($result, ['state' => 'unavailable']);
+            return array_replace($result, ['state' => 'unavailable', 'reason' => 'connection_failed']);
         }
     }
 
