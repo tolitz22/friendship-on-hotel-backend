@@ -14,7 +14,7 @@ final class LiveDisputeRecoveryService {
         return (bool)config('online_payments.live_dispute_recovery_enabled',false)
             &&(bool)config('online_payments.live_retrieval_enabled',false);
     }
-    private function context(Hotel $hotel,string $id):array {
+    public function context(Hotel $hotel,string $id):array {
         $link=DB::table('live_gateway_chargebacks')->where('hotel_id',$hotel->id)->where('exception_id',$id)->firstOrFail();
         $e=DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('id',$id)->firstOrFail();
         $r=DB::table('online_booking_live_receipts')->where('hotel_id',$hotel->id)->where('hold_id',$link->hold_id)->firstOrFail();
@@ -66,6 +66,7 @@ final class LiveDisputeRecoveryService {
             $fields=[...$proof,'bank_date'=>$input['bankDate'],'bank_reference'=>trim($input['bankReference']),
                 'decision_reference'=>trim($input['decisionReference']),'decision_sha256'=>$input['decisionSha256'],
                 'statement_reference'=>trim($input['statementReference']),'statement_sha256'=>$input['statementSha256']];
+            abort_if(DB::table('live_recovery_dispositions')->where('hotel_id',$hotel->id)->where('bank_reference',$fields['bank_reference'])->exists(),409,'Bank reference reserved for recovery disposition.');
             $old=DB::table('live_dispute_recoveries')->where('hotel_id',$hotel->id)->where('exception_id',$id)->first();
             if($old!==null){
                 foreach($fields as $k=>$v)abort_unless((string)$old->{$k}===(string)$v,409,'Recovery already prepared with different evidence.');
@@ -111,7 +112,7 @@ final class LiveDisputeRecoveryService {
             return $this->present($r);
         },3);
     }
-    private function verify(Hotel $hotel,object $r,object $e):void {
+    public function verify(Hotel $hotel,object $r,object $e):void {
         $q=DB::table('financial_posting_journals')->where('hotel_id',$hotel->id);
         $j=(clone $q)->where('source_type','gateway_dispute_recovery')->where('source_reference',$e->id)->get();
         abort_unless($r->status==='posted'&&$r->journal_id!==null&&$r->reviewed_by!==null&&(int)$r->reviewed_by!==(int)$r->prepared_by
@@ -131,7 +132,7 @@ final class LiveDisputeRecoveryService {
         }
         if(DB::table('financial_posting_journals as j')->where('j.hotel_id',$hotel->id)->where('j.source_type','gateway_dispute_recovery')
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_dispute_recoveries as r')->whereColumn('r.hotel_id','j.hotel_id')->whereColumn('r.journal_id','j.id')->where('r.status','posted'))->exists())$issues[]=['reason'=>'orphan_gateway_recovery_journal'];
-        return $issues;
+        return [...$issues,...app(RecoveryDispositionService::class)->integrity($hotel)];
     }
     public function preview(object $e,?object $link):array {
         $r=$link===null?null:DB::table('live_dispute_recoveries')->where('hotel_id',$e->hotel_id)->where('exception_id',$e->id)->first();
@@ -141,6 +142,6 @@ final class LiveDisputeRecoveryService {
         return ['status'=>$r->status,'amountMinor'=>(int)$r->amount_minor,'payoutId'=>$r->provider_payout_id,'adjustmentId'=>$r->adjustment_id,
             'bankDate'=>$r->bank_date,'bankReference'=>$r->bank_reference,'statementReference'=>$r->statement_reference,
             'decisionReference'=>$r->decision_reference,'preparedBy'=>(string)$r->prepared_by,'reviewedBy'=>$r->reviewed_by===null?null:(string)$r->reviewed_by,
-            'journalId'=>$r->journal_id===null?null:(string)$r->journal_id,'requiresDisposition'=>true,'outcomeApiVerified'=>false];
+            'journalId'=>$r->journal_id===null?null:(string)$r->journal_id,'requiresDisposition'=>!app(RecoveryDispositionService::class)->isPosted($r),'disposition'=>app(RecoveryDispositionService::class)->preview($r),'outcomeApiVerified'=>false];
     }
 }

@@ -54,9 +54,10 @@ final class FinancialBusinessDayCloseService
             $hotel=\App\Models\Hotel::findOrFail($hotelId);
             if(app(LiveGatewayPayoutReturnService::class)->hasIntegrityIssue($hotel))$blockers['gateway_return_integrity']='Repair payout reversal integrity before closing.';
         }
-        if (Schema::hasTable('live_dispute_recoveries') && DB::table('live_dispute_recoveries')->where('hotel_id',$hotelId)->exists()) {
+        if (Schema::hasTable('live_dispute_recoveries') && DB::table('live_dispute_recoveries as r')->where('r.hotel_id',$hotelId)->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_recovery_dispositions as d')->whereColumn('d.exception_id','r.exception_id')->whereColumn('d.hotel_id','r.hotel_id')->where('d.status','posted'))->exists()) {
             $blockers['gateway_recovery_disposition']='Recovered unused guest funds require dedicated disposition review before closing.';
         }
+        if (Schema::hasTable('live_refund_submissions') && app(LiveRefundRequestService::class)->unresolved($hotelId)) $blockers['gateway_refund_submission']='Reconcile authorized or ambiguous refund submissions before closing.';
         return $blockers;
     }
 

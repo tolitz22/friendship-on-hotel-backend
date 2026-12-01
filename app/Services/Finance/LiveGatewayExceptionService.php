@@ -15,6 +15,7 @@ final class LiveGatewayExceptionService
     public static function assertReceiptClear(Hotel $hotel,string $payment): void
     {
         \App\Domain\Reservations\LiveGatewayWebhookService::assertNoPendingRisk($hotel,$payment);
+        abort_if(DB::table('live_refund_submissions')->where('hotel_id',$hotel->id)->where('provider_payment_id',$payment)->exists(),409,'Refund request prevents receipt conversion.');
         abort_if(DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)
             ->where('provider_payment_id',$payment)->exists(),409,'Gateway refund or dispute requires financial reconciliation.');
     }

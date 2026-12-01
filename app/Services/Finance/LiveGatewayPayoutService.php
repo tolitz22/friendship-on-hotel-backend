@@ -67,6 +67,7 @@ final class LiveGatewayPayoutService
             abort_if(\App\Domain\Reservations\LiveGatewayWebhookService::returnedPayout((int)$hotel->id,$e['provider_payout_id']),409,'Returned payout requires reviewed reconciliation.');
             abort_if(DB::table('live_dispute_recoveries')->where('provider_payout_id',$e['provider_payout_id'])->exists(),409,'Payout reserved for dispute recovery.');
             abort_if(DB::table('live_dispute_recoveries')->where('hotel_id',$hotel->id)->where('bank_reference',trim($input['bankReference']))->exists(),409,'Bank reference reserved for dispute recovery.');
+            abort_if(DB::table('live_recovery_dispositions')->where('hotel_id',$hotel->id)->where('bank_reference',trim($input['bankReference']))->exists(),409,'Bank reference reserved for recovery disposition.');
             $existing=$this->query($hotel)->where('provider_payout_id',$e['provider_payout_id'])->first();
             if($existing!==null){
                 abort_unless(hash_equals($existing->provider_evidence_sha256,$e['provider_evidence_sha256'])

@@ -39,3 +39,10 @@ Route::post('/online-booking-live-exceptions/{exception}/post-chargeback', [\App
 
 Route::post('/online-booking-live-exceptions/{exception}/recovery', [\App\Http\Controllers\Api\LiveDisputeRecoveryController::class, 'prepare'])->whereUuid('exception')->middleware('throttle:5,1');
 Route::post('/online-booking-live-exceptions/{exception}/recovery/review', [\App\Http\Controllers\Api\LiveDisputeRecoveryController::class, 'review'])->whereUuid('exception')->middleware('throttle:5,1');
+
+Route::post('/online-booking-live-refunds/{hold}/prepare', [\App\Http\Controllers\Api\LiveRefundRequestController::class, 'prepare'])->whereUuid('hold')->middleware('throttle:5,1');
+Route::post('/online-booking-live-refunds/{hold}/submit', [\App\Http\Controllers\Api\LiveRefundRequestController::class, 'submit'])->whereUuid('hold')->middleware('throttle:5,1');
+Route::post('/online-booking-live-refunds/{hold}/verify', [\App\Http\Controllers\Api\LiveRefundRequestController::class, 'verify'])->whereUuid('hold')->middleware('throttle:10,1');
+Route::get('/online-booking-live-refunds', [\App\Http\Controllers\Api\LiveRefundRequestController::class, 'index'])->middleware('throttle:60,1');
+Route::post('/online-booking-live-exceptions/{exception}/recovery/disposition', [\App\Http\Controllers\Api\RecoveryDispositionController::class, 'prepare'])->whereUuid('exception')->middleware('throttle:5,1');
+Route::post('/online-booking-live-exceptions/{exception}/recovery/disposition/review', [\App\Http\Controllers\Api\RecoveryDispositionController::class, 'review'])->whereUuid('exception')->middleware('throttle:5,1');

@@ -59,6 +59,7 @@ final class LiveGatewayPayoutReturnService {
             $fields=[...$e,'bank_return_date'=>$input['bankReturnDate'],'bank_reference'=>trim($input['bankReference']),
                 'statement_reference'=>trim($input['statementReference']),'statement_sha256'=>$input['statementSha256']];
             abort_if(DB::table('live_dispute_recoveries')->where('hotel_id',$hotel->id)->where('bank_reference',$fields['bank_reference'])->exists(),409,'Bank reference reserved for recovery.');
+            abort_if(DB::table('live_recovery_dispositions')->where('hotel_id',$hotel->id)->where('bank_reference',$fields['bank_reference'])->exists(),409,'Bank reference reserved for recovery disposition.');
             $old=DB::table('live_gateway_payout_returns')->where('hotel_id',$hotel->id)->where('payout_id',$id)->first();
             if($old!==null){
                 foreach($fields as $k=>$v)abort_unless((string)$old->{$k}===(string)$v,409,'Return already recorded with different evidence.');
