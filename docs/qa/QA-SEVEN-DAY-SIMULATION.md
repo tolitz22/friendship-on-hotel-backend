@@ -1,6 +1,6 @@
 # Seven-day simulation
 
-Run `QA-20261130-01` is **IN PROGRESS**. The carry-forward cashier and closing regression has executed. The full hotel simulation remains open.
+Run `QA-20261130-01` is **IN PROGRESS**. The carry-forward cashier and closing regression and its same-fixture HTTP restart have executed. Remaining scheduled scenarios include an additional day-three transfer and individual day-two arrival walkthrough, plus any paid cancellation workflow subject to finance approval.
 
 `php artisan test tests/Feature/SevenBusinessDayClosingTest.php --no-ansi` passed with 531 assertions on SQLite in 2.91 seconds, PostgreSQL 16.11 in 22.26 seconds and MySQL 8.4.13 in 121.80 seconds. The engine timings include migrations. The test simulated seven business dates with one hotel, a front-desk cashier, a housekeeping employee, and two managers. It used the application API for setup, booking, check-in, checkout, cashier, payables, review and close actions. State carried forward within the run. The test advances the simulated wall clock and verifies the business clock advances only after the close endpoint succeeds.
 
@@ -32,4 +32,14 @@ After the seventh close, the historical reconciliation API returned each date's 
 
 The exact seven close dates and clock version 7 persisted within the fixture. Every duplicate close was rejected. Across seven drawers, expected cash was ₱20,315 and counted cash was ₱20,302, with the independently investigated net shortage of ₱13. The 13 posted journals balanced at ₱4,787 each in debits and credits. Supplier and employee liabilities remained ₱120 and ₱50. Guest deposit liability, receivables and expense correction clearing for the posted scenarios returned to zero. The future deposit remained verified evidence outside posted balances.
 
-The separate loopback drill verified real payment interruption and process restart with a durable synthetic drawer. Joining that real process failure to the seven-day simulation remains open. The supported unpaid cancellation path rejects bookings with payment evidence. A successful cancellation of a paid stay requires an approved financial policy and workflow. [Payment interruption evidence](QA-DATABASE-CONCURRENCY.md)
+## Day-six HTTP interruption inside the seven-day run
+
+The full simulation passed 534 assertions on PostgreSQL 16.11 in 33.96 seconds and on MySQL 8.4.13 in 161.28 seconds, including migration. These wall-clock measurements cover seven simulated business dates. The default in-process SQLite case still passes 531 assertions.
+
+On day six the test committed the same five prior closes and partial sixth-day state so an independent API process could see them. A loopback proxy forwarded the 23,000-centavo installment and observed HTTP 201 before resetting the connection to the cashier client. The test stopped that PHP process and started another on the same port. After a two-minute simulated advance, the old token returned HTTP 401. Real cashier sign-in returned HTTP 200, an unchanged retry returned HTTP 200 and original payment 7, and logout invalidated the new token. The test then completed day six and day seven in that same database.
+
+Independent SQL run after PHPUnit exited matched both engines. Booking 4 had exactly one 23,000-centavo installment tied to shift 6 as receipt 4 and payment 7. Both engines retained the same seven completed dates and version 7, seven distinct receipts, seven reconciled drawers, and 13 balanced journals. The finance diagnostic exited 0 on each engine. [Independent financial reconciliation](QA-FINANCIAL-INTEGRITY.md)
+
+To reproduce, use a disposable `foh_qa_week_restart` database on PostgreSQL port 55433 or MySQL port 53306. Set `APP_ENV=testing`, `DB_HOST=127.0.0.1`, the corresponding `DB_CONNECTION`, `DB_PORT`, `DB_DATABASE`, and the local QA credentials. Set `CACHE_STORE=array`, `SESSION_DRIVER=array`, `QUEUE_CONNECTION=sync`, `MAIL_MAILER=array`, `LOG_CHANNEL=null`, `PMS_PUSH_ENABLED=false`, `STAFF_REALTIME_ENABLED=false`, `FOH_QA_LOCAL_WRITES=isolated-fixture` and `FOH_QA_WEEK_HTTP_RECOVERY=1`. Run `php scripts/qa-week-http-test.php` from the backend root with Node 22 available. The launcher verifies the connection before refreshing the disposable schema. The committed synthetic fixture remains available for independent queries. Without opt-in, use `php artisan test tests/Feature/SevenBusinessDayClosingTest.php` for the normal transactional test.
+
+The supported unpaid cancellation path rejects bookings with payment evidence. A successful cancellation of a paid stay requires an approved financial policy and workflow. [Separate payment interruption and restart drill](QA-DATABASE-CONCURRENCY.md)

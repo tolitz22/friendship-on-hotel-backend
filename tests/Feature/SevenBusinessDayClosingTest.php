@@ -9,6 +9,12 @@ use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
 it('carries a paid stay, future reservation and drawer variances through seven consecutive API closes', function (): void {
+    $restartOverHttp = getenv('FOH_QA_WEEK_HTTP_RECOVERY') === '1';
+    if ($restartOverHttp) {
+        expect(getenv('FOH_QA_LOCAL_WRITES'))->toBe('isolated-fixture')
+            ->and(DB::connection()->getDatabaseName())->toBe('foh_qa_week_restart')
+            ->and(DB::connection()->getConfig('host'))->toBe('127.0.0.1');
+    }
     config([
         'booking.priced_amendments_enabled' => true,
         'booking.no_show_adjustments_enabled' => true,
@@ -415,19 +421,48 @@ it('carries a paid stay, future reservation and drawer variances through seven c
             $installment = ['requestKey' => 'qa-seven-day-recovered-installment', 'reference' => 'QA-PARTIAL-CASH',
                 'amountMinor' => 23000, 'cashTenderedMinor' => 25000, 'changeGivenMinor' => 2000];
             $expiring = $cashier->createToken('qa-impending-expiry', $cashierAbilities, now()->addMinute());
-            $oldSession = ['Authorization' => 'Bearer '.$expiring->plainTextToken];
-            auth()->forgetGuards();
-            $paymentId = $this->postJson($partials, $installment, $oldSession)->assertCreated()->json('data.paymentId');
-            $this->travelTo($day->modify('+2 minutes'));
-            auth()->forgetGuards();
-            $this->postJson($partials, $installment, $oldSession)->assertUnauthorized();
-            $fresh = $cashier->createToken('qa-recovered-session', $cashierAbilities);
-            $newSession = ['Authorization' => 'Bearer '.$fresh->plainTextToken];
-            auth()->forgetGuards();
-            $this->postJson($partials, $installment, $newSession)->assertOk()
-                ->assertJsonPath('data.paymentId', $paymentId)->assertJsonPath('data.replayed', true);
-            auth()->forgetGuards();
-            $this->postJson('/api/v1/auth/logout', [], $newSession)->assertOk();
+            if ($restartOverHttp) {
+                expect(DB::transactionLevel())->toBe(1);
+                // The real worker must see the same fixture after `RefreshDatabase` releases it.
+                DB::commit();
+                $worker = proc_open(['node', 'scripts/qa-week-http-recovery.mjs'], [
+                    ['pipe', 'r'], ['pipe', 'w'], ['redirect', 1],
+                ], $pipes, base_path());
+                expect(is_resource($worker))->toBeTrue();
+                fwrite($pipes[0], json_encode([
+                    'path' => $partials,
+                    'payment' => $installment,
+                    'oldToken' => $expiring->plainTextToken,
+                    'credentials' => ['email' => $cashier->email, 'password' => 'unused-test-password'],
+                    'php' => PHP_BINARY,
+                ], JSON_THROW_ON_ERROR));
+                fclose($pipes[0]);
+                $output = stream_get_contents($pipes[1]);
+                fclose($pipes[1]);
+                $this->assertSame(0, proc_close($worker), $output);
+                $recovery = json_decode($output, true, 512, JSON_THROW_ON_ERROR);
+                expect($recovery['statuses'])->toBe([201, 401, 200, 200, 200, 401])
+                    ->and($recovery['oldPid'])->not->toBe($recovery['newPid']);
+                $this->assertDatabaseHas('cashier_shift_receipts', [
+                    'hotel_id' => $hotel->id, 'shift_id' => $shiftId, 'payment_id' => $recovery['paymentId'],
+                    'reservation_record_id' => $extendedBooking, 'amount_minor' => 23000,
+                ]);
+                $this->travelTo($day->modify('+2 minutes'));
+            } else {
+                $oldSession = ['Authorization' => 'Bearer '.$expiring->plainTextToken];
+                auth()->forgetGuards();
+                $paymentId = $this->postJson($partials, $installment, $oldSession)->assertCreated()->json('data.paymentId');
+                $this->travelTo($day->modify('+2 minutes'));
+                auth()->forgetGuards();
+                $this->postJson($partials, $installment, $oldSession)->assertUnauthorized();
+                $fresh = $cashier->createToken('qa-recovered-session', $cashierAbilities);
+                $newSession = ['Authorization' => 'Bearer '.$fresh->plainTextToken];
+                auth()->forgetGuards();
+                $this->postJson($partials, $installment, $newSession)->assertOk()
+                    ->assertJsonPath('data.paymentId', $paymentId)->assertJsonPath('data.replayed', true);
+                auth()->forgetGuards();
+                $this->postJson('/api/v1/auth/logout', [], $newSession)->assertOk();
+            }
             $expectedCash += 23000;
             Sanctum::actingAs($cashier, $cashierAbilities);
         }

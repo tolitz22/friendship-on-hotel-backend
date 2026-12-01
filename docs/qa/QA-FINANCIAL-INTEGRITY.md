@@ -2,14 +2,15 @@
 
 Run: `QA-20261130-01`.
 
-The SQLite suite has shown passing journal, folio settlement, night assessment, cashier, expense, liability, no-duplicate, and integrity-diagnostic cases. This is preliminary automated evidence, not the independent persistent-database reconciliation required for release.
+The SQLite suite covers journal, folio settlement, night assessment, cashier, expense, liability, no-duplicate, and integrity-diagnostic cases. The committed PostgreSQL and MySQL seven-day fixtures were also reconciled independently after the application tests exited. Amounts below are in centavos.
 
 | Check | Expected | Actual | Difference | Status |
 |---|---:|---:|---:|---|
-| Persistent synthetic hotel journal debits vs credits | 0 | Not run | Unknown | NOT STARTED |
-| Guest folio/receivable control | 0 | Not run | Unknown | NOT STARTED |
-| Cash drawer/receipt control | 0 | Not run | Unknown | NOT STARTED |
-| Deposits/liabilities control | 0 | Not run | Unknown | NOT STARTED |
+| Journal debits and credits, 13 journals | 478,700 each | 478,700 each | 0 | PASS |
+| Cash receipts, seven distinct payments | 1,685,000 retained | 1,685,000 retained | 0 | PASS |
+| Counted cash minus expected cash, seven reconciled drawers | −1,300 documented variance | −1,300 | 0 | PASS |
+| Recovered installment, booking 4, shift 6, receipt 4, payment 7 | 1 receipt for 23,000 | 1 receipt for 23,000 | 0 | PASS |
+| Supplier and employee ledger liabilities | 12,000 and 5,000 | 12,000 and 5,000 | 0 | PASS |
 
 ## Evidence recorded 2026-12-01
 
@@ -22,8 +23,6 @@ The targeted SQLite rerun covered 46 tests and 579 assertions, including the fol
 
 On PostgreSQL database `foh_qa_browser`, property 1 was verified as `QA-20261130-01 Property A` before running the CLI. `finance:inspect-no-show-pilot 1` exited 1 with the expected disabled flags, missing open business date, and only one active administrator. `finance:inspect-no-show-journals 1` exited 0 with zero scanned journals. `pms:financial-integrity --hotel=1` exited 1 with `business_clock_not_open` and `no_show_carry_forward_not_checked`. The empty fixture exercises the diagnostics' handling of incomplete setup. It provides no evidence for transactional reconciliation.
 
-Continue with a configured fixture and compare independently computed amounts with persisted journal and source records after operational transactions and daily closes.
-
 After initialization via the real API, property 1 has business date `2026-12-01`. The service created confirmed booking 1 for December 5–7 using rate plan 1 at 112,000 centavos a night. Repeating the request with key `QA-20261130-01-PG-BOOKING-01` returned booking 1 with `idempotentReplay=true`. A direct PostgreSQL join of hotel, reservation, folio, and room-night entries independently returned two nights and 224,000 centavos. The folio API returned 224,000 centavos, a difference of zero. No payment was recorded.
 
 A second `pms:financial-integrity --hotel=1` exited 0 with its implemented checks passed. It reported Daily Closing blocked pending cleared manager review. The fixture still needs journal-bearing transactions, configured actors, and independent seven-day reconciliation.
@@ -35,3 +34,9 @@ The seven-day regression reconciled every day against separately calculated draw
 The historical report test checked the seven closed snapshots after rollover against these independent expectations. It matched each day's journal count and totals, drawer count and variance, the no-show revenue on December 4, and posted expenses on December 5. The room-revenue and occupancy metrics follow their separate accounting and observation evidence. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md)
 
 The extended run verified 13 journals with 478,700 centavos each in debits and credits, seven reconciled drawers with 2,031,500 expected and 2,030,200 counted centavos, and seven receipts with 1,685,000 net centavos. A 1,500-centavo prior-day expense correction and later cash return cleared the related suspense account while preserving the original date's result. The future booking retained an 80,000-centavo verified deposit record and a provisional difference of 134,000 centavos after a discount and void. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md)
+
+## Persistent seven-day fixture and CLI
+
+Independent queries after the test exited checked `financial_day_closes`, `financial_posting_journals`, `financial_posting_lines`, `cashier_shifts`, and `cashier_shift_receipts` joined to the original payment by hotel and payment ID. The exact seven dates persisted, with the clock on December 8 at version 7. December 4, 5, and 6 held 4, 6, and 3 journals. Their debits and credits were respectively 420,000, 54,500 and 4,200 each. The other dates held zero posted journal amounts under the fixture's configuration. The ledger totals and cash counts are independent of the API's closing and reconciliation responses.
+
+`php artisan pms:financial-integrity --hotel=1 --format=json` exited 0 on both engines against `foh_qa_week_restart` with the simulation's financial switches. It scanned 13 journals, reported zero issues, and matched the supplier and employee subledgers to their ledger accounts. It reported the expected manager review requirement for December 8 and zero open cashier shifts. Physical cash counts and external bank confirmation require separate evidence. Live folio tax posting was disabled in this fixture. Tax, room-revenue recognition, and additional financial scenarios remain open for release acceptance.
