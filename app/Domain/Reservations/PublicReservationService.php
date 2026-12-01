@@ -6,6 +6,7 @@ namespace App\Domain\Reservations;
 
 use App\Models\Hotel;
 use App\Services\Finance\BookingTaxChargeActivation;
+use App\Services\Finance\GatewayReceiptPostingService;
 use App\Services\PlatformHotelAccess;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -46,9 +47,18 @@ final class PublicReservationService
         return $data;
     }
 
-    private function assertPayAtHotel(Hotel $hotel, array $snapshot): void
+    private function paymentReceipt(Hotel $hotel, object $hold, array $snapshot): ?object
     {
-        abort_unless($snapshot['quote']['paymentChoice'] === 'hotel' && $snapshot['quote']['advanceMinor'] === 0, 409, 'Online payment verification is not available yet.');
+        if ($snapshot['quote']['paymentChoice'] === 'hotel') {
+            abort_unless($snapshot['quote']['advanceMinor'] === 0, 409, 'Unverified advance is not permitted.');
+            return null;
+        }
+        abort_unless($snapshot['quote']['paymentChoice'] === 'online', 409, 'Unsupported payment option.');
+        return app(GatewayReceiptPostingService::class)->lockVerifiedReceipt($hotel, $hold, $snapshot);
+    }
+
+    private function assertTaxReady(Hotel $hotel): void
+    {
         $tax = app(BookingTaxChargeActivation::class);
         abort_unless(config('booking.dynamic_pricing_enabled', false) && $tax->requested((int) $hotel->id) && $tax->ready(), 409, 'Website tax-aware booking is not configured.');
     }
@@ -85,7 +95,8 @@ final class PublicReservationService
             $this->gate($hotel);
             abort_unless((int) $this->catalog->resolve($slug)->id === (int) $hotel->id && $this->live($hold), 409, 'Hold expired or released.');
             $snapshot = $this->snapshot($hold);
-            $this->assertPayAtHotel($hotel, $snapshot);
+            $this->assertTaxReady($hotel);
+            $this->paymentReceipt($hotel, $hold, $snapshot);
             DB::table('online_booking_requests')->insert(['hold_id' => $holdId, 'hotel_id' => $hotel->id,
                 'status' => 'pending', 'guest_fingerprint' => $fingerprint,
                 'guest_payload' => Crypt::encryptString(json_encode($guest, JSON_THROW_ON_ERROR)), 'created_at' => now(), 'updated_at' => now()]);
@@ -114,7 +125,8 @@ final class PublicReservationService
         $this->gate($hotel);
         abort_unless($row->status === 'pending' && $this->live($hold), 409, 'Request is no longer confirmable.');
         $snapshot = $this->snapshot($hold);
-        $this->assertPayAtHotel($hotel, $snapshot);
+        $this->assertTaxReady($hotel);
+        $receipt = $this->paymentReceipt($hotel, $hold, $snapshot);
         // Remove only our own hold from consumption inside the same transaction.
         // Any error rolls back the status change and all guest, reservation and folio writes.
         DB::table('online_booking_holds')->where('id', $hold->id)->update(['status' => 'converting', 'updated_at' => now()]);
@@ -132,8 +144,12 @@ final class PublicReservationService
             'idempotencyKey' => 'website-'.$hold->id, 'guestId' => $guestId, 'roomTypeId' => $hold->room_type_id,
             'checkIn' => $hold->check_in, 'checkOut' => $hold->check_out, 'ratePlanId' => $snapshot['ratePlanId'],
             'dynamicQuoteToken' => $snapshot['dynamicQuoteToken'], 'taxReviewToken' => $snapshot['taxReviewToken'],
-            'paymentPlan' => ['advanceMinor' => 0, 'advanceTiming' => 'check_in', 'securityMinor' => $snapshot['quote']['securityDepositMinor']],
+            'paymentPlan' => ['advanceMinor' => $receipt === null ? 0 : (int) $receipt->gross_minor,
+                'advanceTiming' => $receipt === null ? 'check_in' : 'after_booking', 'securityMinor' => $snapshot['quote']['securityDepositMinor']],
         ]);
+        if ($receipt !== null) {
+            app(GatewayReceiptPostingService::class)->postForBooking($hotel, $hold, $snapshot, $receipt, (int) $booking['id'], $actor);
+        }
         abort_unless($this->live($hold), 409, 'Hold expired during confirmation.');
         DB::table('online_booking_holds')->where('id', $hold->id)->update(['status' => 'converted', 'updated_at' => now()]);
         DB::table('online_booking_requests')->where('hold_id', $hold->id)->update(['status' => 'confirmed',

@@ -60,7 +60,8 @@ final class FolioSettlementService
             if ($payment->status !== 'staff_confirmed') {
                 throw ValidationException::withMessages(['payment' => 'Staff-confirmed payment evidence required.']);
             }
-            if (!in_array($kind, ['bank_statement', 'cash_shift'], true)
+            if (!in_array($payment->method, ['cash', 'bank_transfer'], true)
+                || !in_array($kind, ['bank_statement', 'cash_shift'], true)
                 || trim($reference) === '' || mb_strlen(trim($reference)) < 6
                 || mb_strlen($reference) > 160
                 || ($payment->method === 'cash' && $kind !== 'cash_shift')
@@ -194,6 +195,7 @@ final class FolioSettlementService
             // room charges or VAT. Validate existing evidence before allocating.
             app(\App\Services\Finance\TaxAwareDispositionGuard::class)->assertIntact($folio);
             $payment = $this->payment($hotel, $folio, $paymentId);
+            abort_if($payment->method === 'paymongo', 409, 'Gateway deposit allocation requires the dedicated receivables journal workflow.');
             $verified = DB::table('folio_settlement_verifications')
                 ->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)
                 ->where('payment_record_id', $paymentId)->where('status', 'verified')->exists();

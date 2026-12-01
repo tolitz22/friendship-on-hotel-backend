@@ -29,6 +29,11 @@ final class FinancialBusinessDayCloseService
             $blockers['payment_evidence'] = 'Review pending payment evidence before closing this date.';
         }
 
+        if (Schema::hasTable('online_booking_live_receipts') && DB::table('online_booking_live_receipts')
+            ->where('hotel_id', $hotelId)->where('status', 'verified')->exists()) {
+            $blockers['gateway_receipts'] = 'Reconcile unapplied live gateway receipts before closing the financial day.';
+        }
+
         return $blockers;
     }
 

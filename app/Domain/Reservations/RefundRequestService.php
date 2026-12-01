@@ -46,6 +46,7 @@ final class RefundRequestService
             $payment = DB::table('folio_payment_records')->where('hotel_id', $hotel->id)
                 ->where('folio_id', $folio->id)->where('id', $input['paymentRecordId'])->first();
             abort_unless($payment !== null, 404);
+            abort_if($payment->method === 'paymongo', 409, 'Gateway refunds require dedicated provider and financial review.');
             if ($payment->status !== 'staff_confirmed') {
                 throw new HttpException(409, 'Only staff-confirmed payments may be considered for refund review.');
             }
