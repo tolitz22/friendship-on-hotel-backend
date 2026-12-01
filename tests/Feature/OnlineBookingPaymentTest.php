@@ -226,3 +226,62 @@ it('imports live payout refund and dispute evidence once, without altering money
     expect(DB::table('folio_payment_records')->count())->toBe(0);
     expect(DB::table('financial_posting_journals')->count())->toBe(0);
 });
+
+it('posts partial and full expired-hold refund deductions once without a booking or cash entry', function (): void {
+    [$hotel,$hold,$secret]=sandboxPaymentFixture();
+    $key='sk_live_refundfixture';
+    $date=now($hotel->timezone?:'Asia/Manila')->toDateString();
+    config(['online_payments.live_retrieval_enabled'=>true,'online_payments.live_exception_import_enabled'=>true,
+        'online_payments.live_refund_posting_enabled'=>false,'online_payments.live_merchant_map'=>$hotel->id.':merchant_fixture',
+        'online_payments.live_credentials'=>json_encode([(string)$hotel->id=>['merchantId'=>'merchant_fixture',
+            'secretKey'=>$key,'returnUrl'=>'https://example.test/return','methods'=>['gcash'],'payoutOrganizationId'=>'org_fixture']])]);
+    DB::table('financial_business_clocks')->insert(['hotel_id'=>$hotel->id,'business_date'=>$date,'status'=>'open']);
+    DB::table('financial_accounting_periods')->insert(['hotel_id'=>$hotel->id,'starts_on'=>$date,'ends_on'=>$date,'status'=>'open']);
+    DB::table('online_booking_holds')->where('id',$hold)->update(['status'=>'expired','expires_at'=>now()->subMinute()]);
+    DB::table('online_booking_live_receipts')->insert(['hold_id'=>$hold,'hotel_id'=>$hotel->id,'merchant_id'=>'merchant_fixture',
+        'provider_session_id'=>'cs_refundfixture','provider_payment_id'=>'pay_refundfixture','mode'=>'live','currency'=>'PHP',
+        'gross_minor'=>140000,'fee_minor'=>3500,'net_minor'=>136500,'provider_paid_at'=>now(),
+        'verified_at'=>now(),'evidence_sha256'=>str_repeat('c',64),'status'=>'verified']);
+    $provider=['data'=>['id'=>'po_refundfixture','type'=>'payout','attributes'=>['organization'=>['id'=>'org_fixture'],'currency'=>'PHP','status'=>'deposited']]];
+    $attrs=['payment_id'=>'pay_refundfixture','organization_id'=>'org_fixture','payout_id'=>'po_refundfixture','livemode'=>true,'currency'=>'PHP','transaction_at'=>now()->timestamp,'fee'=>0];
+    $transactions=['pagination'=>['next_cursor'=>null],'data'=>[
+        ['id'=>'ref_partialfixture','type'=>'refund','attributes'=>[...$attrs,'balance_transaction_id'=>'bal_partial','amount'=>50000,'net_amount'=>50000]],
+        ['id'=>'ref_finalfixture','type'=>'refund','attributes'=>[...$attrs,'balance_transaction_id'=>'bal_final','amount'=>90000,'net_amount'=>90000]],
+    ]];
+    Http::preventStrayRequests();
+    Http::fake(['https://api.paymongo.com/v1/payouts/po_refundfixture'=>Http::response($provider),
+        'https://api.paymongo.com/v1/payouts/po_refundfixture/transactions*'=>Http::response($transactions)]);
+    $path='/api/v1/hotels/'.$hotel->id.'/online-booking-live-exceptions';
+    $this->postJson($path.'/import',['payoutId'=>'po_refundfixture'])->assertOk()->assertJsonPath('data.imported',2);
+    $partial=DB::table('live_gateway_exceptions')->where('provider_resource_id','ref_partialfixture')->value('id');
+    $final=DB::table('live_gateway_exceptions')->where('provider_resource_id','ref_finalfixture')->value('id');
+    $payload=['note'=>'Verified accounting of synthetic refund deduction','accountingReviewed'=>true];
+    $this->postJson($path.'/'.$partial.'/post-refund',$payload)->assertConflict();
+    config(['online_payments.live_refund_posting_enabled'=>true]);
+    $reviewer=User::create(['name'=>'Refund posting reviewer','email'=>uniqid().'@example.test','password'=>'TestPassword123!']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$reviewer->id,'role'=>'admin','is_active'=>true]);
+    Sanctum::actingAs($reviewer,['hotel:read','hotel:write']);
+    foreach([$partial,$final] as $id)$this->postJson($path.'/'.$id.'/review',['note'=>'Reviewed synthetic provider deduction','evidenceReviewed'=>true])->assertOk();
+    $this->postJson($path.'/'.$partial.'/post-refund',[...$payload,'accountingReviewed'=>false])->assertUnprocessable();
+    $first=$this->postJson($path.'/'.$partial.'/post-refund',$payload)->assertOk()->assertJsonPath('data.status','posted')->json('data.refundJournalId');
+    $this->postJson($path.'/'.$partial.'/post-refund',$payload)->assertOk()->assertJsonPath('data.refundJournalId',$first);
+    expect(DB::table('financial_posting_journals')->count())->toBe(2);
+    expect(DB::table('online_booking_live_receipts')->where('hold_id',$hold)->value('status'))->toBe('unapplied_posted');
+    $close=app(\App\Services\Finance\FinancialBusinessDayCloseService::class);
+    expect(array_key_exists('gateway_receipts',$close->pendingReviewBlockers((int)$hotel->id)))->toBeTrue();
+    $this->postJson($path.'/'.$final.'/post-refund',$payload)->assertOk()->assertJsonPath('data.ledgerPosted',true);
+    expect(DB::table('financial_posting_journals')->count())->toBe(3);
+    expect(DB::table('online_booking_live_receipts')->where('hold_id',$hold)->value('status'))->toBe('refunded');
+    expect(array_key_exists('gateway_receipts',$close->pendingReviewBlockers((int)$hotel->id)))->toBeFalse();
+    expect(array_key_exists('gateway_exceptions',$close->pendingReviewBlockers((int)$hotel->id)))->toBeFalse();
+    $payouts='/api/v1/hotels/'.$hotel->id.'/online-booking-live-payouts';
+    $this->getJson($payouts)->assertOk()->assertJsonPath('data.metrics.refundDeductionMinor',140000)
+        ->assertJsonPath('data.metrics.ledgerClearingMinor',-3500)->assertJsonPath('data.metrics.reconciled',true);
+    expect(DB::table('financial_posting_lines')->where('account_code','cashier_cash')->exists())->toBeFalse();
+    expect(DB::table('reservation_records')->count())->toBe(0);
+    expect(DB::table('folio_payment_records')->count())->toBe(0);
+    expect(DB::table('online_booking_holds')->where('id',$hold)->value('status'))->toBe('expired');
+    DB::table('financial_posting_lines')->where('journal_id',$first)->where('account_code','gateway_clearing')->update(['credit_minor'=>49999]);
+    $this->getJson($payouts)->assertOk()->assertJsonPath('data.metrics.reconciled',false);
+    $this->postJson($path.'/'.$partial.'/post-refund',$payload)->assertConflict();
+});
