@@ -138,7 +138,7 @@ final class LiveRefundRequestService {
         return false;
     }
     public function index(Hotel $h):array {
-        return ['hotelId'=>(string)$h->id,'enabled'=>$this->enabled() && OnlinePaymentReleaseReadiness::authorized($h,'refund'),'requests'=>DB::table('live_refund_submissions')->where('hotel_id',$h->id)
+        return ['hotelId'=>(string)$h->id,'enabled'=>$this->enabled() && OnlinePaymentReleaseReadiness::authorized($h,'refund'),'verificationEnabled'=>(bool)config('online_payments.live_retrieval_enabled',false),'requests'=>DB::table('live_refund_submissions')->where('hotel_id',$h->id)
             ->orderByDesc('created_at')->limit(100)->get()->map(fn($r)=>$this->present($r))->all()];
     }
     private function present(object $r):array {
