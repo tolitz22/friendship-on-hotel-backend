@@ -7,9 +7,9 @@ The SQLite suite covers journal, folio settlement, night assessment, cashier, ex
 | Check | Expected | Actual | Difference | Status |
 |---|---:|---:|---:|---|
 | Journal debits and credits, 13 journals | 478,700 each | 478,700 each | 0 | PASS |
-| Cash receipts, seven distinct payments | 1,685,000 retained | 1,685,000 retained | 0 | PASS |
+| Cash receipts, eight distinct payments | 1,797,000 retained | 1,797,000 retained | 0 | PASS |
 | Counted cash minus expected cash, seven reconciled drawers | −1,300 documented variance | −1,300 | 0 | PASS |
-| Recovered installment, booking 4, shift 6, receipt 4, payment 7 | 1 receipt for 23,000 | 1 receipt for 23,000 | 0 | PASS |
+| Recovered installment, booking 5, shift 6, receipt 5, payment 8 | 1 receipt for 23,000 | 1 receipt for 23,000 | 0 | PASS |
 | Supplier and employee ledger liabilities | 12,000 and 5,000 | 12,000 and 5,000 | 0 | PASS |
 
 ## Evidence recorded 2026-12-01

@@ -3,7 +3,7 @@
 - Run ID: `QA-20261130-01`
 - Started: 2026-11-30 (Asia/Singapore)
 - Master specification: `FRIENDSHIP-ON-HOTEL-PMS-GO-LIVE-QA.md`
-- Current phase: QA-00 through QA-02 in progress, with early QA-15 and QA-16 evidence
+- Current phase: QA-17 passed for supported local workflows. Browser acceptance, broader financial integrity and performance gates remain active.
 - Backend candidate at start: `6c8a6ef95b8718a186e941014ed9a7f89ef560a7`
 - Frontend candidate at start: `2dc8285` (full SHA recorded before release decision)
 - Verified frontend baseline commit on local main: `0f190067d30e2db40c321130f7a7f9e66a2d312d`
@@ -73,6 +73,7 @@
 | Browser workspace readiness | PASS for live rendering on the production build. 30 idle navigations and ten timed navigations overlapped with a paced 20-hotel workload. The loaded spot sample ran 493–1,595 ms; one idle Daily Closing sample took 3.085 s. [Performance evidence](QA-LOCAL-PERFORMANCE.md) |
 | Background push worker during mixed traffic | PASS for internal processing with a synthetic provider. 406 unique deliveries took 407 encrypted attempts, including one 429 retry. All 640 foreground requests completed at 204 ms p95 with no 5xx or drawer discrepancies. [Performance evidence](QA-LOCAL-PERFORMANCE.md) |
 | In-scenario seven-day HTTP restart | PASS, 534 assertions on PostgreSQL and MySQL. A genuine loopback disconnect and PHP restart preserved the original receipt through token expiry, sign-in, retry and both remaining closes. Independent SQL and the finance diagnostic agreed after the test exited on each engine. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) [Financial reconciliation](QA-FINANCIAL-INTEGRITY.md) |
+| Complete supported seven-day scenario | PASS, 560 assertions on SQLite and 563 per native engine. Added individual arrival and departure, a day-three transfer and exactly one additional receipt. Independent post-run SQL matched 1,797,000 centavos across eight unique receipts, seven drawer reconciliations and 13 balanced journals on both engines. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) |
 
 ## Isolation and safety
 
