@@ -157,6 +157,10 @@ final class GatewayDepositApplicationService
             try {
                 $receipt=$this->verifiedConvertedReceipt($hotel,$folio,$payment);
                 $this->allocated($hotel,$folio,$payment,$receipt);
+                if (DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)
+                    ->where('provider_payment_id',$receipt->provider_payment_id)->exists()) {
+                    $issues[]='gateway_refund_or_dispute_unreconciled';
+                }
             } catch (HttpExceptionInterface|ValidationException|InvalidArgumentException) {
                 $issues[]='gateway_receipt_or_application_mismatch';
             }
