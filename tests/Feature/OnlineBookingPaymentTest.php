@@ -181,3 +181,48 @@ it('retrieves only pinned live merchant evidence, without posting or reviving a 
     $this->postJson($public.'/'.$id.'/status',['checkoutSecret'=>$secret])->assertOk()->assertJsonPath('data.checkoutUrl',null)
         ->assertJsonMissingPath('data.providerPaymentId');
 });
+
+it('imports live payout refund and dispute evidence once, without altering money or inventory', function (): void {
+    [$hotel,$id,$secret]=sandboxPaymentFixture();
+    $key='sk_live_fixture_only';
+    config(['online_payments.live_retrieval_enabled'=>true,'online_payments.live_exception_import_enabled'=>false,
+        'online_payments.live_merchant_map'=>$hotel->id.':merchant_fixture',
+        'online_payments.live_credentials'=>json_encode([(string)$hotel->id=>['merchantId'=>'merchant_fixture',
+            'secretKey'=>$key,'returnUrl'=>'https://example.test/return','methods'=>['gcash'],'payoutOrganizationId'=>'org_fixture']])]);
+    DB::table('online_booking_holds')->where('id',$id)->update(['status'=>'expired','expires_at'=>now()->subMinute()]);
+    DB::table('online_booking_live_receipts')->insert(['hold_id'=>$id,'hotel_id'=>$hotel->id,'merchant_id'=>'merchant_fixture',
+        'provider_session_id'=>'cs_exceptionfixture','provider_payment_id'=>'pay_exceptionfixture','mode'=>'live','currency'=>'PHP',
+        'gross_minor'=>140000,'fee_minor'=>3500,'net_minor'=>136500,'provider_paid_at'=>now()->subMinutes(2),
+        'verified_at'=>now(),'evidence_sha256'=>str_repeat('a',64),'status'=>'verified']);
+    $provider=['data'=>['id'=>'po_exception','type'=>'payout','attributes'=>['organization'=>['id'=>'org_fixture'],'currency'=>'PHP']]];
+    $attrs=['payment_id'=>'pay_exceptionfixture','organization_id'=>'org_fixture','payout_id'=>'po_exception','livemode'=>true,'currency'=>'PHP','transaction_at'=>now()->timestamp];
+    $tx=['pagination'=>['next_cursor'=>null],'data'=>[
+        ['id'=>'ref_exception','type'=>'refund','attributes'=>[...$attrs,'balance_transaction_id'=>'bal_ref','amount'=>50000,'net_amount'=>50000]],
+        ['id'=>'dp_exception','type'=>'dispute','attributes'=>[...$attrs,'balance_transaction_id'=>'bal_dp','amount'=>10000,'dispute_fee'=>2000,'net_amount'=>12000]],
+    ]];
+    Http::preventStrayRequests();
+    Http::fake(['https://api.paymongo.com/v1/payouts/po_exception'=>Http::response($provider),
+        'https://api.paymongo.com/v1/payouts/po_exception/transactions*'=>Http::response($tx)]);
+    $path='/api/v1/hotels/'.$hotel->id.'/online-booking-live-exceptions';
+    $this->postJson($path.'/import',['payoutId'=>'po_exception'])->assertConflict();
+    Http::assertNothingSent();
+    config(['online_payments.live_exception_import_enabled'=>true]);
+    $this->postJson($path.'/import',['payoutId'=>'po_exception'])->assertOk()->assertJsonPath('data.imported',2)->assertJsonPath('data.ledgerPosted',false);
+    $this->postJson($path.'/import',['payoutId'=>'po_exception'])->assertOk()->assertJsonPath('data.replayed',2)->assertJsonPath('data.imported',0);
+    $this->getJson($path)->assertOk()->assertJsonCount(2,'data.exceptions')->assertJsonCount(1,'data.unappliedReceipts');
+    $exception=DB::table('live_gateway_exceptions')->where('kind','refund')->first();
+    $this->postJson($path.'/'.$exception->id.'/review',['note'=>'Reviewed the provider deduction','evidenceReviewed'=>true])->assertForbidden();
+    $reviewer=User::create(['name'=>'Exception reviewer','email'=>uniqid().'@example.test','password'=>'TestPassword123!']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$reviewer->id,'role'=>'admin','is_active'=>true]);
+    Sanctum::actingAs($reviewer,['hotel:read','hotel:write']);
+    $this->postJson($path.'/'.$exception->id.'/review',['note'=>'Reviewed the provider deduction','evidenceReviewed'=>false])->assertUnprocessable();
+    $this->postJson($path.'/'.$exception->id.'/review',['note'=>'Reviewed the provider deduction','evidenceReviewed'=>true])->assertOk()
+        ->assertJsonPath('data.status','reviewed')->assertJsonPath('data.requiresFinancialReconciliation',true);
+    expect(fn()=>\App\Services\Finance\LiveGatewayExceptionService::assertReceiptClear($hotel,'pay_exceptionfixture'))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect(DB::table('live_gateway_exceptions')->count())->toBe(2);
+    expect(DB::table('online_booking_holds')->where('id',$id)->value('status'))->toBe('expired');
+    expect(DB::table('reservation_records')->count())->toBe(0);
+    expect(DB::table('folio_payment_records')->count())->toBe(0);
+    expect(DB::table('financial_posting_journals')->count())->toBe(0);
+});
