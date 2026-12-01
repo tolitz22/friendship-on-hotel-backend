@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Models\Hotel;
+use App\Support\HousekeepingAssignees;
 use Illuminate\Support\Facades\DB;
 
 final class HousekeepingNotifications
@@ -87,7 +88,8 @@ final class HousekeepingNotifications
             $join->on('t.id','=','e.task_id')->on('t.hotel_id','=','e.hotel_id');
         })->join('rooms as r',function ($join): void {
             $join->on('r.id','=','t.room_id')->on('r.hotel_id','=','t.hotel_id');
-        })->where('e.hotel_id',$hotel->id)->where('t.assigned_user_id',$userId)
+        })->where('e.hotel_id',$hotel->id);
+        $events = HousekeepingAssignees::whereAssigned($events, $userId)
             ->whereIn('t.status',['todo','in_progress'])->where('e.created_at','>=',now()->subDay())
             ->whereIn('e.action',['created','updated'])->select('e.id','e.task_id','e.before_state','e.after_state','e.created_at','r.number as room_number')
             ->orderByDesc('e.id')->lazy(200);
@@ -95,16 +97,19 @@ final class HousekeepingNotifications
         foreach ($events as $event) {
             $before=json_decode($event->before_state??'null',true);
             $after=json_decode($event->after_state,true);
-            $from=$before['assignedUserId']??null;$to=$after['assignedUserId']??null;
-            if ($from===$to||isset($seen[$event->task_id])) continue;
+            $from = $before['assignedUserIds'] ?? array_filter([$before['assignedUserId'] ?? null]);
+            $to = $after['assignedUserIds'] ?? array_filter([$after['assignedUserId'] ?? null]);
+            $wasAssigned = in_array((string) $userId, array_map('strval', $from), true);
+            $isAssigned = in_array((string) $userId, array_map('strval', $to), true);
+            if ($wasAssigned === $isAssigned || isset($seen[$event->task_id])) continue;
             $seen[$event->task_id]=true;
-            if ((string)$to!==(string)$userId) continue;
+            if (!$isAssigned) continue;
             if ($limit!==null && ++$count>$limit) {$hasMore=true;break;}
             $items[]=['id'=>'hk_assigned:'.$event->id,'kind'=>'hk_assigned','date'=>\Illuminate\Support\Carbon::parse($event->created_at)->setTimezone($hotel->timezone ?: 'Asia/Manila')->toDateString(),
                 'reference'=>'Room '.$event->room_number,'target'=>'housekeeping','taskId'=>(string)$event->task_id];
         }
         foreach (['hk_arrival_urgent','hk_overdue'] as $kind) {
-            $query=$this->managerQuery($hotel,$kind)->where('t.assigned_user_id',$userId);
+            $query=HousekeepingAssignees::whereAssigned($this->managerQuery($hotel,$kind), $userId);
             if ($limit!==null) $query->limit($limit+1);
             $rows=$query->get();
             $hasMore=$hasMore||($limit!==null&&$rows->count()>$limit);

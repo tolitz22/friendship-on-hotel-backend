@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Models\Hotel;
+use App\Support\HousekeepingAssignees;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
@@ -30,8 +31,8 @@ final class HousekeepingHandoffController
                 $join->on('room.id', '=', 'task.room_id')
                     ->on('room.hotel_id', '=', 'task.hotel_id');
             })
-            ->where('task.hotel_id', $hotel->id)
-            ->where('task.assigned_user_id', $staff->id)
+            ->where('task.hotel_id', $hotel->id);
+        $tasks = HousekeepingAssignees::whereAssigned($tasks, $staff->id, 'task')
             ->whereIn('task.status', ['todo', 'in_progress'])
             ->orderByDesc('task.updated_at')->limit(20)
             ->get(['task.id', 'task.status', 'task.type', 'task.due_at',

@@ -49,6 +49,8 @@ final class HousekeepingRoomBoardController
         $checkoutTasks = DB::table('housekeeping_tasks')->where('hotel_id', $hotel->id)
             ->whereIn('id', $latestCheckoutIds)->get(['id', 'room_id', 'type', 'status', 'assigned_user_id'])
             ->keyBy('room_id');
+        $myExtraTasks = DB::table('housekeeping_additional_assignees')->where('hotel_id', $hotel->id)->where('user_id', $user->id)->pluck('task_id')->map(fn ($id) => (string) $id)->flip();
+        $isMine = fn ($task) => (string) $task->assigned_user_id === (string) $user->id || $myExtraTasks->has((string) $task->id);
         $rows = [];
         foreach ($rooms as $room) {
             $id = (string) $room->id;
@@ -69,7 +71,7 @@ final class HousekeepingRoomBoardController
                 $checkout?->status === 'done' || $status['cleaning'] === 'awaiting_inspection' => 'inspection_due',
                 default => 'unverified',
             };
-            $task = $tasks->first(fn ($task) => (string) $task->assigned_user_id === (string) $user->id)
+            $task = $tasks->first($isMine)
                 ?? $tasks->first();
             if ($task === null && $stage === 'inspection_due' && $checkout?->status === 'done') $task = $checkout;
             $rows[] = [
@@ -82,7 +84,7 @@ final class HousekeepingRoomBoardController
                 'task' => $task === null ? null : [
                     'id' => (string) $task->id, 'type' => $task->type, 'status' => $task->status,
                     'assignment' => $task->assigned_user_id === null ? 'unassigned'
-                        : ((string) $task->assigned_user_id === (string) $user->id ? 'mine' : 'other'),
+                        : ($isMine($task) ? 'mine' : 'other'),
                 ],
             ];
         }

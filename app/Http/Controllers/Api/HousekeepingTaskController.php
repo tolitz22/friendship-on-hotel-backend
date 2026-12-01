@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Models\Hotel;
 use App\Support\TaskStaffAccess;
+use App\Support\HousekeepingAssignees;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -76,6 +77,7 @@ final class HousekeepingTaskController
 
     private function present(object $row): array
     {
+        $team = $row->assigned_team ?? [];
         return [
             'id' => (string) $row->id,
             'hotelId' => (string) $row->hotel_id,
@@ -83,7 +85,9 @@ final class HousekeepingTaskController
             'roomNumber' => $row->room_number,
             'roomType' => $row->room_type_name ?? null,
             'floor' => isset($row->floor_number) ? (int) $row->floor_number : null,
-            'assignedName' => $row->assigned_name ?? null,
+            'assignedName' => $team !== [] ? implode(', ', array_column($team, 'name')) : ($row->assigned_name ?? null),
+            'assignedStaff' => $team,
+            'assignedUserIds' => array_column($team, 'id'),
             'type' => $row->type,
             'status' => $row->status,
             'assignedTo' => $row->assigned_to,
@@ -103,6 +107,7 @@ final class HousekeepingTaskController
             'status' => $row->status,
             'assignedTo' => $row->assigned_to,
             'assignedUserId' => $row->assigned_user_id===null?null:(string)$row->assigned_user_id,
+            'assignedUserIds' => HousekeepingAssignees::ids($row),
             'dueAt' => $row->due_at,
             'checkedItems' => array_values(array_map(fn ($item) => $item['key'], array_filter($this->checklist($row), fn ($item) => $item['checkedAt'] !== null))),
         ];
@@ -132,7 +137,7 @@ final class HousekeepingTaskController
         $start = $localNow->copy()->startOfDay()->setTimezone(config('app.timezone'))->toDateTimeString();
         $end = $localNow->copy()->addDay()->startOfDay()->setTimezone(config('app.timezone'))->toDateTimeString();
         $dueNow = $localNow->toDateTimeString(); // task due_at is a hotel-local wall time
-        $mine = $this->scoped($hotel)->where('t.assigned_user_id', $staff->id);
+        $mine = HousekeepingAssignees::whereAssigned($this->scoped($hotel), $staff->id);
         $active = (clone $mine)->whereIn('t.status', ['todo', 'in_progress']);
         $arrivals = DB::table('reservation_records')->where('hotel_id', $hotel->id)
             ->where('lifecycle_state', 'confirmed')->where('check_in', $today)
@@ -147,6 +152,7 @@ final class HousekeepingTaskController
             ->orderByRaw('CASE WHEN t.due_at IS NULL THEN 1 ELSE 0 END')
             ->orderBy('t.due_at')->orderBy('t.id')->limit(12)->get();
 
+        HousekeepingAssignees::attach($hotel, $rows);
         $todo = (clone $mine)->where('t.status', 'todo')->count();
         $inProgress = (clone $mine)->where('t.status', 'in_progress')->count();
 
@@ -232,11 +238,11 @@ final class HousekeepingTaskController
             'todo'=>0,'inProgress'=>0,'overdue'=>0,'completed'=>0,'checkoutCompleted'=>0,'stayoverCompleted'=>0,
             'cleaningSamples'=>0,'cleaningMinutes'=>0];
         $active = $this->scoped($hotel)->whereIn('t.status',['todo','in_progress']);
-        $work = (clone $active)->select('t.assigned_user_id')
+        $work = (clone $active)->joinSub(HousekeepingAssignees::roster($hotel), 'roster', 'roster.task_id', '=', 't.id')->select('roster.user_id as assigned_user_id')
             ->selectRaw("SUM(CASE WHEN t.status = 'todo' THEN 1 ELSE 0 END) as todo")
             ->selectRaw("SUM(CASE WHEN t.status = 'in_progress' THEN 1 ELSE 0 END) as progress")
             ->selectRaw("SUM(CASE WHEN t.due_at < ? THEN 1 ELSE 0 END) as overdue",[$dueNow])
-            ->groupBy('t.assigned_user_id')->get();
+            ->groupBy('roster.user_id')->get();
         foreach ($work as $row) {
             $key = $row->assigned_user_id ?? 'unknown';
             $staff[$key] = $staffRow($row->assigned_user_id);
@@ -302,8 +308,8 @@ final class HousekeepingTaskController
         $sum = static fn (string $key) => array_sum(array_column($daily,$key));
         $average = static fn ($minutes,$samples) => $samples > 0 ? round($minutes/$samples,1) : null;
         $summary = [
-            'todo'=>array_sum(array_column($staff,'todo')),'inProgress'=>array_sum(array_column($staff,'inProgress')),
-            'overdue'=>array_sum(array_column($staff,'overdue')),
+            'todo'=>(clone $active)->where('t.status', 'todo')->count(),'inProgress'=>(clone $active)->where('t.status', 'in_progress')->count(),
+            'overdue'=>(clone $active)->where('t.due_at', '<', $dueNow)->count(),
             'unassigned'=>(clone $active)->whereNull('t.assigned_user_id')->count(),
             'pendingInspection'=>$this->pendingInspection($this->scoped($hotel))->count(),
             'checkoutCompleted'=>$sum('checkoutCompleted'),'stayoverCompleted'=>$sum('stayoverCompleted'),
@@ -330,12 +336,13 @@ final class HousekeepingTaskController
 
     public function workload(Hotel $hotel): JsonResponse
     {
-        $rows = DB::table('housekeeping_tasks')->where('hotel_id', $hotel->id)
-            ->whereIn('status', ['todo', 'in_progress'])->whereNotNull('assigned_user_id')
-            ->select('assigned_user_id')
+        $rows = DB::table('housekeeping_tasks as t')->where('t.hotel_id', $hotel->id)
+            ->joinSub(HousekeepingAssignees::roster($hotel), 'roster', 'roster.task_id', '=', 't.id')
+            ->whereIn('t.status', ['todo', 'in_progress'])->whereNotNull('roster.user_id')
+            ->select('roster.user_id as assigned_user_id')
             ->selectRaw("SUM(CASE WHEN status = 'todo' THEN 1 ELSE 0 END) as todo")
             ->selectRaw("SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) as in_progress")
-            ->groupBy('assigned_user_id')->get();
+            ->groupBy('roster.user_id')->get();
         return response()->json(['data' => $rows->map(fn (object $row): array => [
             'userId' => (string) $row->assigned_user_id,
             'todo' => (int) $row->todo, 'inProgress' => (int) $row->in_progress,
@@ -369,9 +376,9 @@ final class HousekeepingTaskController
         if (isset($input['status'])) $query->where('t.status',$input['status']);
         if (isset($input['type'])) $query->where('t.type',$input['type']);
         if ($request->boolean('mine')) {
-            $query->where('t.assigned_user_id', $request->user()->id);
+            HousekeepingAssignees::whereAssigned($query, $request->user()->id);
         }
-        if (isset($input['assignee'])) $query->where('t.assigned_user_id', $input['assignee']);
+        if (isset($input['assignee'])) HousekeepingAssignees::whereAssigned($query, $input['assignee']);
         $localNow = now($hotel->timezone ?: 'Asia/Manila');
         $dueNow = $localNow->toDateTimeString();
         $arrivals = DB::table('reservation_records')->where('hotel_id', $hotel->id)
@@ -398,6 +405,7 @@ final class HousekeepingTaskController
                 foreach (['r.number', 'rt.name', 't.type', 't.status', 't.assigned_to', 'staff.name'] as $column) {
                     $search->orWhereRaw("LOWER($column) LIKE ? ESCAPE '!'", [$term]);
                 }
+                $search->orWhereExists(fn (Builder $extra) => $extra->selectRaw('1')->from('housekeeping_additional_assignees as ha')->join('users as extra_staff', 'extra_staff.id', '=', 'ha.user_id')->whereColumn('ha.task_id', 't.id')->whereColumn('ha.hotel_id', 't.hotel_id')->whereRaw("LOWER(extra_staff.name) LIKE ? ESCAPE '!'", [$term]));
                 foreach (['t.type', 't.status'] as $column) {
                     $search->orWhereRaw("REPLACE($column, '_', ' ') LIKE ? ESCAPE '!'", [$term]);
                 }
@@ -407,8 +415,8 @@ final class HousekeepingTaskController
             });
         }
         $scope = $this->scoped($hotel);
-        if ($request->boolean('mine')) $scope->where('t.assigned_user_id', $request->user()->id);
-        if (isset($input['assignee'])) $scope->where('t.assigned_user_id', $input['assignee']);
+        if ($request->boolean('mine')) HousekeepingAssignees::whereAssigned($scope, $request->user()->id);
+        if (isset($input['assignee'])) HousekeepingAssignees::whereAssigned($scope, $input['assignee']);
         $pastDueCount = (clone $scope)->where('t.status', '!=', 'done')->where('t.due_at', '<', $dueNow)->count();
         $pendingInspectionCount = $this->pendingInspection(clone $scope)->count();
         if (($input['sort'] ?? null) === 'priority') {
@@ -436,11 +444,12 @@ final class HousekeepingTaskController
                 ],
                 'floors' => DB::table('rooms')->where('hotel_id', $hotel->id)->whereNotNull('floor_number')
                     ->distinct()->orderBy('floor_number')->pluck('floor_number')->map(fn ($floor) => (int) $floor),
-                'assignees' => (clone $team)->join('users as staff', 'staff.id', '=', 't.assigned_user_id')
+                'assignees' => DB::query()->fromSub(HousekeepingAssignees::roster($hotel), 'roster')->join('users as staff', 'staff.id', '=', 'roster.user_id')
                     ->select('staff.id', 'staff.name')->distinct()->orderBy('staff.name')->orderBy('staff.id')
                     ->get()->map(fn (object $staff) => ['id' => (string) $staff->id, 'name' => $staff->name]),
             ];
         }
+        HousekeepingAssignees::attach($hotel, $page->getCollection());
         $pendingIds = $this->pendingInspection($this->scoped($hotel))
             ->whereIn('t.id', $page->getCollection()->pluck('id')->all())->pluck('t.id')->map(fn ($id) => (string) $id)->all();
         return response()->json([
@@ -463,6 +472,7 @@ final class HousekeepingTaskController
     {
         $row=$this->withTaskDetails($this->scoped($hotel))->where('t.id',$task)->first();
         abort_if($row===null,404);
+        HousekeepingAssignees::attach($hotel, [$row]);
         $pending = $row->type === 'checkout_clean' && $row->status === 'done'
             && $this->pendingInspection($this->scoped($hotel))->where('t.id', $task)->exists();
         return response()->json(['data'=>[...$this->present($row), 'pendingInspection' => $pending]]);
@@ -475,6 +485,8 @@ final class HousekeepingTaskController
             'type'=>['required',Rule::in(self::TYPES)],
             'assignedTo'=>['sometimes','nullable','string','max:120'],
             'assignedUserId'=>['sometimes','nullable','integer','min:1'],
+            'assignedUserIds'=>['sometimes','array','max:20'],
+            'assignedUserIds.*'=>['required','integer','min:1','distinct'],
             'dueAt'=>['sometimes','nullable','date_format:Y-m-d H:i:s'],
             'note'=>['sometimes','nullable','string','max:2000'],
             'roomQuickRequest'=>['sometimes','boolean'],
@@ -482,8 +494,8 @@ final class HousekeepingTaskController
         if (!$hotel->rooms()->whereKey($data['roomId'])->exists()) {
             throw ValidationException::withMessages(['roomId'=>['Select a room belonging to this hotel.']]);
         }
-        TaskStaffAccess::verifyAssignee($hotel,isset($data['assignedUserId'])?(int)$data['assignedUserId']:null,'housekeeping');
-        $id=DB::transaction(function () use ($hotel,$request,$data): int {
+        $ids = HousekeepingAssignees::normalize($hotel, $data);
+        $id=DB::transaction(function () use ($hotel,$request,$data,$ids): int {
             app(\App\Domain\Reservations\ReadinessWriteGuard::class)->lockHotel($hotel);
             if (!empty($data['roomQuickRequest'])) {
                 $occupied = DB::table('reservation_records')->where('hotel_id', $hotel->id)
@@ -500,15 +512,18 @@ final class HousekeepingTaskController
             $id=DB::table('housekeeping_tasks')->insertGetId([
                 'hotel_id'=>$hotel->id, 'room_id'=>$data['roomId'], 'type'=>$data['type'],
                 'status'=>'todo', 'assigned_to'=>$data['assignedTo']??null,
-                'assigned_user_id'=>$data['assignedUserId']??null,
+                'assigned_user_id'=>$ids[0]??null,
                 'due_at'=>$data['dueAt']??null, 'revision'=>1,
                 'created_by'=>$request->user()->id, 'created_at'=>now(), 'updated_at'=>now(),
             ]);
+            HousekeepingAssignees::sync($hotel, $id, $ids);
             $row=DB::table('housekeeping_tasks')->where('id',$id)->first();
             $this->event($hotel,$id,(int)$request->user()->id,'created',null,$this->state($row),$data['note']??null);
             return $id;
         });
-        return response()->json(['data'=>$this->present($this->scoped($hotel)->where('t.id',$id)->first())],201);
+        $row = $this->scoped($hotel)->where('t.id',$id)->first();
+        HousekeepingAssignees::attach($hotel, [$row]);
+        return response()->json(['data'=>$this->present($row)],201);
     }
 
     /** Claim only genuinely unassigned, not-started tasks. Never take another employee's work. */
@@ -544,6 +559,8 @@ final class HousekeepingTaskController
             'status'=>['sometimes',Rule::in(self::STATUSES)],
             'assignedTo'=>['sometimes','nullable','string','max:120'],
             'assignedUserId'=>['sometimes','nullable','integer','min:1'],
+            'assignedUserIds'=>['sometimes','array','max:20'],
+            'assignedUserIds.*'=>['required','integer','min:1','distinct'],
             'dueAt'=>['sometimes','nullable','date_format:Y-m-d H:i:s'],
             'note'=>['sometimes','nullable','string','max:2000'],
         ]);
@@ -554,14 +571,15 @@ final class HousekeepingTaskController
             abort_if($row===null,404);
             if (!TaskStaffAccess::canOperateHousekeeping($request,$hotel)) abort(403);
             if (!TaskStaffAccess::isAdmin($request,$hotel)
-                && (array_key_exists('assignedTo',$data)||array_key_exists('assignedUserId',$data)||array_key_exists('dueAt',$data))) abort(403);
-            if (array_key_exists('assignedUserId',$data)) TaskStaffAccess::verifyAssignee($hotel,$data['assignedUserId']===null?null:(int)$data['assignedUserId'],'housekeeping');
+                && (array_key_exists('assignedTo',$data)||array_key_exists('assignedUserId',$data)||array_key_exists('assignedUserIds',$data)||array_key_exists('dueAt',$data))) abort(403);
+            $ids = array_key_exists('assignedUserId',$data) || array_key_exists('assignedUserIds',$data) ? HousekeepingAssignees::normalize($hotel, $data) : null;
             if ((int)$row->revision!==(int)$data['expectedRevision']) return ['conflict'=>true];
 
             $changes=[];
-            foreach (['status'=>'status','assignedTo'=>'assigned_to','assignedUserId'=>'assigned_user_id','dueAt'=>'due_at'] as $key=>$column) {
+            foreach (['status'=>'status','assignedTo'=>'assigned_to','dueAt'=>'due_at'] as $key=>$column) {
                 if (array_key_exists($key,$data)) $changes[$column]=$data[$key];
             }
+            if ($ids !== null) $changes['assigned_user_id'] = $ids[0] ?? null;
             if (isset($changes['status']) && $changes['status']!==$row->status
                 && !in_array($changes['status'],self::TRANSITIONS[$row->status]??[],true)) {
                 throw ValidationException::withMessages(['status'=>['This housekeeping transition is not supported.']]);
@@ -601,6 +619,7 @@ final class HousekeepingTaskController
             $next=(object)array_merge((array)$row,$changes);
             $before=$this->state($row);
             $after=$this->state($next);
+            if ($ids !== null) $after['assignedUserIds'] = $ids;
             $note=isset($data['note'])?trim($data['note']):null;
             if ($before===$after && ($note===null||$note==='')) return ['conflict'=>false];
             $changes['revision']=(int)$row->revision+1;
@@ -612,6 +631,7 @@ final class HousekeepingTaskController
                 $after['completedBy']=(string)$request->user()->id;
             }
             DB::table('housekeeping_tasks')->where('id',$row->id)->update($changes);
+            if ($ids !== null) HousekeepingAssignees::sync($hotel, (int) $row->id, $ids);
             $before['revision']=(int)$row->revision;
             $after['revision']=(int)$row->revision+1;
             $this->event($hotel,(int)$row->id,(int)$request->user()->id,'updated',$before,$after,$note);

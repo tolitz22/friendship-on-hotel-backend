@@ -303,3 +303,37 @@ it('reports team workload and filters the complete task queue with staff and roo
     $this->getJson($url.'?queue=completed_today')->assertOk()->assertJsonPath('meta.total', 0);
     $this->getJson($url.'?queue=completed')->assertOk()->assertJsonPath('meta.total', 2);
 });
+
+it('assigns a single housekeeping task to several eligible staff without duplicating the task', function (): void {
+    $hotel = Hotel::create(['name' => 'Team cleaning']);
+    $room = housekeepingRoom($hotel);
+    housekeepingLogin($hotel);
+    $admin = auth()->user();
+    $first = User::create(['name' => 'First cleaner', 'email' => 'team-first@example.test', 'password' => 'test-password']);
+    $second = User::create(['name' => 'Second cleaner', 'email' => 'team-second@example.test', 'password' => 'test-password']);
+    $foreign = User::create(['name' => 'Other hotel', 'email' => 'team-foreign@example.test', 'password' => 'test-password']);
+    foreach ([$first, $second] as $staff) {
+        HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $staff->id, 'role' => 'housekeeping', 'is_active' => true]);
+    }
+    $base = '/api/v1/hotels/'.$hotel->id;
+    $url = $base.'/housekeeping-tasks';
+    $payload = ['roomId' => $room->id, 'type' => 'checkout_clean', 'assignedUserIds' => [$first->id, $second->id]];
+    $this->postJson($url, [...$payload, 'assignedUserIds' => [$first->id, $foreign->id]])->assertUnprocessable();
+    $this->postJson($url, [...$payload, 'assignedUserIds' => [$first->id, $first->id]])->assertUnprocessable();
+    $id = $this->postJson($url, $payload)->assertCreated()
+        ->assertJsonPath('data.assignedUserIds', [(string) $first->id, (string) $second->id])->json('data.id');
+    $this->getJson($url.'?assignee='.$second->id)->assertOk()->assertJsonCount(1, 'data');
+    $this->getJson($base.'/housekeeping/workload')->assertOk()->assertJsonCount(2, 'data');
+    $this->getJson($base.'/housekeeping/manager-report')->assertOk()->assertJsonPath('data.summary.todo', 1);
+    Sanctum::actingAs($second, ['hotel:read','hotel:write']);
+    $this->getJson($url.'?mine=1')->assertOk()->assertJsonCount(1, 'data');
+    $this->getJson($base.'/housekeeping/dashboard')->assertOk()->assertJsonPath('data.summary.todo', 1);
+    $this->getJson($base.'/housekeeping/my-assignments')->assertOk()->assertJsonCount(1, 'data');
+    $this->patchJson($url.'/'.$id, ['expectedRevision' => 1, 'assignedUserIds' => []])->assertForbidden();
+    Sanctum::actingAs($admin, ['hotel:read','hotel:write']);
+    $this->patchJson($url.'/'.$id, ['expectedRevision' => 1, 'assignedUserIds' => [$second->id]])
+        ->assertOk()->assertJsonPath('data.assignedUserIds', [(string) $second->id])->assertJsonPath('data.revision', 2);
+    $this->getJson($url.'/'.$id.'/history')->assertOk()->assertJsonPath('data.0.before.assignedUserIds', [(string) $first->id, (string) $second->id]);
+    $this->patchJson($url.'/'.$id, ['expectedRevision' => 2, 'assignedUserIds' => []])->assertOk()->assertJsonPath('data.assignedUserIds', []);
+    expect(DB::table('housekeeping_tasks')->count())->toBe(1);
+});
