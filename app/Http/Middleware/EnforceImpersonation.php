@@ -19,13 +19,19 @@ final class EnforceImpersonation
     public function handle(Request $request, Closure $next): Response
     {
         $token = $request->user()?->currentAccessToken();
-        $bearer = $token instanceof PersonalAccessToken && (str_starts_with($token->name, 'pms-support:') || in_array('support:impersonation', $token->abilities ?? [], true));
+        $tokenName = $token instanceof PersonalAccessToken ? $token->name : null;
+        $tokenAbilities = $token instanceof PersonalAccessToken ? $token->abilities : null;
+        $bearer = $token instanceof PersonalAccessToken && (
+            (is_string($tokenName) && str_starts_with($tokenName, 'pms-support:'))
+            || (is_array($tokenAbilities) && in_array('support:impersonation', $tokenAbilities, true))
+        );
         $cookie = $request->hasSession() && $request->session()->has('pms.impersonation');
         if (! $bearer && ! $cookie) {
             return $next($request);
         }
         abort_if($bearer && $cookie, 403);
-        $id = $bearer ? substr($token->name, strlen('pms-support:')) : $request->session()->get('pms.impersonation');
+        abort_if($bearer && ! is_string($tokenName), 401);
+        $id = $bearer ? substr($tokenName, strlen('pms-support:')) : $request->session()->get('pms.impersonation');
         abort_unless(is_string($id) && \Illuminate\Support\Str::isUuid($id), 401);
         $record = DB::table('platform_impersonations')->where('id', $id)->first();
         $user = $request->user();
