@@ -437,3 +437,64 @@ it('reverses a posted bank payout once only after provider and independent bank 
     $this->postJson($return.'/review',$review)->assertConflict();
     $this->getJson($path)->assertOk()->assertJsonPath('data.metrics.reconciled',false);
 });
+
+it('posts final lost chargeback on an expired unused receipt with independent outcome evidence', function (): void {
+    [$hotel,$hold,$unused]=sandboxPaymentFixture();
+    $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+    $date=now($hotel->timezone?:'Asia/Manila')->toDateString();
+    $key='sk_live_chargebackfixture';
+    config(['online_payments.live_retrieval_enabled'=>true,'online_payments.live_exception_import_enabled'=>true,
+        'online_payments.live_chargeback_enabled'=>false,'online_payments.live_merchant_map'=>$hotel->id.':merchant_fixture',
+        'online_payments.live_credentials'=>json_encode([(string)$hotel->id=>['merchantId'=>'merchant_fixture',
+            'secretKey'=>$key,'returnUrl'=>'https://example.test/return','methods'=>['gcash'],'payoutOrganizationId'=>'org_fixture']])]);
+    DB::table('financial_business_clocks')->insert(['hotel_id'=>$hotel->id,'business_date'=>$date,'status'=>'open']);
+    DB::table('financial_accounting_periods')->insert(['hotel_id'=>$hotel->id,'starts_on'=>$date,'ends_on'=>$date,'status'=>'open']);
+    DB::table('online_booking_holds')->where('id',$hold)->update(['status'=>'expired','expires_at'=>now()->subMinute()]);
+    DB::table('online_booking_live_receipts')->insert(['hold_id'=>$hold,'hotel_id'=>$hotel->id,'merchant_id'=>'merchant_fixture',
+        'provider_session_id'=>'cs_chargebackfixture','provider_payment_id'=>'pay_chargebackfixture','mode'=>'live','currency'=>'PHP',
+        'gross_minor'=>140000,'fee_minor'=>3500,'net_minor'=>136500,'provider_paid_at'=>now(),
+        'verified_at'=>now(),'evidence_sha256'=>str_repeat('c',64),'status'=>'verified']);
+    $provider=['data'=>['id'=>'po_chargebackfixture','type'=>'payout','attributes'=>['organization'=>['id'=>'org_fixture'],'currency'=>'PHP','status'=>'deposited']]];
+    $tx=['pagination'=>['next_cursor'=>null],'data'=>[['id'=>'dp_chargebackfixture','type'=>'dispute','attributes'=>[
+        'payment_id'=>'pay_chargebackfixture','organization_id'=>'org_fixture','payout_id'=>'po_chargebackfixture',
+        'livemode'=>true,'currency'=>'PHP','transaction_at'=>now()->timestamp,'balance_transaction_id'=>'bal_chargebackfixture',
+        'amount'=>140000,'dispute_fee'=>2000,'net_amount'=>142000]]]];
+    Http::preventStrayRequests();
+    Http::fake(['https://api.paymongo.com/v1/payouts/po_chargebackfixture'=>Http::response($provider),
+        'https://api.paymongo.com/v1/payouts/po_chargebackfixture/transactions*'=>Http::response($tx)]);
+    $path='/api/v1/hotels/'.$hotel->id.'/online-booking-live-exceptions';
+    $this->postJson($path.'/import',['payoutId'=>'po_chargebackfixture'])->assertOk()->assertJsonPath('data.imported',1);
+    $id=DB::table('live_gateway_exceptions')->where('provider_resource_id','dp_chargebackfixture')->value('id');
+    $post=['decisionReference'=>'DECISION-FIXTURE-001','decisionSha256'=>str_repeat('d',64),'decisionDate'=>$date,
+        'note'=>'Independently verified synthetic final lost dispute','finalLossReviewed'=>true];
+    $this->postJson($path.'/'.$id.'/post-chargeback',$post)->assertConflict();
+    config(['online_payments.live_chargeback_enabled'=>true]);
+    $this->postJson($path.'/'.$id.'/post-chargeback',$post)->assertConflict();
+    $reviewer=User::create(['name'=>'Chargeback reviewer','email'=>uniqid().'@example.test','password'=>'TestPassword123!']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$reviewer->id,'role'=>'admin','is_active'=>true]);
+    Sanctum::actingAs($reviewer,['hotel:read','hotel:write']);
+    $this->postJson($path.'/'.$id.'/review',['note'=>'Reviewed synthetic deduction evidence','evidenceReviewed'=>true])->assertOk();
+    $this->postJson($path.'/'.$id.'/post-chargeback',[...$post,'finalLossReviewed'=>false])->assertUnprocessable();
+    $this->postJson($path.'/'.$id.'/post-chargeback',[...$post,'decisionDate'=>'2000-01-01'])->assertConflict();
+    $journal=$this->postJson($path.'/'.$id.'/post-chargeback',$post)->assertOk()
+        ->assertJsonPath('data.chargeback.outcome','lost')->assertJsonPath('data.chargeback.outcomeApiVerified',false)
+        ->assertJsonPath('data.ledgerPosted',true)->json('data.chargeback.journalId');
+    $this->postJson($path.'/'.$id.'/post-chargeback',$post)->assertOk()->assertJsonPath('data.chargeback.journalId',$journal);
+    expect(DB::table('financial_posting_journals')->count())->toBe(2);
+    expect(DB::table('online_booking_live_receipts')->where('hold_id',$hold)->value('status'))->toBe('charged_back');
+    expect(DB::table('online_booking_holds')->where('id',$hold)->value('status'))->toBe('expired');
+    expect(DB::table('reservation_records')->count())->toBe(0);
+    expect(DB::table('folio_payment_records')->count())->toBe(0);
+    $lines=DB::table('financial_posting_lines')->where('journal_id',$journal)->orderBy('line_number')->get();
+    expect($lines->pluck('account_code')->all())->toBe(['unapplied_gateway_receipts','gateway_chargeback_fee_expense','gateway_clearing']);
+    expect((int)$lines[0]->debit_minor)->toBe(140000);
+    expect((int)$lines[1]->debit_minor)->toBe(2000);
+    expect((int)$lines[2]->credit_minor)->toBe(142000);
+    $payouts='/api/v1/hotels/'.$hotel->id.'/online-booking-live-payouts';
+    $this->getJson($payouts)->assertOk()->assertJsonPath('data.metrics.chargebackDeductionMinor',142000)
+        ->assertJsonPath('data.metrics.ledgerClearingMinor',-5500)->assertJsonPath('data.metrics.reconciled',true);
+    $this->postJson($path.'/'.$id.'/post-chargeback',[...$post,'decisionReference'=>'DECISION-OTHER'])->assertConflict();
+    DB::table('financial_posting_lines')->where('journal_id',$journal)->where('account_code','gateway_clearing')->update(['credit_minor'=>141999]);
+    $this->postJson($path.'/'.$id.'/post-chargeback',$post)->assertConflict();
+    $this->getJson($payouts)->assertOk()->assertJsonPath('data.metrics.reconciled',false);
+});
