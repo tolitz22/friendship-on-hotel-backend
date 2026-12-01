@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 use App\Domain\Reservations\CashierShiftService;
 use App\Domain\Reservations\ReservationStayLifecycleService;
+use App\Domain\Reservations\RoomReadinessService;
+use App\Http\Controllers\Api\HousekeepingTaskController;
 use App\Models\Hotel;
 use App\Models\User;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Laravel\Sanctum\TransientToken;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 require dirname(__DIR__).'/vendor/autoload.php';
@@ -27,7 +31,7 @@ config([
 ]);
 
 if (($argv[1] ?? null) === 'worker') {
-    [, , $operation, $hotelId, $actorId, $bookingId, $shiftId] = $argv;
+    [, , $operation, $hotelId, $actorId, $recordId, $parameter] = $argv;
     $hotel = Hotel::findOrFail((int) $hotelId);
     fwrite(STDOUT, "ready\n");
     fflush(STDOUT);
@@ -36,13 +40,14 @@ if (($argv[1] ?? null) === 'worker') {
     }
     try {
         $result = match ($operation) {
-            'payment' => app(CashierShiftService::class)->receive($hotel, (int) $actorId, (int) $shiftId, (int) $bookingId, [
+            'payment' => app(CashierShiftService::class)->receive($hotel, (int) $actorId, (int) $parameter, (int) $recordId, [
                 'requestKey' => 'qa-checkout-race-cash', 'reference' => 'QA-CHECKOUT-RACE-CASH',
                 'amountMinor' => 112000, 'cashTenderedMinor' => 120000, 'changeGivenMinor' => 8000,
             ])['replayed'] ? 'replayed' : 'posted',
             'checkout' => app(ReservationStayLifecycleService::class)->transition(
-                $hotel, (int) $actorId, (int) $bookingId, 'check_out',
+                $hotel, (int) $actorId, (int) $recordId, 'check_out',
             )['status'],
+            'cleaning', 'inspection' => raceHousekeeping($operation, $hotel, (int) $actorId, $recordId, (int) $parameter),
         };
         fwrite(STDOUT, $result."\n");
     } catch (HttpExceptionInterface $error) {
@@ -51,13 +56,41 @@ if (($argv[1] ?? null) === 'worker') {
     exit;
 }
 
-function runRace(string $operation, int $hotel, int $actor, int $booking, int $shift): array
+function staffRequest(User $user, array $payload): Request
+{
+    $request = Request::create('/', 'PATCH', $payload);
+    $request->setUserResolver(static fn (): User => $user->withAccessToken(new TransientToken()));
+
+    return $request;
+}
+
+function raceHousekeeping(string $operation, Hotel $hotel, int $actor, string $task, int $revision): string
+{
+    $controller = app(HousekeepingTaskController::class);
+    $user = User::findOrFail($actor);
+    if ($operation === 'inspection') {
+        $response = $controller->inspect(staffRequest($user, [
+            'expectedRevision' => $revision, 'cleaningVerified' => true,
+            'safetyVerified' => true, 'amenitiesVerified' => true,
+            'note' => 'Synthetic physical checks confirmed.',
+        ]), $hotel, $task);
+    } else {
+        $checklist = $controller->show($hotel, $task)->getData(true)['data']['checklist'];
+        $response = $controller->update(staffRequest($user, [
+            'expectedRevision' => $revision, 'status' => 'done', 'checkedItems' => array_column($checklist, 'key'),
+        ]), $hotel, $task);
+    }
+
+    return 'http_'.$response->getStatusCode();
+}
+
+function runRace(string $operation, int $hotel, int $actor, int $record, int $parameter): array
 {
     $workers = [];
     try {
         for ($index = 0; $index < 2; $index++) {
             $pipes = [];
-            $command = [PHP_BINARY, __FILE__, 'worker', $operation, (string) $hotel, (string) $actor, (string) $booking, (string) $shift];
+            $command = [PHP_BINARY, __FILE__, 'worker', $operation, (string) $hotel, (string) $actor, (string) $record, (string) $parameter];
             $worker = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR], $pipes);
             if (! is_resource($worker)) {
                 throw new RuntimeException('Could not start a race worker.');
@@ -133,3 +166,30 @@ if ($payments !== ['posted', 'replayed'] || $checkouts !== ['checked_out', 'http
     throw new RuntimeException('Unexpected payment or checkout race outcomes: '.json_encode([$payments, $checkouts]));
 }
 echo "$engine: one cash payment, one replay, one checkout, one conflict, one linked turnover task.\n";
+
+$cleaner = User::create(['name' => 'QA housekeeper', 'email' => 'qa-race-'.bin2hex(random_bytes(8)).'@example.test',
+    'password' => bin2hex(random_bytes(24))]);
+$hotel->memberships()->create(['user_id' => $cleaner->id, 'role' => 'housekeeping']);
+$task = (string) $turnover->value('housekeeping_task_id');
+$housekeeping = app(HousekeepingTaskController::class);
+$claimed = $housekeeping->claim(staffRequest($cleaner, ['expectedRevision' => 1]), $hotel, $task)->getData(true)['data'];
+$started = $housekeeping->update(staffRequest($cleaner, [
+    'expectedRevision' => $claimed['revision'], 'status' => 'in_progress',
+]), $hotel, $task)->getData(true)['data'];
+$competing = ['http_200', 'http_409'];
+$cleaning = runRace('cleaning', $hotel->id, $cleaner->id, (int) $task, $started['revision']);
+$finished = $housekeeping->show($hotel, $task)->getData(true)['data'];
+$readiness = app(RoomReadinessService::class);
+if ($cleaning !== $competing || $finished['revision'] !== $started['revision'] + 1
+    || $finished['status'] !== 'done' || ! $finished['pendingInspection']
+    || $finished['completedBy'] !== (string) $cleaner->id || $readiness->show($hotel, $room->id)['advisoryReady']) {
+    throw new RuntimeException('Unexpected cleaning race outcomes: '.json_encode($cleaning));
+}
+$inspections = runRace('inspection', $hotel->id, $cleaner->id, (int) $task, $finished['revision']);
+$inspected = $housekeeping->show($hotel, $task)->getData(true)['data'];
+if ($inspections !== $competing || $inspected['revision'] !== $finished['revision'] + 1 || $inspected['pendingInspection']
+    || ! $readiness->show($hotel, $room->id)['advisoryReady']
+    || DB::table('room_readiness_inspections')->where('hotel_id', $hotel->id)->where('room_id', $room->id)->count() !== 1) {
+    throw new RuntimeException('Unexpected inspection race outcomes: '.json_encode($inspections));
+}
+echo "$engine: one cleaning completion, one conflict, one room inspection, one conflict.\n";
