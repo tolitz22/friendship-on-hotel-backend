@@ -114,9 +114,10 @@ final class GatewayDepositApplicationService
             $payment=DB::table('folio_payment_records')->where('hotel_id',$hotel->id)->where('folio_id',$folio->id)->where('id',$paymentId)->lockForUpdate()->first();
             abort_unless($payment !== null,404);
             $receipt=$this->verifiedConvertedReceipt($hotel,$folio,$payment);
-            LiveGatewayExceptionService::assertReceiptClear($hotel, $receipt->provider_payment_id);
+            LiveBookingRefundService::assertNoUnresolved($hotel,$receipt->provider_payment_id);
             $already=$this->allocated($hotel,$folio,$payment,$receipt);
-            $remaining=(int)$payment->amount_minor-$already;
+            $remaining=(int)$payment->amount_minor-$already-app(LiveBookingRefundService::class)->verifiedPrincipal($hotel,$receipt,$folio,$payment);
+            abort_unless($remaining>=0,409,'Refund and allocations exceed original payment.');
             if ($remaining === 0) return ['appliedMinor'=>0,'totalAppliedMinor'=>$already,'remainingDepositMinor'=>0,'allocationIds'=>[]];
             // Existing ordinary allocations are not linked to AR journals. Do
             // not guess which receivables they consumed or silently backfill.
@@ -156,9 +157,11 @@ final class GatewayDepositApplicationService
         foreach (DB::table('folio_payment_records')->where('hotel_id',$hotel->id)->where('folio_id',$folio->id)->where('method','paymongo')->get() as $payment) {
             try {
                 $receipt=$this->verifiedConvertedReceipt($hotel,$folio,$payment);
-                $this->allocated($hotel,$folio,$payment,$receipt);
+                $allocated=$this->allocated($hotel,$folio,$payment,$receipt);
+                $refunded=app(LiveBookingRefundService::class)->verifiedPrincipal($hotel,$receipt,$folio,$payment);
+                abort_unless($allocated+$refunded<=(int)$payment->amount_minor,409,'Refund and allocations exceed receipt.');
                 if (DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)
-                    ->where('provider_payment_id',$receipt->provider_payment_id)->exists()) {
+                    ->where('provider_payment_id',$receipt->provider_payment_id)->where('status','!=','posted')->exists()) {
                     $issues[]='gateway_refund_or_dispute_unreconciled';
                 }
             } catch (HttpExceptionInterface|ValidationException|InvalidArgumentException) {

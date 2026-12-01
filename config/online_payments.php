@@ -7,6 +7,7 @@ return [
     'live_checkout_enabled' => env('BOOKING_PAYMONGO_LIVE_CHECKOUT_ENABLED', false),
     'live_retrieval_enabled' => env('BOOKING_PAYMONGO_LIVE_RETRIEVAL_ENABLED', false),
     'live_credentials' => env('BOOKING_PAYMONGO_LIVE_CREDENTIALS_JSON', '{}'),
+    'live_booking_refund_enabled' => env('BOOKING_PAYMONGO_LIVE_BOOKING_REFUND_ENABLED', false),
     'live_refund_posting_enabled' => env('BOOKING_PAYMONGO_LIVE_REFUND_POSTING_ENABLED', false),
     'live_exception_import_enabled' => env('BOOKING_PAYMONGO_LIVE_EXCEPTION_IMPORT_ENABLED', false),
     'live_payout_enabled' => env('BOOKING_PAYMONGO_LIVE_PAYOUT_ENABLED', false),

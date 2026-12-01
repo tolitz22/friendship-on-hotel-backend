@@ -95,6 +95,10 @@ final class FolioAccountingService
             }
         }
         $net = $this->checkedAdd($roomSubtotal, $debits) - $credits;
+        // Preserve original gross payment evidence; the provisional collectible
+        // amount must exclude already returned gateway principal.
+        $gatewayRefunded = \App\Services\Finance\LiveBookingRefundService::postedPrincipal((int)$folio->hotel_id,(int)$folio->id);
+        $staffConfirmed = max(0,$staffConfirmed-$gatewayRefunded);
         return [
             'folioId' => (string) $folio->id,
             'currency' => $folio->currency,
