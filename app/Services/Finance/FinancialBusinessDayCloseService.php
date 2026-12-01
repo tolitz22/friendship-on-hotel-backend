@@ -30,7 +30,7 @@ final class FinancialBusinessDayCloseService
         }
 
         if (Schema::hasTable('online_booking_live_receipts') && DB::table('online_booking_live_receipts')
-            ->where('hotel_id', $hotelId)->where('status', 'verified')->exists()) {
+            ->where('hotel_id', $hotelId)->whereIn('status', ['verified','unapplied_posted'])->exists()) {
             $blockers['gateway_receipts'] = 'Reconcile unapplied live gateway receipts before closing the financial day.';
         }
 
@@ -39,7 +39,7 @@ final class FinancialBusinessDayCloseService
                 DB::table('financial_business_clocks')->where('hotel_id',$hotelId)->value('business_date') ?? '0001-01-01')->exists()) {
             $blockers['gateway_payouts']='Review pending gateway bank payouts before closing this date.';
         }
-        if (\Illuminate\Support\Facades\Schema::hasTable('live_gateway_exceptions') && DB::table('live_gateway_exceptions')->where('hotel_id',$hotelId)->exists()) {
+        if (\Illuminate\Support\Facades\Schema::hasTable('live_gateway_exceptions') && DB::table('live_gateway_exceptions')->where('hotel_id',$hotelId)->where('status','!=','posted')->exists()) {
             $blockers['gateway_exceptions']='Gateway refund/dispute evidence requires dedicated financial reconciliation before closing.';
         }
         return $blockers;

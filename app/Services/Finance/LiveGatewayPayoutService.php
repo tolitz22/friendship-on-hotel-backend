@@ -126,20 +126,21 @@ final class LiveGatewayPayoutService
     public function integrity(Hotel $hotel): array
     {
         if(!Schema::hasTable('live_gateway_payouts'))return ['issues'=>[],'metrics'=>[]];
-        $receipts=(int)DB::table('online_booking_live_receipts')->where('hotel_id',$hotel->id)->where('status','converted')->sum('net_minor');
-        $posted=0;$issues=[];
+        $receipts=(int)DB::table('online_booking_live_receipts')->where('hotel_id',$hotel->id)->whereIn('status',['converted','unapplied_posted','refunded'])->sum('net_minor');
+        $refunds=(int)DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('status','posted')->sum('deduction_minor');
+        $posted=0;$issues=app(LiveGatewayRefundPostingService::class)->integrity($hotel);
         foreach($this->query($hotel)->where('status','posted')->cursor() as $row){
             $posted+=(int)$row->net_minor;
             try{$this->verifyPosted($hotel,$row);}catch(\Throwable){$issues[]=['reason'=>'gateway_payout_journal_mismatch','payoutId'=>$row->id];}
         }
         $balance=DB::table('financial_posting_lines as l')->join('financial_posting_journals as j','j.id','=','l.journal_id')
             ->where('j.hotel_id',$hotel->id)->where('l.account_code','gateway_clearing')->selectRaw('COALESCE(SUM(l.debit_minor),0)-COALESCE(SUM(l.credit_minor),0) AS balance')->first();
-        $ledger=(int)$balance->balance;$expected=$receipts-$posted;
-        if($expected<0||$ledger!==$expected)$issues[]=['reason'=>'gateway_clearing_balance_mismatch'];
+        $ledger=(int)$balance->balance;$expected=$receipts-$posted-$refunds;
+        if($ledger!==$expected)$issues[]=['reason'=>'gateway_clearing_balance_mismatch'];
         $orphan=DB::table('financial_posting_journals as j')->where('j.hotel_id',$hotel->id)->where('j.source_type','gateway_payout')
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_gateway_payouts as p')->whereColumn('p.journal_id','j.id')->whereColumn('p.hotel_id','j.hotel_id')->where('p.status','posted'))->exists();
         if($orphan)$issues[]=['reason'=>'orphan_gateway_payout_journal'];
-        return ['issues'=>$issues,'metrics'=>['receiptNetMinor'=>$receipts,'postedPayoutMinor'=>$posted,'expectedClearingMinor'=>$expected,
+        return ['issues'=>$issues,'metrics'=>['receiptNetMinor'=>$receipts,'postedPayoutMinor'=>$posted,'refundDeductionMinor'=>$refunds,'expectedClearingMinor'=>$expected,
             'ledgerClearingMinor'=>$ledger,'differenceMinor'=>$ledger-$expected,'reconciled'=>$issues===[]]];
     }
     public function index(Hotel $hotel): array

@@ -23,3 +23,5 @@ Route::post('/online-booking-live-payouts/{payout}/review', [\App\Http\Controlle
 Route::get('/online-booking-live-exceptions', [\App\Http\Controllers\Api\LiveGatewayExceptionController::class, 'index'])->middleware('throttle:60,1');
 Route::post('/online-booking-live-exceptions/import', [\App\Http\Controllers\Api\LiveGatewayExceptionController::class, 'import'])->middleware('throttle:5,1');
 Route::post('/online-booking-live-exceptions/{exception}/review', [\App\Http\Controllers\Api\LiveGatewayExceptionController::class, 'review'])->whereUuid('exception')->middleware('throttle:10,1');
+
+Route::post('/online-booking-live-exceptions/{exception}/post-refund', [\App\Http\Controllers\Api\LiveGatewayRefundPostingController::class, 'post'])->whereUuid('exception')->middleware('throttle:5,1');

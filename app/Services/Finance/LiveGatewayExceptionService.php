@@ -25,7 +25,7 @@ final class LiveGatewayExceptionService
     }
 
     /** Read-only provider requests. Never issues a refund or contests a dispute. */
-    public function import(Hotel $hotel,int $actor,string $payout): array
+    public function import(Hotel $hotel,int $actor,string $payout,?object $expected=null): array
     {
         $this->gate();
         abort_unless(preg_match('/^po_[A-Za-z0-9]+$/D',$payout),422,'Invalid payout ID.');
@@ -41,6 +41,7 @@ final class LiveGatewayExceptionService
         $a=$resource['attributes']??[];
         abort_unless(($resource['id']??null)===$payout&&($resource['type']??null)==='payout'
             &&($a['organization']['id']??null)===$org&&($a['currency']??null)==='PHP',409,'Payout organization mismatch.');
+        if($expected!==null) abort_unless(($a['status']??null)==='deposited',409,'Provider payout is not deposited.');
         $items=[];$seen=[];$cursor=null;$balances=[];$count=0;
         for($page=0;$page<10;$page++){
             try{$body=$http->get('/v1/payouts/'.$payout.'/transactions',['limit'=>100,...($cursor===null?[]:['after'=>$cursor])])->throw()->json();}
@@ -73,6 +74,11 @@ final class LiveGatewayExceptionService
             $seen[$cursor]=true;
         }
         abort_unless($cursor===null,409,'Full transaction evidence required.');
+        if($expected!==null){
+            $matches=array_values(array_filter($items,fn($item)=>$item['balance_transaction_id']===$expected->balance_transaction_id && hash_equals($expected->evidence_sha256,$item['evidence_sha256'])));
+            abort_unless(count($matches)===1,409,'Provider refund evidence changed or is missing.');
+            return $matches[0];
+        }
         return DB::transaction(function()use($hotel,$actor,$items,$merchant){
             $hotel=PlatformHotelAccess::lock((int)$hotel->id);
             $this->gate();
@@ -105,7 +111,7 @@ final class LiveGatewayExceptionService
             $hotel=PlatformHotelAccess::lock((int)$hotel->id);
             $row=DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('id',$id)->lockForUpdate()->firstOrFail();
             abort_if((int)$row->imported_by===$actor,403,'Independent reviewer required.');
-            if($row->status==='reviewed')return $this->present($row);
+            if(in_array($row->status,['reviewed','posted'],true))return $this->present($row);
             abort_unless($row->status==='pending',409,'Exception already resolved.');
             DB::table('live_gateway_exceptions')->where('id',$id)->update(['status'=>'reviewed','reviewed_by'=>$actor,'review_note'=>trim($note),'reviewed_at'=>now(),'updated_at'=>now()]);
             return $this->present(DB::table('live_gateway_exceptions')->where('id',$id)->firstOrFail());
@@ -116,15 +122,16 @@ final class LiveGatewayExceptionService
     {
         $rows=DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->orderByDesc('created_at')->limit(100)->get();
         $unapplied=DB::table('online_booking_live_receipts as r')->join('online_booking_holds as h','h.id','=','r.hold_id')
-            ->where('r.hotel_id',$hotel->id)->where('r.status','verified')->where('r.mode','live')->where(function($q){
+            ->where('r.hotel_id',$hotel->id)->whereIn('r.status',['verified','unapplied_posted'])->where('r.mode','live')->where(function($q){
                 $q->where('h.status','!=','held')->orWhere('h.expires_at','<=',now());
             })->orderByDesc('r.verified_at')->limit(100)->get(['r.hold_id','r.provider_payment_id','r.gross_minor']);
         return ['hotelId'=>(string)$hotel->id,'enabled'=>(bool)config('online_payments.live_exception_import_enabled',false)&& (bool)config('online_payments.live_retrieval_enabled',false),
+            'refundPostingEnabled'=>(bool)config('online_payments.live_refund_posting_enabled',false)&& (bool)config('online_payments.live_retrieval_enabled',false)&& (bool)config('online_payments.live_exception_import_enabled',false),
             'exceptions'=>$rows->map(fn($r)=>$this->present($r))->all(),'unappliedReceipts'=>$unapplied->map(fn($r)=>[
                 'holdId'=>$r->hold_id,'paymentId'=>$r->provider_payment_id,'grossMinor'=>(int)$r->gross_minor])->all()];
     }
 
-    private function present(object $row): array
+    public function present(object $row): array
     {
         $receipt=DB::table('online_booking_live_receipts')->where('hotel_id',$row->hotel_id)->where('provider_payment_id',$row->provider_payment_id)->first();
         $total=(int)DB::table('live_gateway_exceptions')->where('hotel_id',$row->hotel_id)->where('provider_payment_id',$row->provider_payment_id)
@@ -133,6 +140,10 @@ final class LiveGatewayExceptionService
             'payoutId'=>$row->provider_payout_id,'amountMinor'=>(int)$row->amount_minor,'feeMinor'=>(int)$row->fee_minor,
             'deductionMinor'=>(int)$row->deduction_minor,'status'=>$row->status,'receiptMatched'=>$receipt!==null,
             'refundExceedsReceipt'=>$receipt!==null&&$total>(int)$receipt->gross_minor,'reviewNote'=>$row->review_note,
-            'ledgerPosted'=>false,'requiresFinancialReconciliation'=>true];
+            'ledgerPosted'=>$row->status==='posted','requiresFinancialReconciliation'=>$row->status!=='posted',
+            'refundJournalId'=>$row->refund_journal_id===null?null:(string)$row->refund_journal_id,
+            'postingNote'=>$row->posting_note,
+            'eligibleUnconvertedRefund'=>$row->kind==='refund'&&$row->status==='reviewed'&&$receipt!==null
+                &&in_array($receipt->status,['verified','unapplied_posted'],true)&&$receipt->reservation_record_id===null];
     }
 }
