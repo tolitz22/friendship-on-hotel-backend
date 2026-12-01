@@ -28,3 +28,6 @@ Route::post('/online-booking-live-exceptions/{exception}/post-refund', [\App\Htt
 
 Route::post('/online-booking-live-exceptions/{exception}/post-booking-refund', [\App\Http\Controllers\Api\LiveBookingRefundController::class, 'post'])->whereUuid('exception')->middleware('throttle:5,1');
 Route::post('/online-booking-live-exceptions/{exception}/cancel-refunded-booking', [\App\Http\Controllers\Api\LiveBookingRefundController::class, 'cancel'])->whereUuid('exception')->middleware('throttle:5,1');
+
+Route::get('/online-booking-live-events', [\App\Http\Controllers\Api\LiveGatewayWebhookController::class, 'index'])->middleware('throttle:60,1');
+Route::post('/online-booking-live-events/{event}/retry', [\App\Http\Controllers\Api\LiveGatewayWebhookController::class, 'retry'])->whereUuid('event')->middleware('throttle:10,1');

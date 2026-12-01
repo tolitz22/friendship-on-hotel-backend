@@ -118,7 +118,7 @@ final class LiveGatewayPaymentService
     }
 
     /** Provider responses alone never confirm reservations. */
-    public function reconcile(Hotel $hotel, string $id): array
+    public function reconcile(Hotel $hotel, string $id, bool $paidNotification = false): array
     {
         abort_unless(config('online_payments.live_retrieval_enabled', false), 409, 'Live retrieval is disabled.');
         $merchant = $this->merchants->forHotel($hotel);
@@ -126,7 +126,7 @@ final class LiveGatewayPaymentService
         abort_unless($row !== null, 404);
         $hold = $this->hold($hotel, $id);
         abort_unless($row->merchant_id === $merchant['merchantId'] && hash_equals($row->credential_fingerprint, $merchant['fingerprint']), 409, 'Merchant credentials changed; reconcile through finance.');
-        if ($row->provider_session_id === null || in_array($row->status, ['verified','late_payment','expired','mismatch'], true)) return $this->present($hotel, $row, $hold);
+        if ($row->provider_session_id === null || in_array($row->status, ['verified','late_payment','mismatch'], true) || ($row->status === 'expired' && !$paidNotification)) return $this->present($hotel, $row, $hold);
         $session = $row->provider_session_id;
         abort_unless(preg_match('/^cs_[A-Za-z0-9]+$/D', $session), 409);
         try {
@@ -171,13 +171,13 @@ final class LiveGatewayPaymentService
             DB::table('online_booking_live_sessions')->where('hold_id', $id)->update(['last_checked_at' => now()]);
             abort(503, 'Provider reconciliation temporarily unavailable.');
         }
-        return DB::transaction(function () use ($hotel, $id, $session, $merchant, $outcome, $evidence): array {
+        return DB::transaction(function () use ($hotel, $id, $session, $merchant, $outcome, $evidence, $paidNotification): array {
             $hotel = PlatformHotelAccess::lock((int) $hotel->id);
             $hold = DB::table('online_booking_holds')->where('hotel_id', $hotel->id)->where('id', $id)->lockForUpdate()->firstOrFail();
             $current = DB::table('online_booking_live_sessions')->where('hotel_id', $hotel->id)->where('hold_id', $id)->lockForUpdate()->firstOrFail();
             abort_unless($current->provider_session_id === $session && $current->merchant_id === $merchant['merchantId']
                 && hash_equals($current->credential_fingerprint, $merchant['fingerprint']), 409);
-            if (in_array($current->status, ['verified','late_payment','expired','mismatch'], true)) return $this->present($hotel, $current, $hold);
+            if (in_array($current->status, ['verified','late_payment','mismatch'], true) || ($current->status === 'expired' && (!$paidNotification || $evidence === null))) return $this->present($hotel, $current, $hold);
             if ($evidence !== null) {
                 $duplicate = DB::table('online_booking_live_receipts')->where('provider_payment_id', $evidence['provider_payment_id'])->exists()
                     || DB::table('online_booking_payments')->where('hold_id', $id)->orWhere('provider_payment_id', $evidence['provider_payment_id'])

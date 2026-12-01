@@ -28,6 +28,7 @@ final class LiveBookingRefundService {
             ->groupBy('l.folio_id')->selectRaw('l.folio_id, SUM(e.amount_minor) AS total')->pluck('total','folio_id')->all();
     }
     public static function assertNoUnresolved(Hotel $hotel,string $payment):void {
+        \App\Domain\Reservations\LiveGatewayWebhookService::assertNoPendingRisk($hotel,$payment);
         abort_if(DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('provider_payment_id',$payment)
             ->where('status','!=','posted')->exists(),409,'Unresolved gateway refund or dispute requires review.');
     }

@@ -31,3 +31,8 @@ Artisan::command('pms:online-live-payments-reconcile', function (): void {
     $this->info('Live sessions reconciled: '.app(\App\Domain\Reservations\LiveGatewayPaymentService::class)->sweep());
 })->purpose('Retrieve known live merchant sessions and preserve verified receipts');
 \Illuminate\Support\Facades\Schedule::command('pms:online-live-payments-reconcile')->everyMinute()->withoutOverlapping(10);
+
+Artisan::command('pms:online-live-events-process', function (): void {
+    $this->info('Live event attempts: '.app(\App\Domain\Reservations\LiveGatewayWebhookService::class)->sweep());
+})->purpose('Process authenticated live gateway notifications without posting journals');
+\Illuminate\Support\Facades\Schedule::command('pms:online-live-events-process')->everyMinute()->withoutOverlapping(10);
