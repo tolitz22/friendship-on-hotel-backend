@@ -36,3 +36,6 @@ Route::post('/online-booking-live-payouts/{payout}/return', [\App\Http\Controlle
 Route::post('/online-booking-live-payouts/{payout}/return/review', [\App\Http\Controllers\Api\LiveGatewayPayoutReturnController::class, 'review'])->whereUuid('payout')->middleware('throttle:5,1');
 
 Route::post('/online-booking-live-exceptions/{exception}/post-chargeback', [\App\Http\Controllers\Api\LiveGatewayChargebackController::class, 'post'])->whereUuid('exception')->middleware('throttle:5,1');
+
+Route::post('/online-booking-live-exceptions/{exception}/recovery', [\App\Http\Controllers\Api\LiveDisputeRecoveryController::class, 'prepare'])->whereUuid('exception')->middleware('throttle:5,1');
+Route::post('/online-booking-live-exceptions/{exception}/recovery/review', [\App\Http\Controllers\Api\LiveDisputeRecoveryController::class, 'review'])->whereUuid('exception')->middleware('throttle:5,1');

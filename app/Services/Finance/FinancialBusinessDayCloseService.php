@@ -54,6 +54,9 @@ final class FinancialBusinessDayCloseService
             $hotel=\App\Models\Hotel::findOrFail($hotelId);
             if(app(LiveGatewayPayoutReturnService::class)->hasIntegrityIssue($hotel))$blockers['gateway_return_integrity']='Repair payout reversal integrity before closing.';
         }
+        if (Schema::hasTable('live_dispute_recoveries') && DB::table('live_dispute_recoveries')->where('hotel_id',$hotelId)->exists()) {
+            $blockers['gateway_recovery_disposition']='Recovered unused guest funds require dedicated disposition review before closing.';
+        }
         return $blockers;
     }
 

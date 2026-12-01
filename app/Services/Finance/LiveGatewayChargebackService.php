@@ -58,7 +58,7 @@ final class LiveGatewayChargebackService {
             ->map(fn($l)=>['account_code'=>$l->account_code,'debit_minor'=>(int)$l->debit_minor,'credit_minor'=>(int)$l->credit_minor])->all();
         abort_unless($actual===$expected,409,'Chargeback journal amounts mismatch.');
     }
-    private function verify(Hotel $hotel,object $r,object $e,object $link):void {
+    public function verify(Hotel $hotel,object $r,object $e,object $link):void {
         $this->assertReceipt($hotel,$r,$e);
         abort_unless($r->status==='charged_back'&&$e->status==='posted'&&$e->kind==='dispute'&&$e->refund_journal_id===null
             &&$link->hold_id===$r->hold_id&&$link->exception_id===$e->id
@@ -94,10 +94,20 @@ final class LiveGatewayChargebackService {
             abort_if(DB::table('live_gateway_chargebacks')->where('hotel_id',$hotel->id)->where('decision_reference',$fields['decision_reference'])->exists(),409,'Decision reference already used.');
             $date=$this->date($hotel,$e->provider_transaction_at);
             $clock=DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->lockForUpdate()->first();
-            // Conservative: no historical accrual corrections or multi-date dispute recognition.
-            abort_unless($clock!==null&&$clock->status==='open'&&$clock->business_date===$date
-                &&$this->date($hotel,$r->provider_paid_at)===$date&&$fields['decision_date']===$date
-                &&$date<=now($hotel->timezone?:'Asia/Manila')->toDateString(),409,'Receipt, deduction and final decision must match the open date; historical cases need separate correction.');
+            $paidDate=$this->date($hotel,$r->provider_paid_at);
+            $decisionDate=$fields['decision_date'];
+            abort_unless($clock!==null&&$clock->status==='open'&&$paidDate<=$date&&$date<=$decisionDate
+                &&$decisionDate<=$clock->business_date&&$clock->business_date<=now($hotel->timezone?:'Asia/Manila')->toDateString(),409,'Receipt, deduction and decision chronology invalid.');
+            $historical=$paidDate!==$clock->business_date||$date!==$clock->business_date||$decisionDate!==$clock->business_date;
+            if($historical){
+                abort_unless(config('online_payments.live_chargeback_history_enabled',false)
+                    &&filter_var($input['historicalCorrectionReviewed']??false,FILTER_VALIDATE_BOOLEAN)
+                    &&strlen(trim((string)($input['historicalReason']??'')))>=20,409,'Reviewed historical correction reason required.');
+                abort_unless(DB::table('financial_accounting_periods')->where('hotel_id',$hotel->id)->where('status','open')
+                    ->whereDate('starts_on','<=',$paidDate)->whereDate('ends_on','>=',$clock->business_date)->lockForUpdate()->get()->count()===1,409,'Historical receipt and posting must belong to the same open accounting period.');
+            }
+            $fields=[...$fields,'original_paid_date'=>$paidDate,'original_deduction_date'=>$date,'posting_business_date'=>$clock->business_date,
+                'historical_reason'=>$historical?trim($input['historicalReason']):null];
             $journal=app(FinancialJournalPostingService::class);
             $receiptId=$journal->post((int)$hotel->id,'gateway-chargeback-receipt-'.$r->hold_id,'gateway_chargeback_receipt',$r->hold_id,
                 'Recognize expired-hold gateway receipt before final chargeback',$this->receiptLines($r),$actor);
@@ -119,7 +129,10 @@ final class LiveGatewayChargebackService {
         return ['eligible'=>$e->status==='reviewed'&&$r!==null&&$expired&&$r->status==='verified'&&$r->reservation_record_id===null
                 &&$r->receipt_journal_id===null&&(int)$r->gross_minor===(int)$e->amount_minor,
             'journalId'=>$link===null?null:(string)$link->journal_id,'decisionReference'=>$link?->decision_reference,'decisionDate'=>$link?->decision_date,
-            'outcome'=>$link===null?null:'lost','outcomeApiVerified'=>false];
+            'outcome'=>$link===null?null:'lost','outcomeApiVerified'=>false,
+            'historicalEnabled'=>(bool)config('online_payments.live_chargeback_history_enabled',false),
+            'postingDate'=>$link?->posting_business_date,'historicalReason'=>$link?->historical_reason,
+            'recovery'=>app(LiveDisputeRecoveryService::class)->preview($e,$link)];
     }
     public function integrity(Hotel $hotel):array {
         if(!Schema::hasTable('live_gateway_chargebacks'))return [];
@@ -145,6 +158,6 @@ final class LiveGatewayChargebackService {
             else $q->whereNotExists(fn($s)=>$s->selectRaw('1')->from('online_booking_live_receipts as r')->whereColumn('r.receipt_journal_id','j.id')->whereColumn('r.hotel_id','j.hotel_id')->where('r.status','charged_back'));
             if($q->exists())$issues[]=['reason'=>'orphan_gateway_chargeback_journal'];
         }
-        return $issues;
+        return [...$issues,...app(LiveDisputeRecoveryService::class)->integrity($hotel)];
     }
 }
