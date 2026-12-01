@@ -61,13 +61,13 @@ final class GuestConfirmationEmailService {
         $snapshot=['email'=>$email,'hotelName'=>$profile?->public_name?:$hotel->name,'address'=>$profile?->address??'',
             'contactEmail'=>$profile?->contact_email??'','contactPhone'=>$profile?->contact_phone??'',
             'checkInTime'=>$profile?->check_in_time??'14:00','checkOutTime'=>$profile?->check_out_time??'12:00',
-            'reference'=>$booking->reference,'roomType'=>$quote['roomTypeName'],'roomTypeId'=>(string)$hold->room_type_id,
+            'reference'=>$booking->reference,'roomType'=>$quote['roomName'],'roomTypeId'=>(string)$hold->room_type_id,
             'checkIn'=>$hold->check_in,'checkOut'=>$hold->check_out,'adults'=>$quote['adults'],'children'=>$quote['children'],
             'currency'=>$quote['currency'],'roomTotalMinor'=>$quote['roomTotalMinor'],'advanceMinor'=>$quote['advanceMinor'],
             'remainingRoomMinor'=>$quote['remainingRoomMinor'],'securityDepositMinor'=>$quote['securityDepositMinor'],
             'dueAtHotelMinor'=>$quote['dueAtHotelMinor'],'instructions'=>$settings['arrivalInstructions']];
         // Only the actual confirmed request's submitted address; no existing guest lookup or public bearer secret.
-        DB::table('guest_confirmation_emails')->insertOrIgnore(['id'=>(string)Str::uuid(),'hotel_id'=>$hotel->id,
+        DB::table('guest_confirmation_emails')->insert(['id'=>(string)Str::uuid(),'hotel_id'=>$hotel->id,
             'reservation_record_id'=>$bookingId,'hold_id'=>$hold->id,'reference'=>$booking->reference,
             'payload_encrypted'=>$valid?Crypt::encryptString(json_encode($snapshot,JSON_THROW_ON_ERROR)):null,
             'status'=>$valid?'queued':'suppressed','outcome'=>$valid?null:'invalid_recipient','next_attempt_at'=>$valid?now():null,

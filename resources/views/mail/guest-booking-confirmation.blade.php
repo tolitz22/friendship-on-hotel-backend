@@ -11,7 +11,9 @@
 <tr><td>Check-out</td><td align="right">{{ $c['checkOut'] }} · {{ $c['checkOutTime'] }}</td></tr>
 <tr><td>Guests</td><td align="right">{{ $c['adults'] }} adult(s), {{ $c['children'] }} child(ren)</td></tr>
 </table>
-@php($money = fn($n) => $c['currency'].' '.number_format($n/100,2))
+@php
+$money = fn($n) => $c['currency'].' '.number_format($n/100,2);
+@endphp
 <h2 style="font-size:17px;margin-top:24px">Payment summary at confirmation</h2>
 <table role="presentation" width="100%" cellpadding="6" cellspacing="0">
 <tr><td>Room total (including applicable taxes)</td><td align="right">{{ $money($c['roomTotalMinor']) }}</td></tr>

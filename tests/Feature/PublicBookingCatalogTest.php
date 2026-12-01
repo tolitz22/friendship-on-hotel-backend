@@ -110,6 +110,13 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     $manualToken = $this->postJson($public.'/quotes', $quote)->assertOk()->json('data.quoteToken');
     $manualSecret = bin2hex(random_bytes(32));
     $manualHold = $this->postJson($holdPath, ['quoteToken' => $manualToken, 'checkoutSecret' => $manualSecret])->assertCreated()->json('data.id');
+    $emailPath='/api/v1/hotels/'.$hotel->id.'/online-booking-notifications';
+    config(['booking.guest_email_delivery_enabled'=>false,'booking.guest_email_hotel_ids'=>'','mail.default'=>'array']);
+    $this->getJson($emailPath)->assertOk()->assertJsonPath('data.settings.confirmationEmailEnabled',false);
+    $this->getJson('/api/v1/hotels/'.$other->id.'/online-booking-notifications')->assertNotFound();
+    $emailSettings=['revision'=>0,'confirmationEmailEnabled'=>true,'arrivalInstructions'=>'Present your booking reference at reception.'];
+    $this->putJson($emailPath,$emailSettings)->assertOk()->assertJsonPath('data.revision',1);
+    $this->putJson($emailPath,$emailSettings)->assertConflict();
     $submission = ['holdId' => $manualHold, 'checkoutSecret' => $manualSecret, 'guest' => $guestDetails, 'acceptTerms' => true];
     $this->postJson($bookingPath, [...$submission, 'acceptTerms' => false])->assertUnprocessable();
     $this->postJson($bookingPath, $submission)->assertStatus(202)->assertJsonPath('data.status', 'pending');
@@ -118,6 +125,7 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     expect(DB::table('reservation_records')->count())->toBe(0);
     $this->getJson($requestPath)->assertOk()->assertJsonPath('data.requests.0.guest.email', 'online@example.test');
     $this->postJson($bookingPath.'/'.$manualHold.'/status', ['checkoutSecret' => bin2hex(random_bytes(32))])->assertNotFound();
+    expect(DB::table('guest_confirmation_emails')->count())->toBe(0);
     $reference = $this->postJson($requestPath.'/'.$manualHold.'/confirm')->assertOk()->assertJsonPath('data.status', 'confirmed')->json('data.reference');
     $this->postJson($requestPath.'/'.$manualHold.'/confirm')->assertOk()->assertJsonPath('data.reference', $reference);
     $this->postJson($bookingPath, $submission)->assertOk()->assertJsonPath('data.reference', $reference)->assertJsonMissingPath('data.guest');
@@ -126,6 +134,36 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     expect(DB::table('online_booking_holds')->where('id', $manualHold)->value('status'))->toBe('converted');
     expect(DB::table('online_booking_requests')->where('hold_id', $manualHold)->value('guest_payload'))->toBeNull();
 
+    // Confirmed exactly once, even when both staff and guest repeat the request.
+    expect(DB::table('guest_confirmation_emails')->where('hold_id',$manualHold)->count())->toBe(1);
+    $email=DB::table('guest_confirmation_emails')->where('hold_id',$manualHold)->first();
+    expect($email->status)->toBe('queued');
+    expect($email->payload_encrypted)->not->toContain('online@example.test');
+    $snapshot=json_decode(Crypt::decryptString($email->payload_encrypted),true,512,JSON_THROW_ON_ERROR);
+    expect($snapshot['email'])->toBe('online@example.test');
+    expect($snapshot['roomType'])->toBe('Deluxe');
+    expect($snapshot['roomTotalMinor'])->toBe(280000);
+    expect($snapshot['dueAtHotelMinor'])->toBe(330000);
+    expect($snapshot)->not->toHaveKey('checkoutSecret');
+    $this->getJson($emailPath)->assertOk()->assertJsonPath('data.deliveries.0.reference',$reference)
+        ->assertJsonMissingPath('data.deliveries.0.payload_encrypted')->assertJsonMissingPath('data.deliveries.0.email');
+    $mailer=app(\App\Domain\Reservations\GuestConfirmationEmailService::class);
+    expect($mailer->sweep())->toBe(0);
+    config(['booking.guest_email_delivery_enabled'=>true,'booking.guest_email_hotel_ids'=>(string)$hotel->id,'mail.default'=>'log']);
+    expect($mailer->sweep())->toBe(0);
+    expect(DB::table('guest_confirmation_emails')->where('id',$email->id)->value('status'))->toBe('retry');
+    config(['mail.default'=>'array']);
+    DB::table('guest_confirmation_emails')->where('id',$email->id)->update(['next_attempt_at'=>now()->subSecond()]);
+    expect($mailer->sweep())->toBe(1);
+    $delivered=DB::table('guest_confirmation_emails')->where('id',$email->id)->first();
+    expect($delivered->status)->toBe('submitted');
+    expect($delivered->payload_encrypted)->toBeNull();
+    expect($mailer->sweep())->toBe(0);
+    $messages=\Illuminate\Support\Facades\Mail::mailer('array')->getSymfonyTransport()->messages();
+    expect($messages)->toHaveCount(1);
+    $message=$messages->first()->getOriginalMessage();
+    expect($message->getHtmlBody())->toContain('Public Name',$reference,'PHP 3,300.00');
+    expect($message->getTextBody())->toContain($reference);
     // Automatic confirmation on another night, using only an explicit audit actor.
     $this->putJson('/api/v1/hotels/'.$hotel->id.'/online-booking-settings', [...$manual, 'revision' => 3, 'confirmationMode' => 'automatic'])->assertOk();
     $autoQuote = [...$quote, 'checkIn' => $input['checkOut'], 'checkOut' => now($hotel->timezone ?: 'Asia/Manila')->addDays(4)->toDateString()];
@@ -138,6 +176,14 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     config(['booking.public_actor_map' => $hotel->id.':'.$user->id]);
     $this->postJson($bookingPath, $auto)->assertCreated()->assertJsonPath('data.status', 'confirmed');
     expect(DB::table('reservation_records')->where('booking_source', 'website')->count())->toBe(2);
+    expect(DB::table('guest_confirmation_emails')->where('hold_id',$autoHold)->value('status'))->toBe('queued');
+    // Disabling the preference suppresses queued emails, without affecting confirmed bookings.
+    $this->putJson($emailPath,[...$emailSettings,'revision'=>1,'confirmationEmailEnabled'=>false])->assertOk();
+    expect(DB::table('guest_confirmation_emails')->where('hold_id',$autoHold)->value('status'))->toBe('suppressed');
+    expect(DB::table('guest_confirmation_emails')->where('hold_id',$autoHold)->value('payload_encrypted'))->toBeNull();
+    expect($mailer->sweep())->toBe(0);
+    expect($messages)->toHaveCount(1);
+    config(['booking.guest_email_delivery_enabled'=>false,'booking.guest_email_hotel_ids'=>'']);
 
     // Synthetic live-mode evidence exists only in the test database. No PayMongo call.
     $this->putJson('/api/v1/hotels/'.$hotel->id.'/online-booking-settings', [...$manual,

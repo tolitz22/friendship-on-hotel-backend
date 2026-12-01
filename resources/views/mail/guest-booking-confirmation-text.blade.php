@@ -5,7 +5,9 @@ Room: {{ $c['roomType'] }}
 Check-in: {{ $c['checkIn'] }} at {{ $c['checkInTime'] }}
 Check-out: {{ $c['checkOut'] }} at {{ $c['checkOutTime'] }}
 Guests: {{ $c['adults'] }} adult(s), {{ $c['children'] }} child(ren)
-@php($money = fn($n) => $c['currency'].' '.number_format($n/100,2))
+@php
+$money = fn($n) => $c['currency'].' '.number_format($n/100,2);
+@endphp
 Payment summary at confirmation
 Room total: {{ $money($c['roomTotalMinor']) }}
 Verified online advance: {{ $money($c['advanceMinor']) }}
