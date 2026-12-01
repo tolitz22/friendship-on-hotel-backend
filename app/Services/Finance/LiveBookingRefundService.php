@@ -84,6 +84,8 @@ final class LiveBookingRefundService {
         $c=DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->lockForUpdate()->first();
         abort_unless($c!==null&&$c->status==='open'&&($date===null||$c->business_date===$date)
             &&!DB::table('financial_day_closes')->where('hotel_id',$hotel->id)->where('business_date',$c->business_date)->exists(),409,'Matching open financial date required.');
+        abort_unless(DB::table('financial_accounting_periods')->where('hotel_id',$hotel->id)->where('status','open')
+            ->whereDate('starts_on','<=',$c->business_date)->whereDate('ends_on','>=',$c->business_date)->lockForUpdate()->get()->count()===1,409,'Exactly one open accounting period required.');
         return $c;
     }
     public function post(Hotel $hotel,int $actor,string $id,string $note):array {
@@ -145,7 +147,7 @@ final class LiveBookingRefundService {
             $refunded=$this->verifiedPrincipal($hotel,$r,$f,$p);
             $existing=DB::table('live_booking_refund_cancellations')->where('hotel_id',$hotel->id)->where('reservation_record_id',$b->id)->first();
             if($existing!==null){
-                abort_unless($b->lifecycle_state==='cancelled'&&$refunded===(int)$p->amount_minor,409,'Cancellation evidence mismatch.');
+                $this->verifyCancellation($hotel,$existing,$b,$f,$p,$refunded);
                 return ['bookingId'=>(string)$b->id,'status'=>'cancelled','refundIssued'=>false];
             }
             $this->cleanPrearrival($hotel,$b,$f,$p);self::assertNoUnresolved($hotel,$r->provider_payment_id);
@@ -165,6 +167,15 @@ final class LiveBookingRefundService {
             return ['bookingId'=>(string)$b->id,'status'=>'cancelled','refundIssued'=>false];
         },3);
     }
+    private function verifyCancellation(Hotel $hotel,object $c,object $b,object $f,object $p,int $refunded):void {
+        $adjustment=DB::table('folio_adjustments')->where('hotel_id',$hotel->id)->where('folio_id',$f->id)->where('id',$c->folio_adjustment_id)->first();
+        $summary=app(FolioAccountingService::class)->summaryFor($f);
+        abort_unless($adjustment!==null&&$adjustment->kind==='credit'&&$adjustment->request_key==='gateway-cancel-'.$b->id
+            &&(int)$adjustment->amount_minor===$summary['roomSubtotalMinor']&&$summary['netRecordedChargesMinor']===0
+            &&$b->lifecycle_state==='cancelled'&&$refunded===(int)$p->amount_minor
+            &&DB::table('reservation_booking_events')->where('hotel_id',$hotel->id)->where('reservation_record_id',$b->id)
+                ->where('event_type','cancelled_gateway_refunded')->count()===1,409,'Cancellation evidence mismatch.');
+    }
     public function preview(object $e,?object $r):?array {
         if($r===null||$r->status!=='converted'||$e->kind!=='refund')return null;
         $b=DB::table('reservation_records')->where('hotel_id',$e->hotel_id)->where('id',$r->reservation_record_id)->first();
@@ -181,13 +192,20 @@ final class LiveBookingRefundService {
         $issues=[];
         foreach(DB::table('live_booking_refund_links as l')->join('online_booking_live_receipts as r','r.folio_payment_record_id','=','l.payment_record_id')
             ->where('l.hotel_id',$hotel->id)->where('r.hotel_id',$hotel->id)->select('r.*')->distinct()->get() as $r){
-            try{[$b,$f,$p]=$this->context($hotel,$r);$this->verifiedPrincipal($hotel,$r,$f,$p);}
+            try{[$b,$f,$p]=$this->context($hotel,$r);$total=$this->verifiedPrincipal($hotel,$r,$f,$p);
+                $c=DB::table('live_booking_refund_cancellations')->where('hotel_id',$hotel->id)->where('reservation_record_id',$b->id)->first();
+                if($c!==null)$this->verifyCancellation($hotel,$c,$b,$f,$p,$total);
+            }
             catch(\Throwable){$issues[]=['reason'=>'gateway_booking_refund_integrity_mismatch'];}
         }
         $orphan=DB::table('financial_posting_journals as j')->where('j.hotel_id',$hotel->id)->where('j.source_type','gateway_booking_refund')
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_gateway_exceptions as e')->join('live_booking_refund_links as l','l.exception_id','=','e.id')
                 ->whereColumn('e.refund_journal_id','j.id')->whereColumn('l.hotel_id','j.hotel_id')->where('e.status','posted'))->exists();
         if($orphan)$issues[]=['reason'=>'orphan_gateway_booking_refund_journal'];
+        $unlinked=DB::table('live_gateway_exceptions as e')->join('online_booking_live_receipts as r','r.hold_id','=','e.hold_id')
+            ->where('e.hotel_id',$hotel->id)->where('r.hotel_id',$hotel->id)->where('e.status','posted')->where('r.status','converted')
+            ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_booking_refund_links as l')->whereColumn('l.exception_id','e.id')->whereColumn('l.hotel_id','e.hotel_id'))->exists();
+        if($unlinked)$issues[]=['reason'=>'posted_booking_refund_link_missing'];
         return $issues;
     }
 }

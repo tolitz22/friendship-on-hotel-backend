@@ -124,7 +124,7 @@ final class GatewayDepositApplicationService
             abort_if(DB::table('folio_settlement_allocations')->where('hotel_id',$hotel->id)->where('folio_id',$folio->id)
                 ->where('payment_record_id','!=',$paymentId)->exists(),409,'Other allocations require reviewed receivables reconciliation first.');
             abort_if(DB::table('folio_adjustments')->where('hotel_id',$hotel->id)->where('folio_id',$folio->id)->exists()
-                || DB::table('folio_refund_requests')->where('hotel_id',$hotel->id)->where('folio_id',$folio->id)->whereIn('status',['requested','approved'])->exists(),409,'Adjusted or refunding folio requires review.');
+                || DB::table('folio_refund_requests as r')->where('r.hotel_id',$hotel->id)->where('r.folio_id',$folio->id)->whereIn('r.status',['requested','approved'])->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_booking_refund_links as l')->join('live_gateway_exceptions as e','e.id','=','l.exception_id')->whereColumn('l.refund_request_id','r.id')->whereColumn('l.hotel_id','r.hotel_id')->where('e.status','posted'))->exists(),409,'Adjusted or refunding folio requires review.');
             $entries=ActiveFolioEntryScope::apply(DB::table('folio_entries'))->where('hotel_id',$hotel->id)->where('folio_id',$folio->id)
                 ->where('entry_type','room_night')->whereDate('stay_date','<=',$clock->business_date)->orderBy('stay_date')->orderBy('id')->get();
             $applied=0; $ids=[];

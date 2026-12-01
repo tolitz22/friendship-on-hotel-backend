@@ -167,7 +167,8 @@ final class FolioRefundDisbursementService
             'amountMinor' => (int) $row->amount_minor, 'externalReference' => $row->external_reference,
             'status' => $row->status, 'recordedBy' => (string) $row->recorded_by,
             'reviewedBy' => $row->reviewed_by === null ? null : (string) $row->reviewed_by,
-            'fundsSentByPms' => false, 'bankOrGatewayApiVerified' => false,
+            'fundsSentByPms' => false, 'bankOrGatewayApiVerified' => $row->status==='verified' && \Illuminate\Support\Facades\Schema::hasTable('live_booking_refund_links')
+                && DB::table('live_booking_refund_links')->where('hotel_id',$row->hotel_id)->where('disbursement_evidence_id',$row->id)->exists(),
         ];
     }
 }
