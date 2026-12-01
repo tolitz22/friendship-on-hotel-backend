@@ -74,6 +74,8 @@
 | Background push worker during mixed traffic | PASS for internal processing with a synthetic provider. 406 unique deliveries took 407 encrypted attempts, including one 429 retry. All 640 foreground requests completed at 204 ms p95 with no 5xx or drawer discrepancies. [Performance evidence](QA-LOCAL-PERFORMANCE.md) |
 | In-scenario seven-day HTTP restart | PASS, 534 assertions on PostgreSQL and MySQL. A genuine loopback disconnect and PHP restart preserved the original receipt through token expiry, sign-in, retry and both remaining closes. Independent SQL and the finance diagnostic agreed after the test exited on each engine. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) [Financial reconciliation](QA-FINANCIAL-INTEGRITY.md) |
 | Complete supported seven-day scenario | PASS, 560 assertions on SQLite and 563 per native engine. Added individual arrival and departure, a day-three transfer and exactly one additional receipt. Independent post-run SQL matched 1,797,000 centavos across eight unique receipts, seven drawer reconciliations and 13 balanced journals on both engines. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) |
+| Migrated folio-night tax and revenue checks | PASS, 20 tests and 123 assertions in the finance group on each native connection, with its tax-register report case using a separate SQLite fixture. The migrated folio tests verify balanced tax and revenue correction, a successful subsequent close and exact ledger totals. [Financial reconciliation](QA-FINANCIAL-INTEGRITY.md) |
+| Full SQLite rerun after QA-17 and the accounting fixture fix | PASS, 761 tests and 7,906 assertions. One real-engine-only skip was covered separately, and one Windows symlink warning remains. |
 
 ## Isolation and safety
 
@@ -85,4 +87,4 @@
 
 ## Next action
 
-Verify the remaining browser workflows and extend coverage for posting live folio tax and recognizing room revenue in an isolated configuration. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)
+Verify the remaining browser workflows and extend tax reporting coverage on the native engines. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)
