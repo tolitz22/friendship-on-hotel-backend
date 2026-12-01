@@ -18,7 +18,7 @@ class User extends Authenticatable
     // Sanctum::actingAs() uses that instance before it is refreshed from the DB.
     protected $attributes = ['is_active' => true];
 
-    protected $hidden = ['password', 'remember_token'];
+    protected $hidden = ['password', 'remember_token', 'avatar_object_key', 'avatar_hash', 'avatar_mime'];
 
     protected function casts(): array
     {
