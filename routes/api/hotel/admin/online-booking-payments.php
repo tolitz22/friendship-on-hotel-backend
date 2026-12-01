@@ -3,7 +3,12 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Api\OnlineBookingPaymentController;
+use App\Http\Controllers\Api\GatewayAccountingPreviewController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/online-booking-payments', [OnlineBookingPaymentController::class, 'index'])->middleware('throttle:60,1');
 Route::post('/online-booking-payments/{hold}/reconcile', [OnlineBookingPaymentController::class, 'reconcile'])->whereUuid('hold')->middleware('throttle:10,1');
+
+Route::get('/online-booking-gateway-accounting', [GatewayAccountingPreviewController::class, 'index'])->middleware('throttle:60,1');
+Route::post('/online-booking-gateway-accounting/payouts', [GatewayAccountingPreviewController::class, 'store'])->middleware('throttle:15,1');
+Route::post('/online-booking-gateway-accounting/payouts/{payout}/review', [GatewayAccountingPreviewController::class, 'review'])->whereUuid('payout')->middleware('throttle:15,1');
