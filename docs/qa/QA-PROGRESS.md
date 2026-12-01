@@ -76,6 +76,7 @@
 | Complete supported seven-day scenario | PASS, 560 assertions on SQLite and 563 per native engine. Added individual arrival and departure, a day-three transfer and exactly one additional receipt. Independent post-run SQL matched 1,797,000 centavos across eight unique receipts, seven drawer reconciliations and 13 balanced journals on both engines. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) |
 | Migrated folio-night tax and revenue checks | PASS, 20 tests and 123 assertions in the finance group on each native connection, with its tax-register report case using a separate SQLite fixture. The migrated folio tests verify balanced tax and revenue correction, a successful subsequent close and exact ledger totals. [Financial reconciliation](QA-FINANCIAL-INTEGRITY.md) |
 | Full SQLite rerun after QA-17 and the accounting fixture fix | PASS, 761 tests and 7,906 assertions. One real-engine-only skip was covered separately, and one Windows symlink warning remains. |
+| Live desktop cashier and housekeeping role smoke | PASS, six browser checks in 24.3 seconds on frontend `d986f1a`, using distinct manager, reception and housekeeping accounts. PostgreSQL verified that the seeded task was untouched and the fixture drawer reconciled with zero variance after the test. [Browser evidence](QA-LOCAL-BROWSER.md) |
 
 ## Isolation and safety
 
