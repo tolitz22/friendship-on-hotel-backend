@@ -286,6 +286,8 @@ try {
         peakInFlight = 0;
         const active = hotels.slice(0, count);
         const phase = [1, 5, 20].indexOf(count);
+        const startedAt = new Date().toISOString();
+        console.log(JSON.stringify({phase: 'start', activeHotels: count, startedAt}));
         const start = performance.now();
         const result = await Promise.allSettled(active.map(async (property, index) => {
             if (paceMs && index) await delay(index * paceMs);
@@ -294,6 +296,7 @@ try {
         const failures = result.filter(item => item.status === 'rejected');
         assert.equal(failures.length, 0, JSON.stringify(failures.slice(0, 3).map(item => String(item.reason))));
         const durationMs = Math.round(performance.now() - start);
+        const finishedAt = new Date().toISOString();
         const stays = result.map(item => item.value);
         const netMinor = fixture('verify', stays).reduce((sum, amount) => sum + amount, 0);
         assert.equal(netMinor, count * 112000);
@@ -308,7 +311,8 @@ try {
         }
         const byRoute = Object.fromEntries([...new Set(samples.map(sample => sample.kind))].sort().map(kind =>
             [kind, summary(samples.filter(sample => sample.kind === kind))]));
-        console.log(JSON.stringify({hotels: count, independentStaffSessions: count * 3, peakInFlight, durationMs, overall: summary(samples),
+        console.log(JSON.stringify({hotels: count, independentStaffSessions: count * 3, peakInFlight, startedAt, finishedAt,
+            durationMs, overall: summary(samples),
             byRoute, settledDrawers: count, paymentsNetMinor: netMinor, crossHotelStatus: 404}));
     }
 } finally {

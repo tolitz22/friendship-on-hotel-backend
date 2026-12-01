@@ -70,6 +70,7 @@
 | Journal-bearing PostgreSQL restore | PASS for the recovered payment, reconciled drawer and routine expense journal. Source and restore matched and `pms:financial-integrity --hotel=1` exited 0 in the restore. [Backup evidence](BACKUP-AND-RECOVERY.md) |
 | Payment, drawer and expense regression after recovery probe | PASS, 37 tests and 901 assertions on SQLite. A separate one-property run verified all 32 routine mixed-workload requests with recovery mode disabled. |
 | Readiness lock contention | PASS for consistency, 780 writes per engine at 5, 25 and 100 workers. At 100 workers, one-hotel p95 was 3,254 ms on PostgreSQL and 3,691 ms on MySQL. Across ten hotels it was 433 ms and 676 ms. [Contention evidence](QA-DATABASE-CONCURRENCY.md) |
+| Browser workspace readiness | PASS for live rendering on the production build. 30 idle navigations and ten timed navigations overlapped with a paced 20-hotel workload. The loaded spot sample ran 493–1,595 ms; one idle Daily Closing sample took 3.085 s. [Performance evidence](QA-LOCAL-PERFORMANCE.md) |
 
 ## Isolation and safety
 
@@ -81,4 +82,4 @@
 
 ## Next action
 
-Verify the remaining browser workflows, measure critical browser page readiness and background processing under load, and exercise a process restart within the same seven-day run. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)
+Verify remaining browser workflows, measure background processing under load, and exercise a process restart within the same seven-day run. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)

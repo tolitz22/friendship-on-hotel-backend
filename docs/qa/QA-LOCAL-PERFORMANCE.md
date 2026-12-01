@@ -95,4 +95,34 @@ In a separate process, the Laravel HTTP kernel was invoked for the authenticated
 | Daily Closing | 28 | 46.46 ms | 2.84 ms | 50.72 ms |
 | Historical report | 40 | 65.45 ms | 2.87 ms | 74.51 ms |
 
-The tested property has 50 rooms and 50 guests. Timings are spot measurements at that size. Background queue throughput, large property histories, peak lock contention and critical browser page-ready times remain open.
+The tested property has 50 rooms and 50 guests. Timings are spot measurements at that size. Background queue throughput and large property histories remain open. [Readiness lock benchmark](QA-DATABASE-CONCURRENCY.md)
+
+## Production-build browser readiness
+
+Build the frontend with `VITE_DATA_SOURCE=api`, `VITE_AUTH_MODE=cookie`, and `VITE_API_URL=http://127.0.0.1:8204/api/v1`. Serve the resulting bundle with Vite Preview on `127.0.0.1:5191`. The local Laravel API listens on `127.0.0.1:8204`, uses database-backed cookie sessions, and accepts the preview origin. It uses `foh_qa_performance` with PostgreSQL 16.11 and one opcode-cached PHP development-server process. Use a dedicated synthetic admin member of `QA Load Property 01` and set `FOH_QA_PAGE_EMAIL`, `FOH_QA_PAGE_PASSWORD`, and `FOH_QA_PAGE_HOTEL`. Set `PMS_STAGING_URL=http://127.0.0.1:5191` and `PMS_STAGING_READ_ONLY=1`, then run `npx.cmd playwright test --config=playwright.staging.config.ts local-workspace-readiness`.
+
+Chromium performed hard navigations at 390px and 1440px. Timing starts at navigation and ends when the real API response has finished and page-specific content is visible. The ready conditions are an arrival guest, a room in the calendar, an actionable folio link, the opening cash field, and the current business date. Local Playwright routing restricts requests to the intended API origin and disables the browser cache. The API milestone includes document load, bundle execution, cookie session bootstrap and body download. It is distinct from the route-only timings in the HTTP benchmark. The build produced a 1,614.58 kB main JavaScript bundle and a 631.43 kB main stylesheet, or 428.26 and 98.83 kB gzip respectively.
+
+| Workspace | 390px median / max | 1440px median / max |
+|---|---:|---:|
+| Front Desk | 1,432 / 2,185 ms | 907 / 1,929 ms |
+| Room Calendar | 1,512 / 2,030 ms | 1,368 / 2,189 ms |
+| Guest Billing | 991 / 1,392 ms | 1,191 / 1,292 ms |
+| Cashier Shifts | 1,391 / 2,044 ms | 1,462 / 2,369 ms |
+| Daily Closing | 1,946 / 1,972 ms | 2,673 / 3,085 ms |
+
+The idle run passed three navigations per workspace and viewport, for 30 observations. One 1440px Daily Closing sample reached 3.085 seconds against the proposed approximately three-second target. The API milestone in that sample was 3.064 seconds. Three observations per condition support a spot comparison. The log is `foh-qa-workspace-readiness-idle.log` in Windows TEMP.
+
+Repeat with `FOH_QA_PAGE_SHORT_SAMPLE=1` after the mixed harness emits its `phase:start` marker for 20 hotels. Run `node scripts/qa-local-mixed-load.mjs 20` with eight opcode-cached workers and `FOH_QA_MIXED_PACE_MS=1000`. The read-only browser API and workload pool share the same PostgreSQL database. Compare the browser navigation timestamps to the workload's `startedAt` and `finishedAt` fields to verify actual overlap.
+
+The loaded spot run on frontend `228a0a9` recorded the following timings. All ten browser navigations started and finished inside the timed workload window of `09:59:21.156` through `09:59:51.231` UTC on 2026-12-01. It used one navigation per workspace and viewport. The background workload completed 640 requests with 13 peak in flight, p95 273 ms, zero 5xx, and 20 reconciled drawers. Properties start one second apart, so the browser sample covers an early portion of the staggered workload.
+
+| Workspace | 390px ready | 1440px ready |
+|---|---:|---:|
+| Front Desk | 1,595 ms | 956 ms |
+| Room Calendar | 838 ms | 875 ms |
+| Guest Billing | 493 ms | 526 ms |
+| Cashier Shifts | 654 ms | 659 ms |
+| Daily Closing | 945 ms | 1,214 ms |
+
+The loaded run measured 493–1,595 ms on this loopback setup. The small idle and loaded samples represent different workstation conditions. Burst performance, browser network variation, broader journeys and background worker throughput remain open. Logs are `foh-qa-workspace-readiness-load.log` and `foh-qa-workspace-overlap-load.jsonl` in Windows TEMP.
