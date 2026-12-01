@@ -58,23 +58,38 @@ it('edits physical room identifiers and records exact actor-linked before and af
     expect($room->fresh()->room_type_id)->toBe($type->id);
 });
 
-it('edits room type metadata and blocks capacity changes referenced by reservations', function (): void {
+it('edits room type metadata and capacity without rewriting existing reservations', function (): void {
     $hotel = Hotel::create(['name'=>'Type Audit Hotel']);
     [$type,$room]=editCatalogSeed($hotel);
     editCatalogStaff($hotel);
+    config(['filesystems.room_type_photo_storage' => 'database']);
     $base='/api/v1/hotels/'.$hotel->id.'/room-types/'.$type->id;
-    $this->patchJson($base,['name'=>'Classic','maxOccupancy'=>3])
-        ->assertOk()->assertJsonPath('data.name','Classic')->assertJsonPath('data.maxOccupancy',3);
-    editReservation($hotel,$type,null,'REF-1');
+    editReservation($hotel,$type,$room,'REF-1');
+    editReservation($hotel,$type,null,'REF-2');
+    DB::table('reservation_records')->where('reference','REF-1')->update(['lifecycle_state'=>'checked_in']);
+    DB::table('reservation_records')->where('reference','REF-2')->update(['lifecycle_state'=>'confirmed']);
+    $before = DB::table('reservation_records')->where('hotel_id',$hotel->id)->orderBy('id')->get()->toArray();
+    $png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWf0AAAAASUVORK5CYII=';
+    $this->patchJson($base,['name'=>'Classic','maxOccupancy'=>3,'photo'=>$png])
+        ->assertOk()->assertJsonPath('data.name','Classic')->assertJsonPath('data.maxOccupancy',3)
+        ->assertJsonPath('data.photoHash',hash('sha256',$png));
 
-    $this->patchJson($base,['maxOccupancy'=>4])
-        ->assertUnprocessable()->assertJsonValidationErrors(['maxOccupancy']);
+    $this->patchJson($base,['maxOccupancy'=>1])
+        ->assertOk()->assertJsonPath('data.maxOccupancy',1);
+    $this->patchJson($base,['maxOccupancy'=>0])->assertUnprocessable()->assertJsonValidationErrors(['maxOccupancy']);
+    $this->patchJson($base,['maxOccupancy'=>65536])->assertUnprocessable()->assertJsonValidationErrors(['maxOccupancy']);
     $this->patchJson($base,['name'=>'Classic Plus'])->assertOk()
         ->assertJsonPath('data.name','Classic Plus');
+    $this->patchJson($base,['maxOccupancy'=>1])->assertOk();
 
-    expect((int) $type->fresh()->max_occupancy)->toBe(3);
+    expect((int) $type->fresh()->max_occupancy)->toBe(1);
+    expect(DB::table('reservation_records')->where('hotel_id',$hotel->id)->orderBy('id')->get()->toArray())->toEqual($before);
+    expect((int) $room->fresh()->room_type_id)->toBe((int) $type->id);
+    $this->getJson($base.'/photo')->assertOk()->assertJsonPath('data',$png);
     $this->getJson('/api/v1/hotels/'.$hotel->id.'/catalog-audit?subjectType=room_type&subjectId='.$type->id)
-        ->assertOk()->assertJsonCount(2, 'data');
+        ->assertOk()->assertJsonCount(3, 'data')
+        ->assertJsonPath('data.1.before.maxOccupancy',3)
+        ->assertJsonPath('data.1.after.maxOccupancy',1);
 });
 
 it('prevents room type reassignment if room or its type has reservations', function (): void {

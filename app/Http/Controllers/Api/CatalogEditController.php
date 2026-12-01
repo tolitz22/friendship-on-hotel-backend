@@ -33,15 +33,9 @@ final class CatalogEditController
             $type = $hotel->roomTypes()->lockForUpdate()->findOrFail($record->id);
             $before = ['name' => $type->name, 'maxOccupancy' => (int) $type->max_occupancy];
 
-            if (array_key_exists('maxOccupancy', $data)
-                && (int) $data['maxOccupancy'] !== (int) $type->max_occupancy
-                && DB::table('reservation_records')->where('hotel_id', $hotel->id)
-                    ->where('room_type_id', $type->id)->exists()) {
-                throw ValidationException::withMessages([
-                    'maxOccupancy' => ['Capacity changes are blocked while this room type has reservation records.'],
-                ]);
-            }
-
+            // Guest capacity is room-type metadata, not physical room inventory.
+            // Keep the existing reservation IDs, stay dates, assignments and
+            // financial records intact; only update the room type itself.
             if (isset($data['name'])) {
                 $name = trim($data['name']);
                 if ($name === '') {
