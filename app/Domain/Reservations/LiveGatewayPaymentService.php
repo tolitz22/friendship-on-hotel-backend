@@ -158,7 +158,7 @@ final class LiveGatewayPaymentService
                     } catch (\InvalidArgumentException) {
                         $outcome = ['status' => 'mismatch', 'exception_code' => 'provider_payment_mismatch'];
                     }
-                } elseif (($a['status'] ?? null) === 'expired') {
+                } elseif ($row->status === 'expired' || ($a['status'] ?? null) === 'expired') {
                     $outcome = ['status' => 'expired', 'exception_code' => null];
                 } elseif (!$this->active($hold)) {
                     $expired = $this->client($merchant)->post('/v1/checkout_sessions/'.$session.'/expire');
@@ -179,7 +179,11 @@ final class LiveGatewayPaymentService
             $current = DB::table('online_booking_live_sessions')->where('hotel_id', $hotel->id)->where('hold_id', $id)->lockForUpdate()->firstOrFail();
             abort_unless($current->provider_session_id === $session && $current->merchant_id === $merchant['merchantId']
                 && hash_equals($current->credential_fingerprint, $merchant['fingerprint']), 409);
-            if (in_array($current->status, ['verified','late_payment','mismatch'], true) || ($current->status === 'expired' && (!$paidNotification || $evidence === null))) return $this->present($hotel, $current, $hold);
+            if (in_array($current->status, ['verified','late_payment','mismatch'], true)) return $this->present($hotel, $current, $hold);
+            if ($current->status === 'expired' && (!$paidNotification || $evidence === null)) {
+                DB::table('online_booking_live_sessions')->where('hold_id',$id)->update(['last_checked_at'=>now()]);
+                return $this->present($hotel, $current, $hold);
+            }
             if ($evidence !== null) {
                 $duplicate = DB::table('online_booking_live_receipts')->where('provider_payment_id', $evidence['provider_payment_id'])->exists()
                     || DB::table('online_booking_payments')->where('hold_id', $id)->orWhere('provider_payment_id', $evidence['provider_payment_id'])

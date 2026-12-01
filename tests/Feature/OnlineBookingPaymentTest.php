@@ -613,3 +613,61 @@ it('reserves a full expired hold refund once and never repeats an ambiguous prov
     expect(DB::table('financial_posting_journals')->count())->toBe(0);
     expect(DB::table('reservation_records')->count())->toBe(0);
 });
+
+it('authenticates live event intake and recovers missed late payment without reopening inventory', function (): void {
+    [$hotel,$hold,$secret]=sandboxPaymentFixture();
+    $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+    $key='sk_live_releasefixture';$signing='whsk_live_fixture_only_12345678901234567890';
+    config(['online_payments.live_webhook_enabled'=>true,'online_payments.live_webhook_worker_enabled'=>false,
+        'online_payments.live_retrieval_enabled'=>true,'online_payments.live_merchant_map'=>$hotel->id.':merchant_fixture',
+        'online_payments.live_credentials'=>json_encode([(string)$hotel->id=>['merchantId'=>'merchant_fixture','secretKey'=>$key,
+            'returnUrl'=>'https://example.test/return','methods'=>['gcash'],'webhookSecret'=>$signing]])]);
+    DB::table('online_booking_holds')->where('id',$hold)->update(['status'=>'expired','created_at'=>now()->subMinutes(10),'expires_at'=>now()->subMinute()]);
+    DB::table('online_booking_live_sessions')->insert(['hold_id'=>$hold,'hotel_id'=>$hotel->id,'merchant_id'=>'merchant_fixture',
+        'credential_fingerprint'=>hash('sha256',$key),'reference'=>'PMS-LIVE-'.$hold,'amount_minor'=>140000,
+        'provider_session_id'=>'cs_releasefixture','status'=>'expired','created_at'=>now(),'updated_at'=>now()]);
+    $path='/api/v1/integrations/paymongo/live/'.$hotel->id.'/events';
+    $admin='/api/v1/hotels/'.$hotel->id.'/online-booking-live-payments/'.$hold.'/reconcile';
+    $body=['data'=>['id'=>'evt_releasefixture','type'=>'event','attributes'=>['livemode'=>true,'type'=>'checkout_session.payment.paid',
+        'data'=>['id'=>'cs_releasefixture','type'=>'checkout_session','attributes'=>['billing'=>['email'=>'private@example.test']]]]]];
+    $send=function(array $payload,?int $timestamp=null,bool $valid=true)use($path,$signing){
+        $raw=json_encode($payload,JSON_THROW_ON_ERROR);$t=(string)($timestamp??now()->timestamp);
+        $sig=$valid?hash_hmac('sha256',$t.'.'.$raw,$signing):str_repeat('0',64);
+        return $this->call('POST',$path,[],[],[],['CONTENT_TYPE'=>'application/json','HTTP_ACCEPT'=>'application/json',
+            'HTTP_PAYMONGO_SIGNATURE'=>'t='.$t.',te=,li='.$sig],$raw);
+    };
+    $resource=['data'=>['id'=>'cs_releasefixture','attributes'=>['livemode'=>true,
+        'reference_number'=>'PMS-LIVE-'.$hold,'status'=>'expired','payments'=>[]]]];
+    Http::preventStrayRequests();
+    Http::fake(function($request)use(&$resource){
+        if($request->method()!=='GET'||$request->url()!=='https://api.paymongo.com/v1/checkout_sessions/cs_releasefixture')
+            throw new \RuntimeException('Unexpected provider request.');
+        return Http::response($resource);
+    });
+    $send($body,null,false)->assertUnauthorized();
+    $send($body,now()->subMinutes(6)->timestamp)->assertUnauthorized();
+    $sandbox=$body;$sandbox['data']['attributes']['livemode']=false;
+    $send($sandbox)->assertUnprocessable();
+    $send($body)->assertAccepted()->assertJsonPath('data.status','queued');
+    $send($body)->assertAccepted()->assertJsonPath('data.replayed',true);
+    $changed=$body;$changed['data']['attributes']['data']['attributes']['billing']['email']='changed@example.test';
+    $send($changed)->assertConflict();
+    expect(DB::table('live_gateway_events')->count())->toBe(1);
+    Http::assertNothingSent();
+    $this->postJson($admin)->assertOk()->assertJsonPath('data.status','expired')->assertJsonPath('data.verified',false);
+    $resource['data']['attributes']['payments']=[['id'=>'pay_releasefixture','attributes'=>['status'=>'paid','currency'=>'PHP',
+        'livemode'=>true,'amount'=>140000,'fee'=>3500,'net_amount'=>136500,'paid_at'=>now()->subSeconds(30)->timestamp]]];
+    $this->postJson($admin)->assertOk()->assertJsonPath('data.status','late_payment')->assertJsonPath('data.verified',true)
+        ->assertJsonPath('data.bookingConfirmed',false);
+    $this->postJson($admin)->assertOk()->assertJsonPath('data.status','late_payment');
+    Http::assertSentCount(2);
+    config(['online_payments.live_webhook_worker_enabled'=>true]);
+    expect(app(\App\Domain\Reservations\LiveGatewayWebhookService::class)->sweep())->toBe(1);
+    expect(DB::table('live_gateway_events')->where('provider_event_id','evt_releasefixture')->value('status'))->toBe('processed');
+    Http::assertSentCount(2);
+    expect(DB::table('online_booking_live_receipts')->where('hold_id',$hold)->count())->toBe(1);
+    expect(DB::table('online_booking_holds')->where('id',$hold)->value('status'))->toBe('expired');
+    expect(DB::table('reservation_records')->count())->toBe(0);
+    expect(DB::table('folio_payment_records')->count())->toBe(0);
+    expect(DB::table('financial_posting_journals')->count())->toBe(0);
+});

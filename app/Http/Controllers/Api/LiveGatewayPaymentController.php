@@ -20,5 +20,5 @@ final class LiveGatewayPaymentController
         return $this->response($this->service->status($slug,$hold,$d['checkoutSecret']));
     }
     public function index(Hotel $hotel): JsonResponse { return $this->response($this->service->index($hotel)); }
-    public function reconcile(Hotel $hotel,string $hold): JsonResponse { return $this->response($this->service->reconcile($hotel,$hold)); }
+    public function reconcile(Hotel $hotel,string $hold): JsonResponse { return $this->response($this->service->reconcile($hotel,$hold,true)); }
 }

@@ -49,6 +49,8 @@ final class FinanceFolioIndexTest extends TestCase
         Schema::create('folio_payment_records', function (Blueprint $t): void {
             $t->id(); $t->unsignedBigInteger('hotel_id'); $t->unsignedBigInteger('folio_id');
             $t->string('status'); $t->bigInteger('amount_minor');
+            // Match the migrated ledger contract; real engines reject nonexistent columns.
+            $t->string('method')->default('cash');
         });
         Schema::create('folio_settlement_signoffs', function (Blueprint $t): void {
             $t->id(); $t->unsignedBigInteger('hotel_id'); $t->unsignedBigInteger('folio_id');
