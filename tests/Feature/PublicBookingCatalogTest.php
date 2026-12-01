@@ -138,4 +138,55 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     config(['booking.public_actor_map' => $hotel->id.':'.$user->id]);
     $this->postJson($bookingPath, $auto)->assertCreated()->assertJsonPath('data.status', 'confirmed');
     expect(DB::table('reservation_records')->where('booking_source', 'website')->count())->toBe(2);
+
+    // Synthetic live-mode evidence exists only in the test database. No PayMongo call.
+    $this->putJson('/api/v1/hotels/'.$hotel->id.'/online-booking-settings', [...$manual,
+        'revision' => 4, 'confirmationMode' => 'automatic', 'paymentMode' => 'online_required',
+        'advanceKind' => 'percent', 'advanceValue' => 5000])->assertOk();
+    $paidQuote = [...$autoQuote, 'checkIn' => $autoQuote['checkOut'],
+        'checkOut' => now($hotel->timezone ?: 'Asia/Manila')->addDays(5)->toDateString(), 'paymentChoice' => 'online'];
+    $paidToken = $this->postJson($public.'/quotes', $paidQuote)->assertOk()->assertJsonPath('data.advanceMinor', 140000)->json('data.quoteToken');
+    $paidSecret = bin2hex(random_bytes(32));
+    $paidHold = $this->postJson($holdPath, ['quoteToken' => $paidToken, 'checkoutSecret' => $paidSecret])->assertCreated()->json('data.id');
+    $paid = [...$submission, 'holdId' => $paidHold, 'checkoutSecret' => $paidSecret];
+    config(['online_payments.live_conversion_enabled' => true,
+        'online_payments.live_merchant_map' => $hotel->id.':merchant_fixture',
+        'financial_accounting.enable_verified_settlement' => true]);
+    $this->postJson($bookingPath, $paid)->assertConflict();
+    $evidence = ['hold_id' => $paidHold, 'hotel_id' => $hotel->id, 'merchant_id' => 'merchant_fixture',
+        'provider_session_id' => 'cs_livefixture', 'provider_payment_id' => 'pay_livefixture',
+        'mode' => 'test', 'currency' => 'PHP', 'gross_minor' => 140000, 'fee_minor' => 3500, 'net_minor' => 136500,
+        'provider_paid_at' => now(), 'verified_at' => now(), 'evidence_sha256' => str_repeat('a', 64), 'status' => 'verified',
+        'created_at' => now(), 'updated_at' => now()];
+    DB::table('online_booking_live_receipts')->insert($evidence);
+    $this->postJson($bookingPath, $paid)->assertConflict();
+    DB::table('online_booking_live_receipts')->where('hold_id', $paidHold)->update(['mode' => 'live', 'merchant_id' => 'other_merchant']);
+    $this->postJson($bookingPath, $paid)->assertConflict();
+    DB::table('online_booking_live_receipts')->where('hold_id', $paidHold)->update(['merchant_id' => 'merchant_fixture', 'net_minor' => 136499]);
+    $this->postJson($bookingPath, $paid)->assertConflict();
+    DB::table('online_booking_live_receipts')->where('hold_id', $paidHold)->update(['net_minor' => 136500]);
+    // Without an open accounting period, both booking and receipt journals must roll back.
+    $this->postJson($bookingPath, $paid)->assertUnprocessable();
+    expect(DB::table('reservation_records')->where('booking_source', 'website')->count())->toBe(2);
+    expect(DB::table('online_booking_holds')->where('id', $paidHold)->value('status'))->toBe('held');
+    expect(DB::table('online_booking_requests')->where('hold_id', $paidHold)->exists())->toBeFalse();
+    expect(DB::table('folio_payment_records')->count())->toBe(0);
+    $businessDate = DB::table('financial_business_clocks')->where('hotel_id', $hotel->id)->value('business_date');
+    DB::table('financial_accounting_periods')->insert(['hotel_id' => $hotel->id, 'starts_on' => $businessDate, 'ends_on' => $businessDate, 'status' => 'open']);
+    $paidReference = $this->postJson($bookingPath, $paid)->assertCreated()->assertJsonPath('data.status', 'confirmed')->json('data.reference');
+    $this->postJson($bookingPath, $paid)->assertOk()->assertJsonPath('data.reference', $paidReference);
+    $live = DB::table('online_booking_live_receipts')->where('hold_id', $paidHold)->first();
+    expect($live->status)->toBe('converted');
+    expect(DB::table('reservation_records')->where('booking_source', 'website')->count())->toBe(3);
+    expect(DB::table('folio_payment_records')->where('method', 'paymongo')->count())->toBe(1);
+    expect(DB::table('folio_settlement_verifications')->where('payment_record_id', $live->folio_payment_record_id)->value('evidence_kind'))->toBe('gateway_receipt');
+    expect(DB::table('folio_settlement_allocations')->where('payment_record_id', $live->folio_payment_record_id)->count())->toBe(0);
+    expect(DB::table('cashier_shift_receipts')->where('payment_id', $live->folio_payment_record_id)->count())->toBe(0);
+    $summary = app(\App\Domain\Reservations\FolioAccountingService::class)->summary($hotel, (int) $live->reservation_record_id);
+    expect($summary['provisionalDifferenceMinor'])->toBe(140000);
+    foreach ([$live->receipt_journal_id, $live->deposit_journal_id] as $journal) {
+        $lines = DB::table('financial_posting_lines')->where('journal_id', $journal);
+        expect((int) (clone $lines)->sum('debit_minor'))->toBe((int) (clone $lines)->sum('credit_minor'));
+        expect((clone $lines)->where('account_code', 'cashier_cash')->exists())->toBeFalse();
+    }
 });
