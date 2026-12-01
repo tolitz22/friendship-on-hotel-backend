@@ -15,3 +15,7 @@ Route::post('/online-booking-gateway-accounting/payouts/{payout}/review', [Gatew
 
 Route::get('/online-booking-live-payments', [\App\Http\Controllers\Api\LiveGatewayPaymentController::class, 'index'])->middleware('throttle:60,1');
 Route::post('/online-booking-live-payments/{hold}/reconcile', [\App\Http\Controllers\Api\LiveGatewayPaymentController::class, 'reconcile'])->whereUuid('hold')->middleware('throttle:10,1');
+
+Route::get('/online-booking-live-payouts', [\App\Http\Controllers\Api\LiveGatewayPayoutController::class, 'index'])->middleware('throttle:60,1');
+Route::post('/online-booking-live-payouts', [\App\Http\Controllers\Api\LiveGatewayPayoutController::class, 'prepare'])->middleware('throttle:5,1');
+Route::post('/online-booking-live-payouts/{payout}/review', [\App\Http\Controllers\Api\LiveGatewayPayoutController::class, 'review'])->whereUuid('payout')->middleware('throttle:5,1');

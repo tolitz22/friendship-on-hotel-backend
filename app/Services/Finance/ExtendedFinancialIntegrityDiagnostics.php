@@ -86,6 +86,11 @@ final class ExtendedFinancialIntegrityDiagnostics
         } else {
             $notChecked[] = 'supplier_and_employee_payables';
         }
+        $gateway = app(LiveGatewayPayoutService::class)->integrity($hotel);
+        $checks[] = 'gateway_clearing_reconciliation';
+        $metrics['gatewayClearing'] = $gateway['metrics'];
+        foreach ($gateway['issues'] as $issue) $issues[] = $issue;
+        $notChecked[] = 'external_gateway_payout_and_bank_confirmation';
         $closing = null;
         if ($date !== null && $actor !== null) {
             // Reuse the actual GET readiness implementation; never call close().

@@ -43,7 +43,7 @@ final class GatewayDepositApplicationService
         abort_unless($actual === $expected,409,'Gateway journal amounts mismatch.');
     }
 
-    private function receipt(Hotel $hotel, object $folio, object $payment): object
+    public function verifiedConvertedReceipt(Hotel $hotel, object $folio, object $payment): object
     {
         $receipt=DB::table('online_booking_live_receipts')->where('hotel_id',$hotel->id)
             ->where('folio_payment_record_id',$payment->id)->first();
@@ -113,7 +113,7 @@ final class GatewayDepositApplicationService
             app(TaxAwareDispositionGuard::class)->assertIntact($folio);
             $payment=DB::table('folio_payment_records')->where('hotel_id',$hotel->id)->where('folio_id',$folio->id)->where('id',$paymentId)->lockForUpdate()->first();
             abort_unless($payment !== null,404);
-            $receipt=$this->receipt($hotel,$folio,$payment);
+            $receipt=$this->verifiedConvertedReceipt($hotel,$folio,$payment);
             $already=$this->allocated($hotel,$folio,$payment,$receipt);
             $remaining=(int)$payment->amount_minor-$already;
             if ($remaining === 0) return ['appliedMinor'=>0,'totalAppliedMinor'=>$already,'remainingDepositMinor'=>0,'allocationIds'=>[]];
@@ -154,7 +154,7 @@ final class GatewayDepositApplicationService
         $issues=[];
         foreach (DB::table('folio_payment_records')->where('hotel_id',$hotel->id)->where('folio_id',$folio->id)->where('method','paymongo')->get() as $payment) {
             try {
-                $receipt=$this->receipt($hotel,$folio,$payment);
+                $receipt=$this->verifiedConvertedReceipt($hotel,$folio,$payment);
                 $this->allocated($hotel,$folio,$payment,$receipt);
             } catch (HttpExceptionInterface|ValidationException|InvalidArgumentException) {
                 $issues[]='gateway_receipt_or_application_mismatch';
