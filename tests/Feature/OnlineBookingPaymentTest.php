@@ -344,3 +344,25 @@ it('retrieves complete mixed payout evidence and rejects unsupported or unmatche
     expect(DB::table('live_gateway_payouts')->count())->toBe(0);
     expect(DB::table('financial_posting_journals')->count())->toBe(0);
 });
+
+it('keeps queued webhook notifications inert while processing is disabled', function (): void {
+    [$hotel,$hold,$checkoutSecret]=sandboxPaymentFixture();
+    config(['online_payments.live_webhook_enabled'=>false,'online_payments.live_webhook_worker_enabled'=>false]);
+    $path='/api/v1/integrations/paymongo/live/'.$hotel->id.'/events';
+    $this->postJson($path,[])->assertNotFound();
+    $id=(string)Str::uuid();
+    DB::table('live_gateway_events')->insert(['id'=>$id,'hotel_id'=>$hotel->id,'merchant_id'=>'merchant_fixture',
+        'credential_fingerprint'=>str_repeat('a',64),'provider_event_id'=>'evt_fixture',
+        'event_type'=>'payment.refund.updated','resource_id'=>'ref_fixture','payment_id'=>'pay_fixture',
+        'payload_sha256'=>str_repeat('b',64),'status'=>'queued','next_attempt_at'=>now(),'created_at'=>now(),'updated_at'=>now()]);
+    Http::fake();
+    expect(app(\App\Domain\Reservations\LiveGatewayWebhookService::class)->sweep())->toBe(0);
+    Http::assertNothingSent();
+    $admin='/api/v1/hotels/'.$hotel->id.'/online-booking-live-events';
+    $this->getJson($admin)->assertOk()->assertJsonPath('data.events.0.status','queued')->assertJsonPath('data.events.0.ledgerPosted',false);
+    $this->postJson($admin.'/'.$id.'/retry')->assertConflict();
+    expect(fn()=>\App\Domain\Reservations\LiveGatewayWebhookService::assertNoPendingRisk($hotel,'pay_fixture'))
+        ->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect(DB::table('financial_posting_journals')->count())->toBe(0);
+    expect(DB::table('online_booking_live_receipts')->count())->toBe(0);
+});
