@@ -48,3 +48,8 @@ Artisan::command('pms:online-payment-readiness {--hotel=} {--json}', function ()
     }
     return $result['localPreflightPassed']?0:1;
 })->purpose('Read-only hotel-scoped online payment release preflight');
+
+Artisan::command('pms:online-booking-emails', function (): void {
+    $this->info('Confirmation email attempts: '.app(\App\Domain\Reservations\GuestConfirmationEmailService::class)->sweep());
+})->purpose('Deliver queued guest booking confirmations and prune expired payloads');
+\Illuminate\Support\Facades\Schedule::command('pms:online-booking-emails')->everyMinute()->withoutOverlapping(10);
