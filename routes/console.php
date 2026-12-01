@@ -36,3 +36,15 @@ Artisan::command('pms:online-live-events-process', function (): void {
     $this->info('Live event attempts: '.app(\App\Domain\Reservations\LiveGatewayWebhookService::class)->sweep());
 })->purpose('Process authenticated live gateway notifications without posting journals');
 \Illuminate\Support\Facades\Schedule::command('pms:online-live-events-process')->everyMinute()->withoutOverlapping(10);
+
+Artisan::command('pms:online-payment-readiness {--hotel=} {--json}', function (): int {
+    $id=(string)$this->option('hotel');
+    if(!preg_match('/^[1-9][0-9]*$/D',$id)||($hotel=\App\Models\Hotel::find($id))===null){$this->error('Supply an existing hotel ID with --hotel.');return 2;}
+    $result=app(\App\Services\Finance\OnlinePaymentReleaseReadiness::class)->inspect($hotel);
+    if($this->option('json'))$this->line(json_encode($result,JSON_THROW_ON_ERROR));
+    else{
+        $this->table(['Local check','Result'],array_map(fn($c)=>[$c['check'],$c['passed']?'PASS':'BLOCKED'],$result['checks']));
+        $this->warn('Local checks only. This command does not verify provider acceptance or authorize production.');
+    }
+    return $result['localPreflightPassed']?0:1;
+})->purpose('Read-only hotel-scoped online payment release preflight');

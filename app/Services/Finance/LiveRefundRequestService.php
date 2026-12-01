@@ -17,7 +17,7 @@ final class LiveRefundRequestService {
             &&(bool)config('online_payments.live_exception_import_enabled',false)
             &&(bool)config('online_payments.live_refund_posting_enabled',false);
     }
-    private function gate():void {abort_unless($this->enabled(),409,'Live refund submission disabled.');}
+    private function gate(Hotel $hotel):void {abort_unless($this->enabled() && OnlinePaymentReleaseReadiness::authorized($hotel,'refund'),409,'Live refund submission is not released for this hotel.');}
     private function row(Hotel $h,string $id,bool $lock=false):object {
         $q=DB::table('live_refund_submissions')->where('hotel_id',$h->id)->where('hold_id',$id);
         return ($lock?$q->lockForUpdate():$q)->firstOrFail();
@@ -37,6 +37,12 @@ final class LiveRefundRequestService {
     }
     private function merchant(Hotel $h,object $r):array {
         $m=app(LiveGatewayMerchant::class)->forHotel($h);
+        if(isset($r->provider_session_id)){
+            $s=DB::table('online_booking_live_sessions')->where('hotel_id',$h->id)->where('hold_id',$r->hold_id)->first();
+            abort_unless($s!==null&&$s->provider_session_id===$r->provider_session_id&&$s->merchant_id===$m['merchantId']
+                &&hash_equals($s->credential_fingerprint,$m['fingerprint'])&&in_array($s->status,['verified','late_payment'],true)
+                &&(int)$s->amount_minor===(int)$r->gross_minor,409,'Original checkout merchant evidence missing or changed.');
+        }
         abort_unless($m['merchantId']===$r->merchant_id&&(!isset($r->credential_fingerprint)||hash_equals($r->credential_fingerprint,$m['fingerprint'])),409,'Merchant changed.');
         return $m;
     }
@@ -44,9 +50,9 @@ final class LiveRefundRequestService {
         return Http::baseUrl('https://api.paymongo.com')->withBasicAuth($m['secretKey'],'')->acceptJson()->connectTimeout(4)->timeout(12)->withOptions(['allow_redirects'=>false]);
     }
     public function prepare(Hotel $h,int $actor,string $id,string $reason):array {
-        $this->gate();
+        $this->gate($h);
         return DB::transaction(function()use($h,$actor,$id,$reason){
-            $h=PlatformHotelAccess::lock((int)$h->id);$this->gate();
+            $h=PlatformHotelAccess::lock((int)$h->id);$this->gate($h);
             $old=DB::table('live_refund_submissions')->where('hotel_id',$h->id)->where('hold_id',$id)->first();
             if($old!==null){abort_unless($old->reason===trim($reason),409,'Refund request already reserved.');return $this->present($old);}
             $r=$this->receipt($h,$id);$m=$this->merchant($h,$r);
@@ -78,7 +84,7 @@ final class LiveRefundRequestService {
         },3);
     }
     public function submit(Hotel $h,int $actor,string $id,string $note):array {
-        $this->gate();$initial=$this->row($h,$id);
+        $this->gate($h);$initial=$this->row($h,$id);
         abort_if((int)$initial->prepared_by===$actor,403,'Independent approval required.');
         if($initial->status!=='prepared')return $this->present($initial);
         $m=$this->merchant($h,$initial);$r=$this->receipt($h,$id);
@@ -90,9 +96,9 @@ final class LiveRefundRequestService {
             &&($a['livemode']??null)===true&&($a['currency']??null)==='PHP'&&($a['status']??null)==='paid'
             &&($a['amount']??null)===(int)$r->gross_minor&&($a['refunds']??null)===[],409,'Provider must confirm paid amount and explicit empty refund history.');
         $claimed=DB::transaction(function()use($h,$actor,$id,$note,$initial){
-            $h=PlatformHotelAccess::lock((int)$h->id);$this->gate();$row=$this->row($h,$id,true);
+            $h=PlatformHotelAccess::lock((int)$h->id);$this->gate($h);$row=$this->row($h,$id,true);
             if($row->status!=='prepared')return false;
-            abort_if((int)$row->prepared_by===$actor,403);$r=$this->receipt($h,$id);$this->merchant($h,$row);
+            abort_if((int)$row->prepared_by===$actor,403);$r=$this->receipt($h,$id);$this->merchant($h,$r);$this->merchant($h,$row);
             abort_unless($r->provider_payment_id===$row->provider_payment_id&&(int)$r->gross_minor===(int)$row->amount_minor,409,'Receipt changed.');
             DB::table('live_refund_submissions')->where('hold_id',$id)->update(['status'=>'attempted','approved_by'=>$actor,
                 'approval_note'=>trim($note),'attempted_at'=>now(),'updated_at'=>now()]);
@@ -111,7 +117,9 @@ final class LiveRefundRequestService {
         }
     }
     public function verify(Hotel $h,string $id,string $refundId):array {
-        $this->gate();$r=$this->row($h,$id);
+        // Read-only verification remains available after withdrawal of submission approval.
+        abort_unless(config('online_payments.live_retrieval_enabled',false),409,'Live retrieval disabled.');
+        $r=$this->row($h,$id);
         abort_unless($r->attempted_at!==null&&$r->approved_by!==null,409,'No authorized submission.');
         abort_unless($r->provider_refund_id===null||$r->provider_refund_id===$refundId,409,'Refund identity differs.');
         $m=$this->merchant($h,$r);
@@ -130,7 +138,7 @@ final class LiveRefundRequestService {
         return false;
     }
     public function index(Hotel $h):array {
-        return ['hotelId'=>(string)$h->id,'enabled'=>$this->enabled(),'requests'=>DB::table('live_refund_submissions')->where('hotel_id',$h->id)
+        return ['hotelId'=>(string)$h->id,'enabled'=>$this->enabled() && OnlinePaymentReleaseReadiness::authorized($h,'refund'),'requests'=>DB::table('live_refund_submissions')->where('hotel_id',$h->id)
             ->orderByDesc('created_at')->limit(100)->get()->map(fn($r)=>$this->present($r))->all()];
     }
     private function present(object $r):array {

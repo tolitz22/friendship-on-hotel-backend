@@ -25,6 +25,7 @@ it('lets active staff manage only their own private avatar', function (): void {
     expect($staff->fresh()->avatar_object_key)->toBe($saved->avatar_object_key);
     $this->putJson($url,['userId'=>(string)$staff->id,'avatar'=>null])->assertOk()->assertJsonPath('data',null);
     expect($staff->fresh()->avatar_object_key)->toBeNull();
+    $this->getJson($url)->assertOk()->assertJsonPath('data',null);
 });
 
 it('does not report a successful avatar when bucket storage fails', function (): void {

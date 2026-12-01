@@ -79,7 +79,9 @@ it('writes hotel logos to private object storage while preserving legacy reads a
     $this->putJson($url,['logo'=>$png])->assertOk();
     expect($hotel->fresh()->logo_object_key)->toBe($saved->logo_object_key);
     $this->putJson($url,['logo'=>'data:image/png;base64,AAAA'])->assertUnprocessable();
-    $this->getJson('/api/v1/hotels/'.$other->id.'/logo')->assertForbidden();
+    // Preserve the membership middleware's anti-enumeration contract.
+    $this->getJson('/api/v1/hotels/'.$other->id.'/logo')->assertNotFound();
+    $this->putJson('/api/v1/hotels/'.$other->id.'/logo',['logo'=>$png])->assertNotFound();
     $this->putJson($url,['logo'=>null])->assertOk()->assertJsonPath('data',null);
     expect($hotel->fresh()->logo_object_key)->toBeNull();
     $this->getJson($url)->assertOk()->assertJsonPath('data',null);

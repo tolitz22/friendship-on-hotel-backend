@@ -573,11 +573,16 @@ it('reserves a full expired hold refund once and never repeats an ambiguous prov
         'provider_session_id'=>'cs_submitfixture','provider_payment_id'=>'pay_submitfixture','mode'=>'live','currency'=>'PHP',
         'gross_minor'=>140000,'fee_minor'=>3500,'net_minor'=>136500,'provider_paid_at'=>now(),'verified_at'=>now(),
         'evidence_sha256'=>str_repeat('a',64),'status'=>'verified']);
+    DB::table('online_booking_live_sessions')->insert(['hold_id'=>$hold,'hotel_id'=>$hotel->id,'merchant_id'=>'merchant_fixture',
+        'credential_fingerprint'=>hash('sha256',$key),'reference'=>'PMS-LIVE-'.$hold,'amount_minor'=>140000,
+        'provider_session_id'=>'cs_submitfixture','status'=>'late_payment','created_at'=>now(),'updated_at'=>now()]);
     $path='/api/v1/hotels/'.$hotel->id.'/online-booking-live-refunds/'.$hold;
     $reason=['reason'=>'Expired checkout hold with verified unused funds'];
     $approval=['note'=>'Independent authorization of the full unused payment','refundAuthorized'=>true];
     $this->postJson($path.'/prepare',$reason)->assertConflict();
     config(['online_payments.live_refund_submission_enabled'=>true]);
+    $this->postJson($path.'/prepare',$reason)->assertConflict();
+    config(['online_payments.live_refund_release_hotel_ids'=>(string)$hotel->id]);
     $id=$this->postJson($path.'/prepare',$reason)->assertOk()->assertJsonPath('data.amountMinor',140000)->json('data.requestId');
     $this->postJson($path.'/prepare',$reason)->assertOk()->assertJsonPath('data.requestId',$id);
     $this->postJson($path.'/submit',$approval)->assertForbidden();
@@ -597,8 +602,11 @@ it('reserves a full expired hold refund once and never repeats an ambiguous prov
     $this->postJson($path.'/submit',$approval)->assertOk()->assertJsonPath('data.status','unknown');
     $this->postJson($path.'/submit',$approval)->assertOk()->assertJsonPath('data.status','unknown');
     Http::assertSentCount(3);
+    config(['online_payments.live_refund_release_hotel_ids'=>'']);
+    $this->postJson($path.'/submit',$approval)->assertConflict();
     $this->postJson($path.'/verify',['refundId'=>'ref_submitfixture'])->assertOk()->assertJsonPath('data.status','provider_succeeded')
         ->assertJsonPath('data.ledgerPosted',false);
+    config(['online_payments.live_refund_release_hotel_ids'=>(string)$hotel->id]);
     $this->postJson($path.'/submit',$approval)->assertOk()->assertJsonPath('data.status','provider_succeeded');
     Http::assertSentCount(4);
     expect(app(\App\Services\Finance\LiveRefundRequestService::class)->unresolved((int)$hotel->id))->toBeTrue();

@@ -44,10 +44,12 @@ final class LiveGatewayPaymentService
             && config('online_payments.live_conversion_enabled', false) && config('booking.public_holds_enabled', false)
             && config('booking.public_reservations_enabled', false) && config('financial_accounting.enable_verified_settlement', false), 404);
         $hotel = $this->catalog->resolve($slug);
+        abort_unless(\App\Services\Finance\OnlinePaymentReleaseReadiness::authorized($hotel, 'checkout'),404);
         $merchant = $this->merchants->forHotel($hotel);
         [$session, $created] = DB::transaction(function () use ($hotel, $slug, $id, $secret, $merchant): array {
             $hotel = PlatformHotelAccess::lock((int) $hotel->id);
             PlatformHotelAccess::requireNewBooking($hotel);
+            abort_unless(\App\Services\Finance\OnlinePaymentReleaseReadiness::authorized($hotel, 'checkout'),404);
             abort_unless((int) $this->catalog->resolve($slug)->id === (int) $hotel->id, 404);
             $hold = $this->hold($hotel, $id, $secret);
             DB::table('room_types')->where('hotel_id', $hotel->id)->where('id', $hold->room_type_id)->lockForUpdate()->firstOrFail();
@@ -221,7 +223,7 @@ final class LiveGatewayPaymentService
         $configured = false;
         try { $this->merchants->forHotel($hotel); $configured = true; } catch (\Throwable) {}
         return ['hotelId'=>(string)$hotel->id,'merchantConfigured'=>$configured,
-            'checkoutEnabled'=>$configured && (bool)config('online_payments.live_checkout_enabled',false),
+            'checkoutEnabled'=>$configured && (bool)config('online_payments.live_checkout_enabled',false) && \App\Services\Finance\OnlinePaymentReleaseReadiness::authorized($hotel,'checkout'),
             'retrievalEnabled'=>$configured && (bool)config('online_payments.live_retrieval_enabled',false),
             'sessions'=>DB::table('online_booking_live_sessions')->where('hotel_id',$hotel->id)->orderByDesc('created_at')->limit(100)->get()
                 ->map(fn($r)=>$this->present($hotel,$r,$this->hold($hotel,$r->hold_id)))->all()];
@@ -235,6 +237,7 @@ final class LiveGatewayPaymentService
             'exceptionCode'=>$row->exception_code];
         if ($guest) {
             $result['checkoutUrl'] = $row->status === 'active' && $this->active($hold) && config('online_payments.live_checkout_enabled',false)
+                && \App\Services\Finance\OnlinePaymentReleaseReadiness::authorized($hotel,'checkout')
                 && $row->checkout_url_encrypted !== null ? Crypt::decryptString($row->checkout_url_encrypted) : null;
         } else {
             $result['reference']=$row->reference; $result['providerSessionId']=$row->provider_session_id;

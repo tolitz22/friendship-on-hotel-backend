@@ -19,7 +19,9 @@ final class UserAvatarController
 
     public function show(Request $request): JsonResponse
     {
-        $user = $request->user();
+        // Reload persisted avatar metadata rather than using a cached guard model.
+        $user = User::query()->findOrFail($request->user()->id);
+        abort_unless($user->is_active && !$user->must_change_password, 403);
         $avatar = null;
         if ($user->avatar_object_key !== null) {
             try {

@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 return [
+    // Explicit release authorization: empty means no new real financial operations.
+    'live_release_hotel_ids' => env('BOOKING_PAYMONGO_LIVE_RELEASE_HOTEL_IDS', ''),
+    'live_refund_release_hotel_ids' => env('BOOKING_PAYMONGO_LIVE_REFUND_RELEASE_HOTEL_IDS', ''),
     // Independent live gates. Leave checkout disabled until full finance acceptance.
     'live_webhook_enabled' => env('BOOKING_PAYMONGO_LIVE_WEBHOOK_ENABLED', false),
     'live_webhook_worker_enabled' => env('BOOKING_PAYMONGO_LIVE_WEBHOOK_WORKER_ENABLED', false),
