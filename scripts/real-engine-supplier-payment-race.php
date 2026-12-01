@@ -8,13 +8,10 @@ use App\Services\Finance\SupplierDirectoryService;
 use App\Services\Finance\SupplierBillPostingService;
 use App\Services\Finance\SupplierBillPaymentService;
 use App\Services\Finance\SupplierPayableAging;
-use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
-require dirname(__DIR__).'/vendor/autoload.php';
-$app = require dirname(__DIR__).'/bootstrap/app.php';
-$app->make(Kernel::class)->bootstrap();
+require __DIR__.'/support/real-engine-race-bootstrap.php';
 $driver = DB::getDriverName();
 if (getenv('APP_ENV') !== 'testing' || getenv('DB_DATABASE') !== 'friendship_on_hotel_test'
     || DB::connection()->getDatabaseName() !== 'friendship_on_hotel_test'

@@ -3,20 +3,19 @@
 declare(strict_types=1);
 
 use App\Domain\Reservations\CashierShiftService;
+use App\Domain\Reservations\ReadinessEnforcementPolicyService;
 use App\Domain\Reservations\ReservationStayLifecycleService;
 use App\Domain\Reservations\RoomReadinessService;
 use App\Http\Controllers\Api\HousekeepingTaskController;
+use App\Http\Controllers\Api\MaintenanceWorkOrderController;
 use App\Models\Hotel;
 use App\Models\User;
-use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\TransientToken;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
-require dirname(__DIR__).'/vendor/autoload.php';
-$app = require dirname(__DIR__).'/bootstrap/app.php';
-$app->make(Kernel::class)->bootstrap();
+require __DIR__.'/support/real-engine-race-bootstrap.php';
 
 $engine = DB::getDriverName();
 if (! app()->environment('testing') || ! in_array($engine, ['mysql', 'pgsql'], true)
@@ -48,6 +47,16 @@ if (($argv[1] ?? null) === 'worker') {
             'checkout' => app(ReservationStayLifecycleService::class)->transition(
                 $hotel, (int) $actorId, (int) $recordId, 'check_out',
             )['status'],
+            'checkin' => app(ReservationStayLifecycleService::class)->transition(
+                $hotel, (int) $actorId, (int) $recordId, 'check_in',
+            )['status'],
+            'maintenance' => 'http_'.app(MaintenanceWorkOrderController::class)->store(
+                staffRequest(User::findOrFail((int) $actorId), [
+                    'roomId' => (int) $parameter, 'title' => 'Synthetic safety restriction',
+                    'description' => 'Room requires maintenance before its next arrival.',
+                    'priority' => 'urgent', 'affectsRoom' => true,
+                ]), $hotel,
+            )->getStatusCode(),
             'cleaning', 'inspection' => raceHousekeeping($operation, $hotel, (int) $actorId, $recordId, (int) $parameter),
         };
         fwrite(STDOUT, $result."\n");
@@ -85,13 +94,14 @@ function raceHousekeeping(string $operation, Hotel $hotel, int $actor, string $t
     return 'http_'.$response->getStatusCode();
 }
 
-function runRace(array $operations, int $hotel, int $actor, int $record, int $parameter): array
+function runRace(array $operations, int $hotel, int $actor, int $record, int $parameter, ?int $secondActor = null): array
 {
     $workers = [];
     try {
-        foreach ($operations as $operation) {
+        foreach ($operations as $index => $operation) {
             $pipes = [];
-            $command = [PHP_BINARY, __FILE__, 'worker', $operation, (string) $hotel, (string) $actor, (string) $record, (string) $parameter];
+            $workerActor = $index === 0 ? $actor : ($secondActor ?? $actor);
+            $command = [PHP_BINARY, __FILE__, 'worker', $operation, (string) $hotel, (string) $workerActor, (string) $record, (string) $parameter];
             $worker = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => STDERR], $pipes);
             if (! is_resource($worker)) {
                 throw new RuntimeException('Could not start a race worker.');
@@ -232,3 +242,35 @@ if ($inspections !== $competing || $inspected['revision'] !== $finished['revisio
     throw new RuntimeException('Unexpected inspection race outcomes: '.json_encode($inspections));
 }
 echo "$engine: one cleaning completion, one conflict, one room inspection, one conflict.\n";
+
+$manager = User::create(['name' => 'QA manager', 'email' => 'qa-race-'.bin2hex(random_bytes(8)).'@example.test',
+    'password' => bin2hex(random_bytes(24))]);
+$hotel->memberships()->create(['user_id' => $manager->id, 'role' => 'admin']);
+app(ReadinessEnforcementPolicyService::class)->change($hotel, $manager->id, [
+    'expectedRevision' => 0, 'enforceAtCheckIn' => true,
+    'reason' => 'Enable readiness for this disposable race fixture only.',
+]);
+$today = now($hotel->timezone);
+$arrival = DB::table('reservation_records')->insertGetId([
+    'hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'assigned_room_id' => $room,
+    'reference' => 'QA-RACE-NEXT-ARRIVAL', 'lifecycle_state' => 'confirmed',
+    'check_in' => $today->toDateString(), 'check_out' => $today->copy()->addDay()->toDateString(),
+]);
+$arrivalRace = runRace(['maintenance', 'checkin'], $hotel->id, $manager->id, $arrival, $room, $actor->id);
+$workOrder = DB::table('maintenance_work_orders')->where('hotel_id', $hotel->id)->where('room_id', $room)->sole();
+$expectedState = match ($arrivalRace) {
+    ['checked_in', 'http_201'] => 'checked_in',
+    ['http_201', 'http_409'] => 'confirmed',
+    default => throw new RuntimeException('Unexpected check-in and maintenance results: '.json_encode($arrivalRace)),
+};
+$arrivalState = DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $arrival)->value('lifecycle_state');
+$checkinEvents = DB::table('reservation_booking_events')->where('hotel_id', $hotel->id)
+    ->where('reservation_record_id', $arrival)->where('event_type', 'check_in');
+$roomStatus = $readiness->show($hotel, $room);
+if ($arrivalState !== $expectedState || $checkinEvents->count() !== (int) ($expectedState === 'checked_in')
+    || ($expectedState === 'checked_in' && (int) $checkinEvents->value('actor_id') !== $actor->id)
+    || $workOrder->status !== 'open' || ! (bool) $workOrder->affects_room || (int) $workOrder->created_by !== $manager->id
+    || ! $roomStatus['enforcedAtCheckIn'] || $roomStatus['advisoryReady']) {
+    throw new RuntimeException('Check-in and maintenance results did not match the committed state.');
+}
+echo "$engine: competing check-in and room-impact maintenance produced ".implode(', ', $arrivalRace)."; state is $arrivalState.\n";
