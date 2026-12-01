@@ -69,6 +69,7 @@
 | Real HTTP payment interruption and restart | PASS on loopback PostgreSQL. A reset after commit and API restart preserved one receipt. The revoked token returned 401, the modified replay returned 409 and the valid replay returned the original ID. The drawer and journal reconciled. [Recovery evidence](QA-DATABASE-CONCURRENCY.md) |
 | Journal-bearing PostgreSQL restore | PASS for the recovered payment, reconciled drawer and routine expense journal. Source and restore matched and `pms:financial-integrity --hotel=1` exited 0 in the restore. [Backup evidence](BACKUP-AND-RECOVERY.md) |
 | Payment, drawer and expense regression after recovery probe | PASS, 37 tests and 901 assertions on SQLite. A separate one-property run verified all 32 routine mixed-workload requests with recovery mode disabled. |
+| Readiness lock contention | PASS for consistency, 780 writes per engine at 5, 25 and 100 workers. At 100 workers, one-hotel p95 was 3,254 ms on PostgreSQL and 3,691 ms on MySQL. Across ten hotels it was 433 ms and 676 ms. [Contention evidence](QA-DATABASE-CONCURRENCY.md) |
 
 ## Isolation and safety
 
