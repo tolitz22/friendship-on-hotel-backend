@@ -285,3 +285,60 @@ it('posts partial and full expired-hold refund deductions once without a booking
     $this->getJson($payouts)->assertOk()->assertJsonPath('data.metrics.reconciled',false);
     $this->postJson($path.'/'.$partial.'/post-refund',$payload)->assertConflict();
 });
+
+it('retrieves complete mixed payout evidence and rejects unsupported or unmatched offsets', function (): void {
+    [$hotel,$hold,$secret]=sandboxPaymentFixture();
+    $key='sk_live_mixedfixture';
+    $bankHash=hash('sha256','bank_fixture:000123456789');
+    config(['online_payments.live_merchant_map'=>$hotel->id.':merchant_fixture',
+        'online_payments.live_mixed_payout_enabled'=>false,
+        'online_payments.live_credentials'=>json_encode([(string)$hotel->id=>[
+            'merchantId'=>'merchant_fixture','secretKey'=>$key,'returnUrl'=>'https://example.test/return',
+            'methods'=>['gcash'],'payoutOrganizationId'=>'org_fixture','payoutBankDestinationSha256'=>$bankHash]])]);
+    $a=['organization'=>['id'=>'org_fixture'],'currency'=>'PHP','status'=>'deposited',
+        'bank_id'=>'bank_fixture','bank_account_number'=>'000123456789',
+        'last_payout_transfer'=>['receiver_account_number'=>'000123456789','status'=>'deposited'],
+        'amount'=>280000,'fee'=>7000,'refund_amount'=>50000,'net_amount'=>223000,
+        'converted_net_amount'=>223000,'status_updated_at'=>now()->timestamp];
+    $common=['organization_id'=>'org_fixture','payout_id'=>'po_mixedfixture','livemode'=>true,'currency'=>'PHP'];
+    $first=['id'=>'pay_mixedone','type'=>'payment','attributes'=>[...$common,'balance_transaction_id'=>'bal_mixedone',
+        'amount'=>140000,'fee'=>3500,'net_amount'=>136500]];
+    $second=['id'=>'pay_mixedtwo','type'=>'payment','attributes'=>[...$common,'balance_transaction_id'=>'bal_mixedtwo',
+        'amount'=>140000,'fee'=>3500,'net_amount'=>136500]];
+    $time=now()->timestamp;
+    $refund=['id'=>'ref_mixedfixture','type'=>'refund','attributes'=>[...$common,'balance_transaction_id'=>'bal_mixedrefund',
+        'payment_id'=>'pay_mixedone','amount'=>50000,'net_amount'=>50000,'transaction_at'=>$time]];
+    $body=['data'=>['id'=>'po_mixedfixture','type'=>'payout','attributes'=>$a]];
+    $page=['pagination'=>['next_cursor'=>null],'data'=>[$first,$second,$refund]];
+    Http::preventStrayRequests();
+    Http::fake(function($request)use(&$body,&$page){
+        return Http::response(str_contains($request->url(),'/transactions')?$page:$body);
+    });
+    $service=app(\App\Services\Finance\LiveGatewayPayoutEvidence::class);
+    expect(fn()=>$service->retrieve($hotel,'po_mixedfixture'))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    config(['online_payments.live_mixed_payout_enabled'=>true]);
+    $e=$service->retrieve($hotel,'po_mixedfixture');
+    expect($e['gross_minor'])->toBe(280000);
+    expect($e['fee_minor'])->toBe(7000);
+    expect($e['refund_offset_minor'])->toBe(50000);
+    expect($e['net_minor'])->toBe(223000);
+    expect($e['items'])->toHaveCount(2);
+    expect($e['refunds'])->toHaveCount(1);
+    $proof=['merchant_id'=>'merchant_fixture','organization_id'=>'org_fixture','provider_payout_id'=>'po_mixedfixture',
+        'provider_resource_id'=>'ref_mixedfixture','balance_transaction_id'=>'bal_mixedrefund','provider_payment_id'=>'pay_mixedone',
+        'kind'=>'refund','amount_minor'=>50000,'fee_minor'=>0,'deduction_minor'=>50000,
+        'provider_transaction_at'=>\Carbon\CarbonImmutable::createFromTimestamp($time,config('app.timezone','UTC'))->toDateTimeString()];
+    expect($e['refunds'][0]['evidence_sha256'])->toBe(hash('sha256',json_encode($proof,JSON_THROW_ON_ERROR)));
+    $page['data']=[$refund,$second,$first];
+    expect($service->retrieve($hotel,'po_mixedfixture')['provider_evidence_sha256'])->toBe($e['provider_evidence_sha256']);
+    $page['data']=[$first,$second,$refund,$refund];
+    expect(fn()=>$service->retrieve($hotel,'po_mixedfixture'))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $page['data']=[$first,$second,[...$refund,'type'=>'dispute']];
+    expect(fn()=>$service->retrieve($hotel,'po_mixedfixture'))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $page['data']=[$first,$second,$refund];
+    $body['data']['attributes']['net_amount']=223001;
+    $body['data']['attributes']['converted_net_amount']=223001;
+    expect(fn()=>$service->retrieve($hotel,'po_mixedfixture'))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect(DB::table('live_gateway_payouts')->count())->toBe(0);
+    expect(DB::table('financial_posting_journals')->count())->toBe(0);
+});
