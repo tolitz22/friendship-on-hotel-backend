@@ -11,7 +11,7 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 | QA00-005 | Deterministic two-hotel fixture | P0 | Isolated migrated DB | Unique synthetic roles/data for two hotels | Two durable synthetic hotels and distinct admins. Property A has an additional admin plus front desk, housekeeping and maintenance accounts, and one priced booking. Role session acceptance pending. | IN PROGRESS | Local | — |
 | QA00-006 | Browser evidence safety | P1 | Playwright installed | Generated state/artifacts not tracked | Missing ignore entries found and fixed; local artifacts retained | PASS | Frontend `.gitignore` | QA-DEF-003 |
 | QA01-001 | Backend SQLite suite | P0 | Dependencies installed | Full suite passes; skips explained | 759 passed, 7,605 assertions, one opt-in skip separately covered and one Windows symlink warning. The latest seven-day change was retested separately. | PASS | `php artisan test` | — |
-| QA01-002 | Backend syntax | P0 | PHP files | Zero syntax failures | 548 files checked with zero failures | PASS | `php -l` | — |
+| QA01-002 | Backend syntax | P0 | PHP files | Zero syntax failures | 560 files under app, routes, database, tests and scripts checked with zero failures | PASS | `php -l` | — |
 | QA01-003 | Backend formatting | P2 | Pint | Zero deviations | Broad baseline drift | FAIL | `vendor/bin/pint --test` | QA-DEF-004 |
 | QA01-004 | Backend dependency audit | P0 | Composer lock | No actionable high-risk advisory | Five initial Symfony advisories cleared after lockfile update | PASS | `composer audit --locked` | QA-DEF-001 |
 | QA01-005 | Frontend type/unit/build | P0 | Node dependencies | All pass | Typecheck and build passed. 430 tests across 94 files. | PASS | npm scripts | — |
@@ -31,7 +31,7 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 | QA11-001 | Daily Closing | P0 | Seven-day fixture | Each date closes exactly once | Seven consecutive API closes advanced the clock once per day and rejected replays. Broader reports, browser acceptance and recovery remain open. | IN PROGRESS | PHPUnit | — |
 | QA12-001 | Financial integrity | P0 | Persistent synthetic hotel | Diagnostics and independent totals reconcile | Automated diagnostics observed; persistent run pending | IN PROGRESS | PHPUnit/CLI | — |
 | QA13-001 | Reports | P1 | Synthetic known totals | Reports match independent expectations | Not started | NOT STARTED | — | — |
-| QA14-001 | Messaging/push/storage | P1 | Safe local doubles | Auth, ordering, retry and storage behavior pass | Not started | NOT STARTED | — | — |
+| QA14-001 | Messaging/push/storage | P1 | Safe local doubles | Auth, ordering, retry and storage behavior pass | 54 tests passed with private attachment and messaging authorization, retry and device checks. The disabled CLI scan inspected two synthetic hotels. Live browser messaging and storage across an application restart remain open. | IN PROGRESS | SQLite feature suite and loopback PostgreSQL CLI | — |
 | QA15-001 | Desktop/mobile UX | P1 | Browser viewports | Critical workflows usable | Mock matrix, cookie smoke, 390px real cashier workflow, and four live manager workspaces at all six widths passed. Other live pages, roles and workflows remain open. | IN PROGRESS | Playwright | QA-DEF-005 |
 | QA16-001 | Dual-engine concurrency/recovery | P0 | PostgreSQL/MySQL QA DBs | Real lock/race tests pass | Both row-lock tests and 29 race commands passed per engine, including cash/checkout overlap, turnover and enforced check-in versus room-impact maintenance. Other readiness races, contention measurements and broader recovery remain open. | IN PROGRESS | Local engines | QA-BLK-001, QA-DEF-008 |
 | QA17-001 | Seven-day simulation | P0 | Persistent synthetic hotel | Seven legitimate closes/reconciliations | 345 assertions passed, including priced early arrival, deposit evidence carried forward, no-show fee and refund reconciliation. Recovery, voids, discounts and full end-of-week reconciliation remain open. | IN PROGRESS | SevenBusinessDayClosingTest on SQLite, PostgreSQL and MySQL | — |
@@ -41,4 +41,4 @@ Run `QA-20261130-01`. Status vocabulary follows the master specification. Counts
 
 ## Status counts
 
-PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 16; NOT STARTED 3; N/A 0.
+PASS 13; FAIL 1; BLOCKED 1; IN PROGRESS 17; NOT STARTED 2; N/A 0.

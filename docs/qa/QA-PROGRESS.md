@@ -55,6 +55,9 @@
 | Early arrival in seven-day fixture | PASS, 279 assertions on each of SQLite, PostgreSQL and MySQL. Priced early arrival required a reviewed extra night before check-in. |
 | Full SQLite rerun after the Daily Closing change | PASS with 759 tests and 7,605 assertions, one real-engine-only skip verified separately and one Windows symlink warning. This run preceded the seven-day deposit and no-show extension. |
 | Seven-day deposit and no-show extension | PASS, 345 assertions on each of SQLite, PostgreSQL and MySQL. Covers future deposit evidence, staged no-show fee and deposit recognition, allocation, external refund evidence and independent journal totals. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) |
+| Messaging, attachment and push regression | PASS, 54 tests and 762 assertions on SQLite. Covers tenant and recipient scoping, attachment validation and private downloads, idempotency and unread counts, device eligibility, mocked encrypted transport, abandoned leases, retry timing and scoped pruning. |
+| Push CLI with delivery disabled | On loopback PostgreSQL `foh_qa_browser`, `pms:push-check --scan` sampled two synthetic hotels, one hotel alert and zero eligible devices. It exited 1 with the two expected invalid-key codes. `pms:push-deliver` and `pms:push-prune` exited 0 with delivery disabled. No external push was sent. |
+| Latest PHP syntax rerun | PASS, 560 PHP files under `app`, `routes`, `database`, `tests` and `scripts`. |
 
 ## Isolation and safety
 
