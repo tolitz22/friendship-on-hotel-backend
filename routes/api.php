@@ -43,6 +43,7 @@ Route::prefix('v1')->group(function (): void {
                 require __DIR__.'/api/hotel/admin/public-profile.php';
                 require __DIR__.'/api/hotel/admin/public-room-types.php';
                 require __DIR__.'/api/hotel/admin/online-booking-settings.php';
+                require __DIR__.'/api/hotel/admin/online-booking-preview.php';
                 require __DIR__.'/api/hotel/admin/inventory-rates.php';
                 require __DIR__.'/api/hotel/admin/finance-payments.php';
                 require __DIR__.'/api/hotel/admin/reservation-corrections.php';

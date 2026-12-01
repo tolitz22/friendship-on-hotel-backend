@@ -2,6 +2,15 @@
 
 declare(strict_types=1);
 
-// Future guest-facing booking routes belong here, under /api/v1/public.
-// Intentionally empty: no guest endpoints are exposed until tenant publishing,
-// request validation, inventory holds, and public booking authorization are ready.
+use App\Http\Controllers\Api\PublicBookingCatalogController;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('hotels/{slug}')->where(['slug' => '[a-z0-9]+(?:-[a-z0-9]+)*'])->middleware('throttle:30,1,public-booking')->group(function (): void {
+    Route::get('/', [PublicBookingCatalogController::class, 'profile']);
+    Route::get('/logo', [PublicBookingCatalogController::class, 'logo']);
+    Route::get('/room-types', [PublicBookingCatalogController::class, 'rooms']);
+    Route::get('/room-types/{type}/photos/{photo}', [PublicBookingCatalogController::class, 'photo'])->whereNumber('type')->where('photo', 'legacy|[0-9]+');
+    Route::get('/policies', [PublicBookingCatalogController::class, 'policies']);
+    Route::get('/availability', [PublicBookingCatalogController::class, 'availability']);
+    Route::post('/quotes', [PublicBookingCatalogController::class, 'quote'])->middleware('throttle:10,1,public-booking-quotes');
+});

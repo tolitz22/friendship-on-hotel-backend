@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 return [
+    // Read-only pilot; never enables booking creation or payment.
+    'public_catalog_enabled' => env('BOOKING_PUBLIC_CATALOG_ENABLED', false),
+    'public_catalog_hotel_ids' => env('BOOKING_PUBLIC_CATALOG_HOTEL_IDS', ''),
     'tax_delta_amendments_enabled' => (bool) env('BOOKING_TAX_DELTA_AMENDMENTS_ENABLED', false),
     // Do not enable until folio, amendments, cancellation and accounting acceptance pass.
     'tax_charge_writes_enabled' => (bool) env('BOOKING_TAX_CHARGE_WRITES_ENABLED', false),
