@@ -12,20 +12,25 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Carbon;
 use Symfony\Component\HttpFoundation\Response;
+use Laravel\Sanctum\PersonalAccessToken;
 
 final class EnforceImpersonation
 {
     public function handle(Request $request, Closure $next): Response
     {
-        if (! $request->hasSession() || ! $request->session()->has('pms.impersonation')) {
+        $token = $request->user()?->currentAccessToken();
+        $bearer = $token instanceof PersonalAccessToken && (str_starts_with($token->name, 'pms-support:') || in_array('support:impersonation', $token->abilities ?? [], true));
+        $cookie = $request->hasSession() && $request->session()->has('pms.impersonation');
+        if (! $bearer && ! $cookie) {
             return $next($request);
         }
-
-        $id = $request->session()->get('pms.impersonation');
+        abort_if($bearer && $cookie, 403);
+        $id = $bearer ? substr($token->name, strlen('pms-support:')) : $request->session()->get('pms.impersonation');
+        abort_unless(is_string($id) && \Illuminate\Support\Str::isUuid($id), 401);
         $record = DB::table('platform_impersonations')->where('id', $id)->first();
         $user = $request->user();
         $valid = $record && ! $record->ended_at && config('platform.impersonation_enabled')
-            && ! $request->bearerToken() && (string) $record->target_user_id === (string) $user?->id
+            && ($bearer ? (bool) $request->bearerToken() && $token->name === 'pms-support:'.$id && $token->can('support:impersonation') : ! $request->bearerToken()) && (string) $record->target_user_id === (string) $user?->id
             && Carbon::parse($record->expires_at)->isFuture()
             && PlatformAccess::allowed(User::find($record->actor_id))
             && $user->is_active && ! $user->must_change_password
@@ -37,20 +42,24 @@ final class EnforceImpersonation
                 DB::table('platform_impersonations')->where('id', $id)->whereNull('ended_at')
                     ->update(['ended_at' => now(), 'end_reason' => 'expired_or_revoked']);
             }
-            Auth::guard('web')->logout();
-            $request->session()->invalidate();
-            $request->session()->regenerateToken();
+            if ($bearer) {
+                $token->delete();
+            } else {
+                Auth::guard('web')->logout();
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+            }
             abort(401, 'Support session expired or was revoked. Sign in again.');
         }
 
         $request->attributes->set('impersonation', [
             'id' => $id, 'actorId' => (string) $record->actor_id, 'targetUserId' => (string) $record->target_user_id,
             'hotelId' => (string) $record->hotel_id, 'expiresAt' => Carbon::parse($record->expires_at)->toIso8601String(),
-            'readOnly' => true,
+            'readOnly' => true, 'authMode' => $bearer ? 'bearer' : 'cookie',
         ]);
         $route = $request->route()->uri();
-        if (in_array($route, ['api/v1/auth/impersonation/stop', 'api/v1/auth/spa-logout'], true)) {
-            if ($route === 'api/v1/auth/spa-logout') {
+        if ($route === 'api/v1/auth/impersonation/stop' || $route === ($bearer ? 'api/v1/auth/logout' : 'api/v1/auth/spa-logout')) {
+            if ($route !== 'api/v1/auth/impersonation/stop') {
                 DB::table('platform_impersonations')->where('id', $id)->whereNull('ended_at')
                     ->update(['ended_at' => now(), 'end_reason' => 'signed_out']);
             }

@@ -63,7 +63,7 @@ class AuthController
             'email' => $user->email,
             'mustChangePassword' => (bool) $user->must_change_password,
             'platformAdmin' => \App\Support\PlatformAccess::allowed($user) && ! $request->attributes->has('impersonation'),
-            'impersonationEnabled' => (bool) config('platform.impersonation_enabled') && \App\Support\PlatformAccess::allowed($user) && $request->hasSession(),
+            'impersonationEnabled' => (bool) config('platform.impersonation_enabled') && \App\Support\PlatformAccess::allowed($user) && PlatformImpersonationController::authMode($request) !== null && ! $request->attributes->has('impersonation'),
             'impersonation' => $request->attributes->get('impersonation'),
             'hotels' => $user->memberships()->where('is_active', true)
                 ->when($request->attributes->has('impersonation'), fn ($q) => $q->where('hotel_id', $request->attributes->get('impersonation')['hotelId']))

@@ -35,3 +35,35 @@ it('restricts a browser support session to read-only access to one hotel and res
     expect(DB::table('platform_impersonations')->where('end_reason','exited')->count())->toBe(1);
     expect(PersonalAccessToken::count())->toBe(0);
 });
+
+it('exchanges a bearer operator token for restricted support access and requires the operator password to restore', function (): void {
+    config()->set('platform.impersonation_enabled', true);
+    $actor = User::create(['name'=>'Bearer Operator','email'=>'bearer-operator@example.test','password'=>'OperatorPassword123!']);
+    $staff = User::create(['name'=>'Bearer Staff','email'=>'bearer-staff@example.test','password'=>'StaffPassword123!']);
+    $hotel = Hotel::create(['name'=>'Support Property']);
+    $other = Hotel::create(['name'=>'Other Property']);
+    foreach ([$hotel, $other] as $property) {
+        HotelMembership::create(['hotel_id'=>$property->id,'user_id'=>$staff->id,'role'=>'admin','is_active'=>true]);
+    }
+    config()->set('platform.admin_ids', [(string) $actor->id]);
+    $original = $actor->createToken('hotel-pms', ['hotel:read']);
+    $this->withToken($original->plainTextToken)->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.impersonationEnabled',true);
+    Auth::forgetGuards();
+    $start = $this->withToken($original->plainTextToken)->postJson('/api/v1/platform/impersonation/start', ['hotelId'=>$hotel->id,'userId'=>$staff->id,'reason'=>'Support ticket','password'=>'OperatorPassword123!'])->assertOk()->assertJsonPath('data.authMode','bearer');
+    $support = $start->json('data.token');
+    expect(PersonalAccessToken::find($original->accessToken->id))->toBeNull();
+    Auth::forgetGuards();
+    $this->withToken($support)->getJson('/api/v1/auth/me')->assertOk()->assertJsonCount(1,'data.hotels')->assertJsonPath('data.impersonation.authMode','bearer');
+    Auth::forgetGuards();
+    $this->getJson('/api/v1/hotels/'.$other->id.'/staff')->assertNotFound();
+    Auth::forgetGuards();
+    $this->postJson('/api/v1/hotels/'.$hotel->id.'/guests', [])->assertForbidden();
+    Auth::forgetGuards();
+    $this->postJson('/api/v1/auth/impersonation/stop', ['password'=>'wrong'])->assertUnprocessable();
+    Auth::forgetGuards();
+    $restored = $this->postJson('/api/v1/auth/impersonation/stop', ['password'=>'OperatorPassword123!'])->assertOk()->json('data.token');
+    Auth::forgetGuards();
+    $this->withToken($support)->getJson('/api/v1/auth/me')->assertUnauthorized();
+    Auth::forgetGuards();
+    $this->withToken($restored)->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.platformAdmin',true);
+});
