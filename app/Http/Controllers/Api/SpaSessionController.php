@@ -26,6 +26,8 @@ final class SpaSessionController
     {
         $this->ensureEnabled($request);
 
+        abort_if($request->session()->has('pms.impersonation'), 403, 'Exit the support session before signing in.');
+
         $data = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],

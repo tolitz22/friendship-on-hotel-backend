@@ -11,6 +11,8 @@ final class SecurityLog
 {
     public const EVENTS = [
         'pms.security.platform.monitoring_viewed',
+        'pms.security.platform.impersonation_started',
+        'pms.security.platform.impersonation_ended',
         'pms.security.platform.hotels_viewed',
         'pms.security.platform.hotel_created',
         'pms.security.platform.hotel_access_changed',

@@ -81,7 +81,11 @@ Route::prefix('v1')->group(function (): void {
     Route::post('/auth/reset-password', [StaffPasswordController::class, 'reset'])->middleware('throttle:5,1');
     Route::post('/auth/accept-invitation', [StaffInvitationController::class, 'accept'])->middleware('throttle:5,1');
 
-    Route::middleware(['auth:sanctum', 'active.user'])->group(function (): void {
+    Route::middleware(['auth:sanctum', \App\Http\Middleware\EnforceImpersonation::class, 'active.user'])->group(function (): void {
+        Route::get('/platform/hotels/{hotel}/impersonation-users', [\App\Http\Controllers\Api\PlatformImpersonationController::class, 'users'])->whereNumber('hotel')->middleware([\App\Http\Middleware\EnsurePlatformAdmin::class, 'throttle:30,1']);
+        Route::post('/platform/impersonation/start', [\App\Http\Controllers\Api\PlatformImpersonationController::class, 'start'])->middleware([\App\Http\Middleware\EnsurePlatformAdmin::class, 'throttle:5,1']);
+        Route::get('/platform/impersonation/history', [\App\Http\Controllers\Api\PlatformImpersonationController::class, 'history'])->middleware([\App\Http\Middleware\EnsurePlatformAdmin::class, 'throttle:30,1']);
+        Route::post('/auth/impersonation/stop', [\App\Http\Controllers\Api\PlatformImpersonationController::class, 'stop'])->middleware('throttle:10,1');
         Route::post('/telemetry/frontend-errors', \App\Http\Controllers\Api\FrontendErrorController::class)->middleware('throttle:12,1,pms-frontend-errors');
         Route::get('/auth/me', [AuthController::class, 'me']);
         Route::get('/auth/me/avatar', [\App\Http\Controllers\Api\UserAvatarController::class, 'show'])->middleware('throttle:60,1,pms-avatar-read');
