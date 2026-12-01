@@ -77,6 +77,7 @@
 | Migrated folio-night tax and revenue checks | PASS, 20 tests and 123 assertions in the finance group on each native connection, with its tax-register report case using a separate SQLite fixture. The migrated folio tests verify balanced tax and revenue correction, a successful subsequent close and exact ledger totals. [Financial reconciliation](QA-FINANCIAL-INTEGRITY.md) |
 | Full SQLite rerun after QA-17 and the accounting fixture fix | PASS, 761 tests and 7,906 assertions. One real-engine-only skip was covered separately, and one Windows symlink warning remains. |
 | Live desktop cashier and housekeeping role smoke | PASS, six browser checks in 24.3 seconds on frontend `d986f1a`, using distinct manager, reception and housekeeping accounts. PostgreSQL verified that the seeded task was untouched and the fixture drawer reconciled with zero variance after the test. [Browser evidence](QA-LOCAL-BROWSER.md) |
+| Live mobile Daily Closing | PASS on frontend `efb4ece`. A synthetic manager initialized the date, resolved the open drawer blocker, recorded the review and closed the exact date. PostgreSQL confirmed the single close, zero journal discrepancy, and business-clock version 1. [Browser evidence](QA-LOCAL-BROWSER.md) |
 
 ## Isolation and safety
 
