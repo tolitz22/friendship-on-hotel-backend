@@ -20,7 +20,7 @@ final class LiveGatewayPayoutController
     }
     public function review(Request $request,Hotel $hotel,string $payout):JsonResponse
     {
-        $d=$request->validate(['decision'=>['required','in:post,reject'],'note'=>['required','string','min:10','max:500','regex:/\S/u']]);
+        $d=$request->validate(['decision'=>['required','in:post,reject'],'note'=>['required','string','min:10','max:500','regex:/\S/u'],'bankEvidenceReviewed'=>['required_if:decision,post','accepted_if:decision,post']]);
         return $this->response($this->service->review($hotel,(int)$request->user()->id,$payout,$d['decision'],$d['note']));
     }
 }

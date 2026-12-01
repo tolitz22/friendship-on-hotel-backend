@@ -190,6 +190,53 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
         expect((clone $lines)->where('account_code', 'cashier_cash')->exists())->toBeFalse();
     }
 
+    // OB-8B.5: provider data is mocked; no real payout or bank account is used.
+    $payoutPath = '/api/v1/hotels/'.$hotel->id.'/online-booking-live-payouts';
+    $bankHash = hash('sha256','bank_fixture:000123456789');
+    $merchantKey = 'sk_live_fixture_only';
+    config(['online_payments.live_retrieval_enabled'=>true,'online_payments.live_credentials'=>json_encode([
+        (string)$hotel->id=>['merchantId'=>'merchant_fixture','secretKey'=>$merchantKey,'returnUrl'=>'https://example.test/return',
+            'methods'=>['gcash'],'payoutOrganizationId'=>'org_fixture','payoutBankDestinationSha256'=>$bankHash],
+    ])]);
+    $provider = ['data'=>['id'=>'po_fixture','type'=>'payout','attributes'=>[
+        'organization'=>['id'=>'org_fixture'],'currency'=>'PHP','status'=>'deposited','bank_id'=>'bank_fixture',
+        'bank_account_number'=>'000123456789','last_payout_transfer'=>['receiver_account_number'=>'000123456789','status'=>'deposited'],
+        'amount'=>140000,'fee'=>3500,'net_amount'=>136500,'converted_net_amount'=>136500,'status_updated_at'=>now()->timestamp,
+    ]]];
+    $transactions = ['pagination'=>['next_cursor'=>null,'prev_cursor'=>null],'data'=>[
+        ['id'=>'pay_livefixture','type'=>'payment','attributes'=>['balance_transaction_id'=>'bal_fixture','organization_id'=>'org_fixture',
+            'payout_id'=>'po_fixture','livemode'=>true,'currency'=>'PHP','amount'=>140000,'fee'=>3500,'net_amount'=>136500]],
+    ]];
+    \Illuminate\Support\Facades\Http::preventStrayRequests();
+    \Illuminate\Support\Facades\Http::fake([
+        'https://api.paymongo.com/v1/payouts/po_fixture'=>\Illuminate\Support\Facades\Http::response($provider),
+        'https://api.paymongo.com/v1/payouts/po_fixture/transactions*'=>\Illuminate\Support\Facades\Http::response($transactions),
+    ]);
+    $bank = ['providerPayoutId'=>'po_fixture','bankNetMinor'=>136500,'bankDepositDate'=>$businessDate,
+        'bankReference'=>'BANK-TEST-001','statementReference'=>'STATEMENT-TEST-001','statementSha256'=>str_repeat('b',64)];
+    $this->postJson($payoutPath,$bank)->assertConflict();
+    config(['online_payments.live_payout_enabled'=>true]);
+    $this->postJson($payoutPath,[...$bank,'bankNetMinor'=>136499])->assertUnprocessable();
+    $this->getJson($payoutPath)->assertOk()->assertJsonPath('data.metrics.ledgerClearingMinor',136500);
+    $payout=$this->postJson($payoutPath,$bank)->assertOk()->assertJsonPath('data.status','pending')->json('data.id');
+    $this->postJson($payoutPath,$bank)->assertOk()->assertJsonPath('data.id',$payout);
+    $this->postJson($payoutPath,[...$bank,'bankReference'=>'BANK-TEST-002'])->assertConflict();
+    $reviewPayload=['decision'=>'post','note'=>'Independently matched synthetic bank statement','bankEvidenceReviewed'=>true];
+    $this->postJson($payoutPath.'/'.$payout.'/review',$reviewPayload)->assertForbidden();
+    $payoutReviewer=User::create(['name'=>'Payout reviewer','email'=>uniqid().'@example.test','password'=>'TestPassword123!']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$payoutReviewer->id,'role'=>'admin','is_active'=>true]);
+    Sanctum::actingAs($payoutReviewer,['hotel:read','hotel:write']);
+    $this->postJson($payoutPath.'/'.$payout.'/review',[...$reviewPayload,'bankEvidenceReviewed'=>false])->assertUnprocessable();
+    $journal=$this->postJson($payoutPath.'/'.$payout.'/review',$reviewPayload)->assertOk()->assertJsonPath('data.status','posted')->json('data.journalId');
+    $this->postJson($payoutPath.'/'.$payout.'/review',$reviewPayload)->assertOk()->assertJsonPath('data.journalId',$journal);
+    $this->getJson($payoutPath)->assertOk()->assertJsonPath('data.metrics.ledgerClearingMinor',0)->assertJsonPath('data.metrics.reconciled',true);
+    $payoutLines=DB::table('financial_posting_lines')->where('journal_id',$journal)->orderBy('line_number')->get();
+    expect($payoutLines->pluck('account_code')->all())->toBe(['hotel_bank','gateway_clearing']);
+    expect((int)$payoutLines[0]->debit_minor)->toBe(136500);
+    expect((int)$payoutLines[1]->credit_minor)->toBe(136500);
+    expect(DB::table('live_gateway_payout_items')->count())->toBe(1);
+    Sanctum::actingAs($user,['hotel:read','hotel:write']);
+
     // OB-8B.4: the deposit remains unapplied until an approved room-night
     // receivable exists. All clock and stay mutations here are test fixtures.
     $application = '/api/v1/hotels/'.$hotel->id.'/bookings/'.$live->reservation_record_id.'/payment-records/'.$live->folio_payment_record_id.'/gateway-application';

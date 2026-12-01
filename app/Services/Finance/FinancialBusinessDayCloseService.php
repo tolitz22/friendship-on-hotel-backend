@@ -34,6 +34,11 @@ final class FinancialBusinessDayCloseService
             $blockers['gateway_receipts'] = 'Reconcile unapplied live gateway receipts before closing the financial day.';
         }
 
+        if (Schema::hasTable('live_gateway_payouts') && DB::table('live_gateway_payouts')
+            ->where('hotel_id',$hotelId)->where('status','pending')->where('bank_deposit_date','<=',
+                DB::table('financial_business_clocks')->where('hotel_id',$hotelId)->value('business_date') ?? '0001-01-01')->exists()) {
+            $blockers['gateway_payouts']='Review pending gateway bank payouts before closing this date.';
+        }
         return $blockers;
     }
 

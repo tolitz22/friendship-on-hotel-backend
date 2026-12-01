@@ -115,6 +115,12 @@ final class LiveGatewayPayoutService
         abort_unless($actual===$this->lines((int)$row->net_minor),409,'Payout journal amount mismatch.');
         $items=DB::table('live_gateway_payout_items')->where('payout_id',$row->id);
         foreach(['gross_minor','fee_minor','net_minor'] as $field)abort_unless((int)(clone $items)->sum($field)===(int)$row->{$field},409,'Payout item total mismatch.');
+        foreach ($items->get() as $item) {
+            $r=DB::table('online_booking_live_receipts')->where('hotel_id',$hotel->id)->where('hold_id',$item->hold_id)->first();
+            abort_unless($r!==null && $r->mode==='live' && $r->status==='converted' && $r->merchant_id===$row->merchant_id
+                && $r->provider_payment_id===$item->provider_payment_id && (int)$r->gross_minor===(int)$item->gross_minor
+                && (int)$r->fee_minor===(int)$item->fee_minor && (int)$r->net_minor===(int)$item->net_minor,409,'Payout receipt linkage mismatch.');
+        }
     }
     public function integrity(Hotel $hotel): array
     {
