@@ -59,6 +59,9 @@
 | Push CLI with delivery disabled | On loopback PostgreSQL `foh_qa_browser`, `pms:push-check --scan` sampled two synthetic hotels, one hotel alert and zero eligible devices. It exited 1 with the two expected invalid-key codes. `pms:push-deliver` and `pms:push-prune` exited 0 with delivery disabled. No external push was sent. |
 | Latest PHP syntax rerun | PASS, 560 PHP files under `app`, `routes`, `database`, `tests` and `scripts`. |
 | Local messaging and attachment recovery | PASS, exact download after a separate Laravel process restart, one persisted row on replay, cross-hotel 404 and anonymous 401. Independent Chromium sessions also verified a committed message retry, offline recipient recovery, alert, read status and PDF download at 390px. [Local recovery evidence](QA-LOCAL-BROWSER.md) |
+| Messaging browser regression with controlled provider | PASS, 22 cases across desktop and mobile Chromium. Covers private socket authorization, simulated heartbeat failure and reconnect, polling fallback, announcements, uploads, retry and role-scoped actions. |
+| Reporting regression | PASS, 37 tests and 295 assertions on SQLite. Covers half-open demand dates, independent occupancy coverage, tax export scoping, open and closed accounting dates, revenue reversals, and housekeeping counts. Full report acceptance remains open. |
+| Seven-day historical reconciliation | PASS, 453 assertions on each of SQLite, PostgreSQL 16.11 and MySQL 8.4.13. Every closed report matched independent counts and totals after the final rollover. [Seven-day evidence](QA-SEVEN-DAY-SIMULATION.md) |
 
 ## Isolation and safety
 
@@ -70,4 +73,4 @@
 
 ## Next action
 
-Complete the remaining operation-level races and real browser workflows. Extend the seven-day scenario and benchmark mixed traffic. Profile the remaining Daily Closing latency. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. See [local browser setup](QA-LOCAL-BROWSER.md) for reproduction.
+Run the mixed-traffic benchmark with independent staff sessions, verify the remaining browser workflows and readiness races, and extend the seven-day scenario through financial corrections and recovery. The synthetic browser database `foh_qa_browser` carries two properties with distinct admin memberships. [Local browser setup](QA-LOCAL-BROWSER.md)

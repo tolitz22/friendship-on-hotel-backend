@@ -504,6 +504,31 @@ it('carries a paid stay, future reservation and drawer variances through seven c
         expect((int) $payableLines[$account]->sum('credit_minor') - (int) $payableLines[$account]->sum('debit_minor'))
             ->toBe($expectedLiability);
     }
+    $reports = $base.'/finance/night-audit-reconciliation?date=';
+    $days = [
+        [50000, 0, 0, 0], [162000, 0, 0, 0], [50000, 0, 0, 0], [50000, 0, 4, 420000],
+        [266500, -2500, 6, 54500], [51200, 1200, 1, 1200], [1399000, 0, 0, 0],
+    ];
+    foreach ($days as $offset => [$drawer, $variance, $journals, $total]) {
+        $this->getJson($reports.$expectedDates[$offset])->assertOk()
+            ->assertJsonPath('data.businessDate', $expectedDates[$offset])
+            ->assertJsonPath('data.financialJournalReconciled', true)
+            ->assertJsonPath('data.financialClose.status', 'completed')
+            ->assertJsonPath('data.financialClose.journalCount', $journals)
+            ->assertJsonPath('data.financialClose.debitsMinor', $total)
+            ->assertJsonPath('data.financialClose.creditsMinor', $total)
+            ->assertJsonPath('data.cashier.reconciledCountedCashMinor', $drawer)
+            ->assertJsonPath('data.cashier.varianceMinor', $variance)
+            ->assertJsonPath('data.kpis.recognizedRoomRevenueMinor', 0)
+            ->assertJsonPath('data.kpis.occupancyPercent', null)
+            ->assertJsonPath('data.kpis.adrMinor', null)
+            ->assertJsonPath('data.kpis.revparMinor', null)
+            ->assertJsonPath('data.noShow.recognizedRevenueMinor', $offset === 3 ? 100000 : 0)
+            ->assertJsonPath('data.expenses.netExpenseMinor', $offset === 4 ? 37000 : 0);
+    }
+    $this->getJson($reports.'2026-12-08')->assertOk()
+        ->assertJsonPath('data.financialClose.status', 'missing')
+        ->assertJsonPath('data.kpis.recognizedRoomRevenueMinor', null);
     expect(DB::table('financial_day_closes')->where('hotel_id', $hotel->id)
         ->orderBy('business_date')->pluck('business_date')->all())->toBe($expectedDates);
 });
