@@ -7,6 +7,7 @@ use App\Models\HotelMembership;
 use App\Models\Room;
 use App\Models\RoomType;
 use App\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
@@ -126,6 +127,71 @@ it('initializes an isolated property and advances its clock exactly once after a
     $this->assertDatabaseCount('financial_day_closes', 1);
     $this->assertDatabaseCount('financial_accounting_periods', 1);
     $this->assertDatabaseMissing('financial_business_clocks', ['hotel_id' => $otherHotel->id]);
+});
+
+it('uses hotel-local midnight while leaving the financial date open until a manager closes it', function (): void {
+    $this->travelTo(new DateTimeImmutable('2026-11-30T15:59:59Z'));
+    $fx = phase58Actors();
+    Sanctum::actingAs($fx['manager'], ['hotel:read', 'hotel:write']);
+    $base = '/api/v1/hotels/'.$fx['hotel']->id;
+    $clock = $base.'/finance/business-day';
+    $date = '2026-11-30';
+    $review = ['date' => $date, 'decision' => 'clear', 'acknowledged' => true,
+        'note' => 'Synthetic manager inspected the previous Manila business date.'];
+
+    $this->postJson($clock.'/initialize', ['businessDate' => '2026-12-01'])->assertUnprocessable();
+    $this->postJson($clock.'/initialize', ['businessDate' => $date])->assertCreated();
+    $this->getJson($base.'/night-audit/preview?date='.$date)->assertOk()->assertJsonPath('data.hotelDate', $date);
+    $this->postJson($base.'/night-audit/review', $review)->assertConflict();
+
+    $this->travelTo(new DateTimeImmutable('2026-11-30T16:00:01Z'));
+    $this->getJson($base.'/night-audit/preview?date='.$date)->assertOk()->assertJsonPath('data.hotelDate', '2026-12-01');
+    $this->getJson($clock)->assertOk()->assertJsonPath('data.businessDate', $date)->assertJsonPath('data.version', 0);
+    $this->postJson($base.'/night-audit/review', $review)->assertCreated()->assertJsonPath('data.status', 'reviewed');
+    $this->postJson($clock.'/close', ['businessDate' => $date, 'acknowledged' => true])->assertOk()
+        ->assertJsonPath('data.nextBusinessDate', '2026-12-01');
+    $this->getJson($clock)->assertOk()->assertJsonPath('data.businessDate', '2026-12-01')->assertJsonPath('data.version', 1);
+    $this->assertDatabaseCount('financial_day_closes', 1);
+});
+
+it('rolls back the close and clock advance if the transaction fails before commit', function (): void {
+    $this->travelTo(new DateTimeImmutable('2026-12-01T10:00:00+08:00'));
+    $fx = phase58Actors();
+    Sanctum::actingAs($fx['manager'], ['hotel:read', 'hotel:write']);
+    $base = '/api/v1/hotels/'.$fx['hotel']->id;
+    $clock = $base.'/finance/business-day';
+    $date = '2026-11-30';
+    $close = ['businessDate' => $date, 'acknowledged' => true];
+    $this->postJson($clock.'/initialize', ['businessDate' => $date])->assertCreated();
+    $this->postJson($base.'/night-audit/review', [
+        'date' => $date, 'decision' => 'clear', 'acknowledged' => true,
+        'note' => 'Synthetic manager reviewed the balances before the simulated interruption.',
+    ])->assertCreated();
+
+    $interrupt = true;
+    DB::listen(static function (QueryExecuted $query) use (&$interrupt): void {
+        if ($interrupt && str_starts_with($query->sql, 'update ') && str_contains($query->sql, 'financial_business_clocks')) {
+            throw new RuntimeException('Synthetic interruption after the financial clock update.');
+        }
+    });
+    $this->withoutExceptionHandling();
+    try {
+        $this->postJson($clock.'/close', $close);
+        $this->fail('The transaction should have been interrupted.');
+    } catch (RuntimeException $failure) {
+        expect($failure->getMessage())->toBe('Synthetic interruption after the financial clock update.');
+    } finally {
+        $interrupt = false;
+        $this->withExceptionHandling();
+    }
+
+    $this->assertDatabaseCount('financial_day_closes', 0);
+    $this->assertDatabaseCount('night_audit_reviews', 1);
+    $this->getJson($clock)->assertOk()->assertJsonPath('data.businessDate', $date)->assertJsonPath('data.version', 0);
+    $this->postJson($clock.'/close', $close)->assertOk()->assertJsonPath('data.nextBusinessDate', '2026-12-01');
+    $this->postJson($clock.'/close', $close)->assertUnprocessable();
+    $this->assertDatabaseCount('financial_day_closes', 1);
+    $this->getJson($clock)->assertOk()->assertJsonPath('data.version', 1);
 });
 
 it('rolls back setup against a closed next period and supports a month-end opening', function (): void {

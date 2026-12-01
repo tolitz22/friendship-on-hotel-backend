@@ -78,6 +78,7 @@
 | Full SQLite rerun after QA-17 and the accounting fixture fix | PASS, 761 tests and 7,906 assertions. One real-engine-only skip was covered separately, and one Windows symlink warning remains. |
 | Live desktop cashier and housekeeping role smoke | PASS, six browser checks in 24.3 seconds on frontend `d986f1a`, using distinct manager, reception and housekeeping accounts. PostgreSQL verified that the seeded task was untouched and the fixture drawer reconciled with zero variance after the test. [Browser evidence](QA-LOCAL-BROWSER.md) |
 | Live mobile Daily Closing | PASS on frontend `efb4ece`. A synthetic manager initialized the date, resolved the open drawer blocker, recorded the review and closed the exact date. PostgreSQL confirmed the single close, zero journal discrepancy, and business-clock version 1. [Browser evidence](QA-LOCAL-BROWSER.md) |
+| Daily Closing local gate | PASS. Nine tests and 130 assertions per engine cover hotel-local midnight, current and historical periods, cashier and payment blockers, and forced rollback. Two independent processes raced the real closing controller on each native engine. Exactly one close and version advance persisted, with a balanced 5,000-centavo journal. [Concurrency evidence](QA-DATABASE-CONCURRENCY.md) |
 
 ## Isolation and safety
 

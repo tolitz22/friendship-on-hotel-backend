@@ -3,17 +3,23 @@
 declare(strict_types=1);
 
 use App\Domain\Reservations\CashierShiftService;
+use App\Domain\Reservations\NightAuditReviewService;
 use App\Domain\Reservations\ReadinessEnforcementPolicyService;
 use App\Domain\Reservations\ReservationStayLifecycleService;
 use App\Domain\Reservations\RoomInventoryService;
 use App\Domain\Reservations\RoomReadinessService;
+use App\Http\Controllers\Api\FinancialBusinessDayController;
 use App\Http\Controllers\Api\HousekeepingTaskController;
 use App\Http\Controllers\Api\MaintenanceWorkOrderController;
+use App\Http\Controllers\Api\NightAuditReviewController;
 use App\Models\Hotel;
 use App\Models\User;
+use App\Services\Finance\FinancialBusinessDayCloseService;
+use App\Services\Finance\FinancialJournalPostingService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\TransientToken;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -60,10 +66,16 @@ if (($argv[1] ?? null) === 'worker') {
             'room-inspection' => recordRoomInspection($hotel, (int) $actorId, (int) $recordId)['inspection']['status'],
             'maintenance' => 'http_'.recordMaintenance($hotel, (int) $actorId, (int) $parameter),
             'cleaning', 'inspection' => raceHousekeeping($operation, $hotel, (int) $actorId, $recordId, (int) $parameter),
+            'daily-close' => 'http_'.closeBusinessDate($hotel, (int) $actorId, $recordId),
         };
         fwrite(STDOUT, $result."\n");
     } catch (HttpExceptionInterface $error) {
         fwrite(STDOUT, 'http_'.$error->getStatusCode()."\n");
+    } catch (ValidationException $error) {
+        if ($operation !== 'daily-close' || ! isset($error->errors()['business_date'])) {
+            throw $error;
+        }
+        fwrite(STDOUT, "http_422\n");
     } catch (QueryException $error) {
         $lockTimeout = $engine === 'pgsql' ? ($error->errorInfo[0] ?? null) === '55P03'
             : (int) ($error->errorInfo[1] ?? 0) === 1205;
@@ -99,6 +111,16 @@ function staffRequest(User $user, array $payload): Request
     $request->setUserResolver(static fn (): User => $user->withAccessToken(new TransientToken()));
 
     return $request;
+}
+
+function closeBusinessDate(Hotel $hotel, int $actor, string $compactDate): int
+{
+    $date = DateTimeImmutable::createFromFormat('!Ymd', $compactDate)->format('Y-m-d');
+    return app(FinancialBusinessDayController::class)->close(
+        staffRequest(User::findOrFail($actor), ['businessDate' => $date, 'acknowledged' => true]),
+        $hotel,
+        app(FinancialBusinessDayCloseService::class),
+    )->getStatusCode();
 }
 
 function raceHousekeeping(string $operation, Hotel $hotel, int $actor, string $task, int $revision): string
@@ -400,3 +422,45 @@ if ($readiness->show($hotel, $departingRoom)['inspection'] !== null
     throw new RuntimeException('The departure must retain exactly one turnover link and no new approval.');
 }
 echo "$engine: a checkout holding its turnover transaction blocked inspection; the committed unfinished task kept the room unready.\n";
+
+$closingHotel = Hotel::create(['name' => 'QA concurrent Daily Closing', 'timezone' => 'Asia/Manila']);
+$secondManager = User::create(['name' => 'QA close reviewer', 'email' => 'qa-close-'.bin2hex(random_bytes(8)).'@example.test',
+    'password' => bin2hex(random_bytes(24))]);
+foreach ([$manager, $secondManager] as $administrator) {
+    $closingHotel->memberships()->create(['user_id' => $administrator->id, 'role' => 'admin']);
+}
+$closingDay = now($closingHotel->timezone)->subDay();
+$closingDate = $closingDay->toDateString();
+$initialized = app(FinancialBusinessDayController::class)->initialize(
+    staffRequest($manager, ['businessDate' => $closingDate]), $closingHotel,
+);
+$reviewed = app(NightAuditReviewController::class)->store(staffRequest($manager, [
+    'date' => $closingDate, 'decision' => 'clear', 'acknowledged' => true,
+    'note' => 'Synthetic managers reviewed the prior date before racing the close.',
+]), $closingHotel, app(NightAuditReviewService::class));
+if ($initialized->getStatusCode() !== 201 || $reviewed->getStatusCode() !== 201) {
+    throw new RuntimeException('Could not initialize and review the synthetic date for closing.');
+}
+app(FinancialJournalPostingService::class)->post(
+    $closingHotel->id, 'qa-race-close-expense', 'expense', 'qa-race-close-expense', 'Synthetic close control',
+    [
+        ['account_code' => 'operating_expense', 'debit_minor' => 5000, 'credit_minor' => 0],
+        ['account_code' => 'hotel_bank', 'debit_minor' => 0, 'credit_minor' => 5000],
+    ],
+    $manager->id,
+);
+$closeResults = runRace(['daily-close', 'daily-close'], $closingHotel->id, $manager->id,
+    (int) $closingDay->format('Ymd'), 0, $secondManager->id);
+$clock = DB::table('financial_business_clocks')->where('hotel_id', $closingHotel->id)->sole();
+$close = DB::table('financial_day_closes')->where('hotel_id', $closingHotel->id)->sole();
+$snapshot = json_decode($close->reconciliation_snapshot, true, flags: JSON_THROW_ON_ERROR);
+if ($closeResults !== ['http_200', 'http_422'] || (int) $clock->version !== 1
+    || $clock->business_date !== $closingDay->copy()->addDay()->toDateString()
+    || $close->business_date !== $closingDate || $close->status !== 'completed'
+    || ! in_array((int) $close->closed_by, [$manager->id, $secondManager->id], true)
+    || $snapshot['journal_count'] !== 1 || $snapshot['line_count'] !== 2
+    || $snapshot['debits_minor'] !== 5000 || $snapshot['credits_minor'] !== 5000
+    || DB::table('financial_posting_journals')->where('hotel_id', $closingHotel->id)->count() !== 1) {
+    throw new RuntimeException('Concurrent financial close did not preserve one exact close and balanced journal.');
+}
+echo "$engine: two managers raced Daily Closing; one close, one stale date, one version advance and one balanced journal.\n";

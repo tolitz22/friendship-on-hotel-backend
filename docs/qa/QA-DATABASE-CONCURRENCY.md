@@ -33,6 +33,12 @@ The probe checks the database engine's specific lock error and the hotel-lock st
 
 All 29 distinct CI race commands passed again on each engine after the scripts were changed to exit nonzero on uncaught exceptions. The pre-change logs showed no uncaught errors. A run against a deliberately invalid database name exited 1 without creating fixtures. The repeat logs are `foh-qa-pgsql-hardened-races.log` and `foh-qa-mysql-hardened-races.log` in Windows TEMP. The separate engine feature suites and the backup drill are tracked in their own records.
 
+## Concurrent Daily Closing and transaction recovery
+
+The cash checkout probe now also releases two managers in separate processes against one reviewed business date. The Laravel controller used the existing financial close service on a synthetic property and one 5,000-centavo journal. Both PostgreSQL 16.11 and MySQL 8.4.13 returned one success and one stale-date validation outcome. Independent queries found one completed close, one version advance and exactly one journal. The snapshot contained two lines totaling 5,000 centavos on each side. The unchanged cash, checkout, housekeeping and readiness checks in the same probe passed again. The existing `backend.yml` engine jobs already invoke this script.
+
+`NightAuditReviewPhase58Test` passed nine tests and 130 assertions on SQLite, PostgreSQL and MySQL. The Manila midnight case kept the prior financial date open while the operational date advanced, rejected a review before midnight, and accepted it afterward. A separate case raised a synthetic exception after the clock update and before transaction commit. Neither the close nor the clock advance persisted, the original manager review survived, and the retry closed once. Cashier and pending-payment blockers, tenant and role checks, and month-end period setup also passed. `php artisan schedule:list` showed the platform heartbeat and push jobs. Financial rollover is performed by the explicit manager workflow. [Mobile Daily Closing evidence](QA-LOCAL-BROWSER.md)
+
 ## Real HTTP payment interruption and restart
 
 Using the isolated PostgreSQL performance fixture, run `node scripts/qa-local-mixed-load.mjs 1` with `FOH_QA_RECOVER_PAYMENT=1` and the same loopback database variables described in the [performance evidence](QA-LOCAL-PERFORMANCE.md). The probe uses a single synthetic property and starts its own PHP workers. It records benchmark operations and a routine expense in that disposable database.
