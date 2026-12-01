@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
 it('gates the public catalog and returns a scoped expiring tax-inclusive quote without holding stock', function (): void {
+    // Exercise the state machine independently of per-IP request budgets.
+    $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
     $hotel = Hotel::create(['name' => 'Private Name', 'currency' => 'PHP']);
     $other = Hotel::create(['name' => 'Other Hotel']);
     $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Deluxe', 'max_occupancy' => 3]);
@@ -55,6 +57,7 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     $this->getJson($public.'/room-types')->assertOk()->assertJsonCount(1, 'data')->assertJsonMissingPath('data.0.ratePlanId');
     $publicToken = $this->postJson($public.'/quotes', $quote)->assertOk()->assertJsonPath('data.bookingEnabled', false)->json('data.quoteToken');
     expect(json_decode(Crypt::decryptString($publicToken), true)['purpose'])->toBe('public_quote');
+    $competingToken = $this->postJson($public.'/quotes', $quote)->assertOk()->json('data.quoteToken');
     $holdPath = $public.'/booking-holds';
     $secret = bin2hex(random_bytes(32));
     $payload = ['quoteToken' => $publicToken, 'checkoutSecret' => $secret];
@@ -64,7 +67,10 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     $hold = $this->postJson($holdPath, $payload)->assertCreated()->assertJsonPath('data.inventoryHeld', true)->json('data.id');
     $this->postJson($holdPath, $payload)->assertOk()->assertJsonPath('data.id', $hold)->assertJsonPath('data.idempotentReplay', true);
     $this->postJson($holdPath, [...$payload, 'checkoutSecret' => bin2hex(random_bytes(32))])->assertConflict();
+    $this->postJson($holdPath, ['quoteToken' => $competingToken, 'checkoutSecret' => bin2hex(random_bytes(32))])->assertConflict();
     $this->getJson($staff.'/availability?'.http_build_query($input))->assertOk()->assertJsonPath('data.rooms.0.available', false);
+    $this->getJson('/api/v1/hotels/'.$hotel->id.'/online-booking-holds')->assertOk()->assertJsonPath('data.holds.0.id', $hold)->assertJsonMissingPath('data.holds.0.checkoutSecret');
+    $this->postJson('/api/v1/hotels/'.$hotel->id.'/group-allotments', ['idempotencyKey' => 'hold-blocks-group', 'name' => 'Group test', 'roomTypeId' => $type->id, 'quantity' => 1, 'checkIn' => $input['checkIn'], 'checkOut' => $input['checkOut'], 'holdMinutes' => 15])->assertConflict();
     $guest = $hotel->guests()->create(['first_name' => 'Staff', 'last_name' => 'Guest']);
     $staffBooking = ['idempotencyKey' => 'hold-blocks-staff', 'guestId' => $guest->id, 'roomTypeId' => $type->id,
         'checkIn' => $input['checkIn'], 'checkOut' => $input['checkOut']];
@@ -72,6 +78,9 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     $this->postJson($holdPath.'/'.$hold.'/status', ['checkoutSecret' => bin2hex(random_bytes(32))])->assertNotFound();
     $this->postJson($holdPath.'/'.$hold.'/release', ['checkoutSecret' => $secret])->assertOk()->assertJsonPath('data.status', 'released');
     $this->getJson($staff.'/availability?'.http_build_query($input))->assertOk()->assertJsonPath('data.rooms.0.available', true);
+    $stale = $this->postJson($public.'/quotes', $quote)->assertOk()->json('data.quoteToken');
+    $this->putJson('/api/v1/hotels/'.$hotel->id.'/online-booking-settings', [...$settings, 'revision' => 1, 'advanceValue' => 2500])->assertOk();
+    $this->postJson($holdPath, ['quoteToken' => $stale, 'checkoutSecret' => bin2hex(random_bytes(32))])->assertConflict();
     $nextToken = $this->postJson($public.'/quotes', $quote)->assertOk()->json('data.quoteToken');
     $next = $this->postJson($holdPath, ['quoteToken' => $nextToken, 'checkoutSecret' => bin2hex(random_bytes(32))])->assertCreated()->json('data.id');
     DB::table('online_booking_holds')->where('id', $next)->update(['expires_at' => now()->subMinute()]);
