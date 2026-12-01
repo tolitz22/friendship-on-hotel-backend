@@ -41,7 +41,8 @@ final class PlatformHotelAccess
         return [
             'openReservations' => DB::table('reservation_records')->where('hotel_id', $hotelId)
                 ->where(fn ($q) => $q->whereNull('lifecycle_state')->orWhereNotIn('lifecycle_state', ['cancelled', 'checked_out', 'no_show']))->count(),
-            'activeHolds' => DB::table('group_allotments')->where('hotel_id', $hotelId)->where('status', 'held')->where('expires_at', '>', now())->count(),
+            'activeHolds' => DB::table('group_allotments')->where('hotel_id', $hotelId)->where('status', 'held')->where('expires_at', '>', now())->count()
+                + DB::table('online_booking_holds')->where('hotel_id', $hotelId)->where('status', 'held')->where('expires_at', '>', now())->count(),
             'unreconciledShifts' => DB::table('cashier_shifts')->where('hotel_id', $hotelId)->where('status', '!=', 'reconciled')->count(),
         ];
     }

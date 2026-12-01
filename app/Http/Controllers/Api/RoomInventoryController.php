@@ -43,7 +43,7 @@ final class RoomInventoryController
         for ($offset = 0; $offset < 14; $offset++) {
             $date = $today->addDays($offset)->toDateString();
             $nights[$date] = [
-                'date' => $date, 'sellable' => 0, 'reserved' => 0, 'blocked' => 0, 'groupHeld' => 0,
+                'date' => $date, 'sellable' => 0, 'reserved' => 0, 'blocked' => 0, 'groupHeld' => 0, 'websiteHeld' => 0,
                 'remaining' => 0, 'arrivals' => 0, 'departures' => 0, 'overcommitted' => false,
             ];
         }
@@ -52,7 +52,7 @@ final class RoomInventoryController
             foreach ($inventory->availability($hotel, (int) $typeId, $stay)['nights'] as $night) {
                 $row = &$nights[$night['date']];
                 $row['sellable'] += max(0, $night['physicalRooms'] - $night['blocked']);
-                foreach (['reserved', 'blocked', 'groupHeld', 'remaining'] as $field) {
+                foreach (['reserved', 'blocked', 'groupHeld', 'websiteHeld', 'remaining'] as $field) {
                     $row[$field] += $night[$field];
                 }
                 $row['overcommitted'] = $row['overcommitted'] || $night['overcommitted'];

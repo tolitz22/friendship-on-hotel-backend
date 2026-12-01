@@ -1,0 +1,11 @@
+# OB-6: temporary online inventory holds
+
+Default off: BOOKING_PUBLIC_HOLDS_ENABLED=false. Requires the OB-5 catalog flag, hotel allowlist, ready profile, activation intent and active property. Do not enable outside a controlled synthetic pilot. No guest reservation or payment creation exists yet.
+
+POST /api/v1/public/hotels/{slug}/booking-holds accepts quoteToken and checkoutSecret (64 lowercase hex characters generated with a cryptographic RNG, 32 random bytes). The client keeps the secret private; do not put it in a URL, analytics, logs or shared storage. Same secret + identical token replays the same hold even after quote expiration, never extends it. A quote token can create one hold only; a new checkout needs a fresh quote and secret. POST /booking-holds/{uuid}/status and /release accept checkoutSecret. Wrong secrets are indistinguishable from missing holds. Release is idempotent; already expired holds cannot be revived. A changed hotel slug may require expiry rather than guest release.
+
+One room is held over every night of the stay. The hotel and room-type locks serialize hold creation with normal staff bookings, group bookings and inventory changes. Price, rate mapping, capacity, dates, policy and tax tokens are recalculated and compared before creating a hold. The configured hold duration starts when the hold is created. A read-only quote does not consume inventory. At expiry, inventory automatically stops counting the hold even if the scheduler is unavailable. pms:online-holds-expire marks history every minute, without creating financial entries. Pilot cap: 10 concurrent holds per property, with IP throttles; before production add abuse monitoring and stronger bot controls.
+
+Admin GET /api/v1/hotels/{hotel}/online-booking-holds returns up to 100 recent records, without checkout secrets, quote snapshots or internal pricing data.
+
+OB-7 must implement atomic hold conversion under hotel -> room type -> hold row lock; remove consumption only inside the same transaction as booking creation, revalidate current terms and access, and prohibit conversion after expiry. OB-8 must not revive or convert expired holds due to late payments; use existing financial exception/refund controls. Neither endpoint currently collects payments, creates bookings, or promises a confirmed reservation.

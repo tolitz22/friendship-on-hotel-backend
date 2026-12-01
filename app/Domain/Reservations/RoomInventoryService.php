@@ -44,6 +44,12 @@ final class RoomInventoryService
             ->where('check_out', '>', $stay->arrival)
             ->get(['quantity', 'check_in', 'check_out']);
 
+        $websiteHolds = DB::table('online_booking_holds')
+            ->where('hotel_id', $hotel->id)->where('room_type_id', $typeId)
+            ->where('status', 'held')->where('expires_at', '>', now())
+            ->where('check_in', '<', $stay->departure)->where('check_out', '>', $stay->arrival)
+            ->get(['check_in', 'check_out']);
+
         $days = [];
         $arrival = new \DateTimeImmutable($stay->arrival);
         for ($i = 0; $i < $stay->nights(); $i++) {
@@ -54,14 +60,16 @@ final class RoomInventoryService
                 ->pluck('room_id')->unique()->count();
             $held = $allotments->filter(fn (object $h): bool => $h->check_in <= $day && $day < $h->check_out)
                 ->sum('quantity');
+            $websiteHeld = $websiteHolds->filter(fn (object $h): bool => $h->check_in <= $day && $day < $h->check_out)->count();
             $days[] = [
                 'date' => $day,
                 'physicalRooms' => $capacity,
                 'reserved' => $booked,
                 'blocked' => $blocked,
                 'groupHeld' => (int) $held,
-                'remaining' => max(0, $capacity - $booked - $blocked - $held),
-                'overcommitted' => ($booked + $blocked + $held) > $capacity,
+                'websiteHeld' => $websiteHeld,
+                'remaining' => max(0, $capacity - $booked - $blocked - $held - $websiteHeld),
+                'overcommitted' => ($booked + $blocked + $held + $websiteHeld) > $capacity,
             ];
         }
 

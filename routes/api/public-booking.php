@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Api\PublicBookingCatalogController;
+use App\Http\Controllers\Api\PublicBookingHoldController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('hotels/{slug}')->where(['slug' => '[a-z0-9]+(?:-[a-z0-9]+)*'])->middleware('throttle:30,1,public-booking')->group(function (): void {
@@ -13,4 +14,7 @@ Route::prefix('hotels/{slug}')->where(['slug' => '[a-z0-9]+(?:-[a-z0-9]+)*'])->m
     Route::get('/policies', [PublicBookingCatalogController::class, 'policies']);
     Route::get('/availability', [PublicBookingCatalogController::class, 'availability']);
     Route::post('/quotes', [PublicBookingCatalogController::class, 'quote'])->middleware('throttle:10,1,public-booking-quotes');
+    Route::post('/booking-holds', [PublicBookingHoldController::class, 'store'])->middleware('throttle:5,1,public-booking-holds');
+    Route::post('/booking-holds/{hold}/status', [PublicBookingHoldController::class, 'status'])->whereUuid('hold')->middleware('throttle:20,1,public-booking-hold-status');
+    Route::post('/booking-holds/{hold}/release', [PublicBookingHoldController::class, 'release'])->whereUuid('hold')->middleware('throttle:10,1,public-booking-hold-release');
 });

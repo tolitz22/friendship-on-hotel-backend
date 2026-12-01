@@ -85,7 +85,7 @@ final class ReservationAmendmentService
             $oldStay = new StayPeriod($booking->check_in, $booking->check_out);
             foreach ($inventory['nights'] as $night) {
                 $ownUnit = $oldStay->containsNight($night['date']) ? 1 : 0;
-                if ($night['reserved'] + $night['blocked'] - $ownUnit >= $night['physicalRooms']) {
+                if ($night['reserved'] + $night['blocked'] + $night['groupHeld'] + $night['websiteHeld'] - $ownUnit >= $night['physicalRooms']) {
                     throw new HttpException(409, 'No room-type inventory for every amended night.');
                 }
             }
