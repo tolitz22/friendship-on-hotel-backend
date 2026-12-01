@@ -28,13 +28,15 @@ it('projects only safe fields for a dedicated platform account and validates fil
     $this->getJson('/api/v1/platform/monitoring')->assertOk()->assertJsonPath('data.state', 'not_configured');
     config(['platform.monitoring' => ['url' => 'https://demo.grafana.net', 'datasource_uid' => 'loki-uid', 'token' => 'read-secret', 'service_label' => 'service_name']]);
     $line = json_encode(['message' => 'pms.api.request.completed', 'level_name' => 'ERROR',
-        'context' => ['status_code' => 500, 'duration_ms' => 123, 'password' => 'private-password'],
+        'context' => ['status_code' => 500, 'duration_ms' => 123, 'http_method' => 'POST', 'exception_type' => 'RuntimeException', 'exception_file' => 'BookingService.php', 'exception_line' => 42, 'exception_message' => 'private exception text', 'password' => 'private-password'],
         'extra' => ['service' => 'friendship-on-hotel-backend', 'schema_version' => 1, 'environment' => 'staging', 'service_role' => 'backend']]);
     Http::fake(['https://demo.grafana.net/*' => Http::response(['status' => 'success', 'data' => ['resultType' => 'streams',
         'result' => [['values' => [['1795780000000000000', $line], ['1795780000000000000', 'private raw line']]]]]], 200)]);
     $this->getJson('/api/v1/platform/monitoring?role=backend&environment=staging&minutes=15')
         ->assertOk()->assertJsonPath('data.state', 'ready')->assertJsonPath('data.sampleSize', 1)
-        ->assertJsonPath('data.events.0.statusCode', 500)->assertDontSee('private-password')->assertDontSee('read-secret')->assertDontSee('private raw line');
+        ->assertJsonPath('data.events.0.statusCode', 500)->assertJsonPath('data.events.0.httpMethod', 'POST')
+        ->assertJsonPath('data.events.0.exceptionType', 'RuntimeException')->assertJsonPath('data.events.0.exceptionFile', 'BookingService.php')
+        ->assertJsonPath('data.events.0.exceptionLine', 42)->assertDontSee('private exception text')->assertDontSee('private-password')->assertDontSee('read-secret')->assertDontSee('private raw line');
     Http::assertSent(fn ($r) => $r->hasHeader('Authorization', 'Bearer read-secret') && str_contains(urldecode($r->url()), 'extra_service_role="backend"'));
     $this->getJson('/api/v1/platform/monitoring?requestId=%22%7D')->assertUnprocessable();
     config(['platform.admin_ids' => []]);

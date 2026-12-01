@@ -102,6 +102,13 @@ final class PlatformMonitoring
             'statusCode' => $number($context['status_code'] ?? null, 599),
             'durationMs' => $number($context['duration_ms'] ?? null, 86400000),
             'screen' => in_array($context['screen'] ?? null, FrontendErrorLog::SCREENS, true) ? $context['screen'] : null,
+            'httpMethod' => $message === 'pms.api.request.completed' && in_array($context['http_method'] ?? null, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'], true) ? $context['http_method'] : null,
+            'errorKind' => $message === FrontendErrorLog::EVENT && in_array($context['kind'] ?? null, FrontendErrorLog::KINDS, true) ? $context['kind'] : null,
+            'errorType' => $message === FrontendErrorLog::EVENT && in_array($context['error_type'] ?? null, FrontendErrorLog::ERROR_TYPES, true) ? $context['error_type'] : null,
+            'exceptionType' => is_string($context['exception_type'] ?? null) && preg_match('/\\A[A-Za-z_][A-Za-z0-9_\\\\\\\\]{0,199}\\z/D', $context['exception_type']) ? $context['exception_type'] : null,
+            'exceptionFile' => is_string($context['exception_file'] ?? null) && preg_match('/\\A[A-Za-z0-9_.-]{1,120}\\.php\\z/D', $context['exception_file']) ? $context['exception_file'] : null,
+            'exceptionLine' => $number($context['exception_line'] ?? null, 1000000),
+            'authMode' => in_array($message, SecurityLog::EVENTS, true) && in_array($context['auth_mode'] ?? null, ['bearer', 'cookie'], true) ? $context['auth_mode'] : null,
         ];
     }
 }
