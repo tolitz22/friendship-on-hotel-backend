@@ -132,3 +132,52 @@ it('rehearses gateway payout matching without posting real journals or folio cre
     expect(DB::table('folio_payment_records')->count())->toBe(0);
     expect(DB::table('financial_posting_journals')->count())->toBe(0);
 });
+
+it('retrieves only pinned live merchant evidence, without posting or reviving a hold', function (): void {
+    [$hotel, $id, $secret] = sandboxPaymentFixture();
+    $key = 'sk_live_fixture_only';
+    config(['online_payments.live_retrieval_enabled' => true,
+        'online_payments.live_checkout_enabled' => false,
+        'online_payments.live_merchant_map' => $hotel->id.':merchant_fixture',
+        'online_payments.live_credentials' => json_encode([(string) $hotel->id => [
+            'merchantId' => 'merchant_fixture', 'secretKey' => $key,
+            'returnUrl' => 'https://example.test/return', 'methods' => ['gcash'],
+        ]])]);
+    DB::table('online_booking_holds')->where('id', $id)->update(['created_at' => now()->subMinute()]);
+    DB::table('online_booking_live_sessions')->insert(['hold_id' => $id, 'hotel_id' => $hotel->id,
+        'merchant_id' => 'merchant_fixture', 'credential_fingerprint' => hash('sha256', $key),
+        'reference' => 'PMS-LIVE-'.$id, 'amount_minor' => 140000, 'provider_session_id' => 'cs_livefixture',
+        'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+    Http::preventStrayRequests();
+    $payload = ['data' => ['id' => 'cs_livefixture', 'attributes' => [
+        'reference_number' => 'PMS-LIVE-'.$id, 'livemode' => true, 'status' => 'active',
+        'payments' => [['id' => 'pay_livefixture', 'attributes' => [
+            'status' => 'paid', 'currency' => 'PHP', 'livemode' => true, 'amount' => 140000,
+            'fee' => 3500, 'net_amount' => 136500, 'paid_at' => now()->timestamp]]]]]];
+    Http::fake(['https://api.paymongo.com/v1/checkout_sessions/cs_livefixture' => Http::response($payload)]);
+    $public = '/api/v1/public/hotels/sandbox-payments/live-payment-sessions';
+    $path = '/api/v1/hotels/'.$hotel->id.'/online-booking-live-payments';
+    $this->postJson($public, ['holdId' => $id, 'checkoutSecret' => $secret])->assertNotFound();
+    $this->getJson($path)->assertOk()->assertJsonPath('data.merchantConfigured', true)
+        ->assertJsonPath('data.checkoutEnabled', false)->assertJsonMissingPath('data.secretKey');
+    DB::table('online_booking_live_sessions')->where('hold_id', $id)->update(['credential_fingerprint' => str_repeat('0',64)]);
+    $this->postJson($path.'/'.$id.'/reconcile')->assertConflict();
+    Http::assertNothingSent();
+    DB::table('online_booking_live_sessions')->where('hold_id', $id)->update(['credential_fingerprint' => hash('sha256',$key)]);
+    DB::table('online_booking_holds')->where('id',$id)->update(['status'=>'expired','expires_at'=>now()->subSecond()]);
+    $this->postJson($path.'/'.$id.'/reconcile')->assertOk()->assertJsonPath('data.status','late_payment')
+        ->assertJsonPath('data.verified',true)->assertJsonPath('data.bookingConfirmed',false);
+    $this->postJson($path.'/'.$id.'/reconcile')->assertOk();
+    Http::assertSentCount(1);
+    Http::assertSent(fn ($request) => $request->hasHeader('Authorization', 'Basic '.base64_encode($key.':')));
+    $receipt=DB::table('online_booking_live_receipts')->where('hold_id',$id)->first();
+    expect($receipt->mode)->toBe('live');
+    expect((int)$receipt->net_minor)->toBe(136500);
+    expect(DB::table('online_booking_holds')->where('id',$id)->value('status'))->toBe('expired');
+    expect(DB::table('reservation_records')->count())->toBe(0);
+    expect(DB::table('folio_payment_records')->count())->toBe(0);
+    expect(DB::table('financial_posting_journals')->count())->toBe(0);
+    $this->postJson($public.'/'.$id.'/status',['checkoutSecret'=>bin2hex(random_bytes(32))])->assertNotFound();
+    $this->postJson($public.'/'.$id.'/status',['checkoutSecret'=>$secret])->assertOk()->assertJsonPath('data.checkoutUrl',null)
+        ->assertJsonMissingPath('data.providerPaymentId');
+});
