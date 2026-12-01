@@ -158,3 +158,33 @@ it('prevents non-admins from reading catalogue audit events', function (): void 
     $this->getJson('/api/v1/hotels/'.$hotel->id.'/catalog-audit?subjectType=room&subjectId='.$room->id)
         ->assertForbidden();
 });
+
+
+it('supports room type photo creation, replacement, removal and property isolation', function (): void {
+    $hotel = Hotel::create(['name' => 'Photo Hotel']);
+    $other = Hotel::create(['name' => 'Other Hotel']);
+    [$foreign] = editCatalogSeed($other);
+    editCatalogStaff($hotel);
+    $base = '/api/v1/hotels/'.$hotel->id.'/room-types';
+    $png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWf0AAAAASUVORK5CYII=';
+    $hash = hash('sha256', $png);
+    $id = $this->postJson($base, ['name' => 'Deluxe', 'maxOccupancy' => 2, 'photo' => $png])
+        ->assertCreated()->assertJsonPath('data.photoHash', $hash)->json('data.id');
+    $this->getJson($base)->assertOk()->assertJsonPath('data.0.photoHash', $hash)->assertJsonMissingPath('data.0.photo');
+    $this->getJson($base.'/'.$id.'/photo')->assertOk()->assertJsonPath('data', $png);
+    $this->getJson($base.'/'.$foreign->id.'/photo')->assertNotFound();
+    $this->patchJson($base.'/'.$foreign->id, ['photo' => $png])->assertNotFound();
+    $this->patchJson($base.'/'.$id, ['photo' => 'data:image/png;base64,AAAA'])->assertUnprocessable();
+    $this->patchJson($base.'/'.$id, ['name' => 'Deluxe Plus'])->assertOk()->assertJsonPath('data.photoHash', $hash);
+    $this->patchJson($base.'/'.$id, ['photo' => null])->assertOk()->assertJsonPath('data.photoHash', null);
+    $this->getJson($base.'/'.$id.'/photo')->assertOk()->assertJsonPath('data', null);
+    $this->getJson($base)->assertOk()->assertJsonPath('data.0.photoHash', null);
+    expect(DB::table('room_type_photos')->count())->toBe(0);
+});
+
+it('does not allow a front desk user to change a room type photo', function (): void {
+    $hotel = Hotel::create(['name' => 'Photo Permissions']);
+    [$type] = editCatalogSeed($hotel);
+    editCatalogStaff($hotel, 'front_desk');
+    $this->patchJson('/api/v1/hotels/'.$hotel->id.'/room-types/'.$type->id, ['photo' => null])->assertForbidden();
+});

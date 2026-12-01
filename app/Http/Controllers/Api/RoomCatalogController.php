@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\Hotel;
+use App\Services\RoomTypePhoto;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -17,18 +18,25 @@ class RoomCatalogController
         $data = Validator::make($request->all(), [
             'name' => ['required', 'string', 'max:120', Rule::unique('room_types', 'name')->where('hotel_id', $hotel->id)],
             'maxOccupancy' => ['required', 'integer', 'min:1', 'max:65535'],
+            'photo' => ['sometimes', 'nullable', 'string', 'max:699100'],
         ])->validate();
 
-        $type = $hotel->roomTypes()->create([
-            'name' => $data['name'],
-            'max_occupancy' => $data['maxOccupancy'],
-        ]);
+        $photo = RoomTypePhoto::normalize($data['photo'] ?? null);
+        $type = DB::transaction(function () use ($hotel, $data, $photo) {
+            $type = $hotel->roomTypes()->create([
+                'name' => $data['name'],
+                'max_occupancy' => $data['maxOccupancy'],
+            ]);
+            if ($photo !== null) RoomTypePhoto::save((int) $type->id, $photo);
+            return $type;
+        });
 
         return response()->json(['data' => [
             'id' => (string) $type->id,
             'hotelId' => (string) $type->hotel_id,
             'name' => $type->name,
             'maxOccupancy' => $type->max_occupancy,
+            'photoHash' => $photo === null ? null : hash('sha256', $photo),
         ]], 201);
     }
 
@@ -72,14 +80,25 @@ class RoomCatalogController
 
     public function roomTypes(Hotel $hotel): JsonResponse
     {
-        $types = $hotel->roomTypes()->orderBy('name')->get();
+        $types = $hotel->roomTypes()->select('room_types.*')->addSelect([
+            'photo_hash' => DB::table('room_type_photos')->select('photo_hash')->whereColumn('room_type_id', 'room_types.id'),
+        ])->orderBy('name')->get();
 
         return response()->json(['data' => $types->map(fn ($type): array => [
             'id' => (string) $type->id,
             'hotelId' => (string) $type->hotel_id,
             'name' => $type->name,
             'maxOccupancy' => $type->max_occupancy,
+            'photoHash' => $type->photo_hash,
         ])->values()]);
+    }
+
+    public function roomTypePhoto(Hotel $hotel, string $type): JsonResponse
+    {
+        $record = $hotel->roomTypes()->findOrFail($type);
+        $photo = DB::table('room_type_photos')->where('room_type_id', $record->id)->first();
+        return response()->json(['data' => $photo?->photo_data, 'photoHash' => $photo?->photo_hash])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function rooms(Request $request, Hotel $hotel): JsonResponse

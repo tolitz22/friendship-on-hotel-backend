@@ -133,6 +133,7 @@ Route::prefix('v1')->group(function (): void {
             Route::get('/', [HotelController::class, 'show']);
             Route::get('/logo', [HotelController::class, 'logo']);
             Route::get('/room-types', [RoomCatalogController::class, 'roomTypes']);
+            Route::get('/room-types/{type}/photo', [RoomCatalogController::class, 'roomTypePhoto'])->whereNumber('type');
             Route::get('/rooms', [RoomCatalogController::class, 'rooms']);
             Route::get('/room-calendar', RoomCalendarController::class)->middleware('hotel.permission:reservation.read');
             Route::get('/catalog-summary', PropertyCatalogSummaryController::class);

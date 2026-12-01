@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 use App\Models\Hotel;
 use App\Models\Room;
 use App\Models\RoomType;
+use App\Services\RoomTypePhoto;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,9 +24,11 @@ final class CatalogEditController
             'name' => ['sometimes', 'required', 'string', 'max:120',
                 Rule::unique('room_types', 'name')->where('hotel_id', $hotel->id)->ignore($record->id)],
             'maxOccupancy' => ['sometimes', 'required', 'integer', 'min:1', 'max:65535'],
+            'photo' => ['sometimes', 'nullable', 'string', 'max:699100'],
         ])->validate();
 
-        $result = DB::transaction(function () use ($request, $hotel, $record, $data): RoomType {
+        $photo = RoomTypePhoto::normalize($data['photo'] ?? null);
+        $result = DB::transaction(function () use ($request, $hotel, $record, $data, $photo): RoomType {
             app(\App\Domain\Reservations\ReadinessWriteGuard::class)->lockHotel($hotel);
             $type = $hotel->roomTypes()->lockForUpdate()->findOrFail($record->id);
             $before = ['name' => $type->name, 'maxOccupancy' => (int) $type->max_occupancy];
@@ -52,6 +55,11 @@ final class CatalogEditController
             }
 
             $after = ['name' => $type->name, 'maxOccupancy' => (int) $type->max_occupancy];
+            if (array_key_exists('photo', $data)) {
+                $before['photoHash'] = RoomTypePhoto::hash((int) $type->id);
+                $after['photoHash'] = $photo === null ? null : hash('sha256', $photo);
+                if ($before['photoHash'] !== $after['photoHash']) RoomTypePhoto::save((int) $type->id, $photo);
+            }
             if ($before !== $after) {
                 $type->save();
                 $this->recordAudit($hotel, $request, 'room_type', $type->id, $before, $after);
@@ -65,6 +73,7 @@ final class CatalogEditController
             'hotelId' => (string) $hotel->id,
             'name' => $result->name,
             'maxOccupancy' => (int) $result->max_occupancy,
+            'photoHash' => RoomTypePhoto::hash((int) $result->id),
         ]]);
     }
 
