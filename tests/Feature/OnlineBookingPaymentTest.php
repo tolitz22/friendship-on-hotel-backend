@@ -540,7 +540,68 @@ it('posts final lost chargeback on an expired unused receipt with independent ou
     expect(DB::table('financial_posting_journals')->count())->toBe(3);
     $this->getJson($payouts)->assertOk()->assertJsonPath('data.metrics.ledgerClearingMinor',-5500)->assertJsonPath('data.metrics.reconciled',true);
     Sanctum::actingAs($reviewer,['hotel:read','hotel:write']);
+    $disposition=$recovery.'/disposition';
+    $debit=['bankAmountMinor'=>140000,'bankDate'=>$date,'bankReference'=>'BANK-DISPOSITION-001','statementReference'=>'STATEMENT-DISPOSITION-001',
+        'statementSha256'=>str_repeat('a',64),'recipientEvidenceReference'=>'RECIPIENT-FIXTURE-001','recipientEvidenceSha256'=>str_repeat('b',64),'actualDisbursementReviewed'=>true];
+    $this->postJson($disposition,$debit)->assertConflict();
+    config(['online_payments.live_recovery_disposition_enabled'=>true]);
+    $this->postJson($disposition,$debit)->assertOk()->assertJsonPath('data.status','pending');
+    $reviewDebit=['note'=>'Independently verified completed bank debit and entitled recipient','actualDisbursementReviewed'=>true];
+    $this->postJson($disposition.'/review',$reviewDebit)->assertForbidden();
+    Sanctum::actingAs($importer,['hotel:read','hotel:write']);
+    $dispositionJournal=$this->postJson($disposition.'/review',$reviewDebit)->assertOk()->assertJsonPath('data.fundsSentByPms',false)->json('data.journalId');
+    $this->postJson($disposition.'/review',$reviewDebit)->assertOk()->assertJsonPath('data.journalId',$dispositionJournal);
+    expect(DB::table('financial_posting_journals')->count())->toBe(4);
+    expect(app(\App\Services\Finance\RecoveryDispositionService::class)->integrity($hotel))->toBe([]);
+    Sanctum::actingAs($reviewer,['hotel:read','hotel:write']);
     DB::table('financial_posting_lines')->where('journal_id',$journal)->where('account_code','gateway_clearing')->update(['credit_minor'=>141999]);
     $this->postJson($path.'/'.$id.'/post-chargeback',$post)->assertConflict();
     $this->getJson($payouts)->assertOk()->assertJsonPath('data.metrics.reconciled',false);
+});
+
+it('reserves a full expired hold refund once and never repeats an ambiguous provider submission', function (): void {
+    [$hotel,$hold,$unused]=sandboxPaymentFixture();
+    $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+    $key='sk_live_refundsubmitfixture';
+    config(['online_payments.live_retrieval_enabled'=>true,'online_payments.live_exception_import_enabled'=>true,
+        'online_payments.live_refund_posting_enabled'=>true,'online_payments.live_refund_submission_enabled'=>false,
+        'online_payments.live_merchant_map'=>$hotel->id.':merchant_fixture',
+        'online_payments.live_credentials'=>json_encode([(string)$hotel->id=>['merchantId'=>'merchant_fixture','secretKey'=>$key,
+            'returnUrl'=>'https://example.test/return','methods'=>['gcash']]])]);
+    DB::table('online_booking_holds')->where('id',$hold)->update(['status'=>'expired','expires_at'=>now()->subMinute()]);
+    DB::table('online_booking_live_receipts')->insert(['hold_id'=>$hold,'hotel_id'=>$hotel->id,'merchant_id'=>'merchant_fixture',
+        'provider_session_id'=>'cs_submitfixture','provider_payment_id'=>'pay_submitfixture','mode'=>'live','currency'=>'PHP',
+        'gross_minor'=>140000,'fee_minor'=>3500,'net_minor'=>136500,'provider_paid_at'=>now(),'verified_at'=>now(),
+        'evidence_sha256'=>str_repeat('a',64),'status'=>'verified']);
+    $path='/api/v1/hotels/'.$hotel->id.'/online-booking-live-refunds/'.$hold;
+    $reason=['reason'=>'Expired checkout hold with verified unused funds'];
+    $approval=['note'=>'Independent authorization of the full unused payment','refundAuthorized'=>true];
+    $this->postJson($path.'/prepare',$reason)->assertConflict();
+    config(['online_payments.live_refund_submission_enabled'=>true]);
+    $id=$this->postJson($path.'/prepare',$reason)->assertOk()->assertJsonPath('data.amountMinor',140000)->json('data.requestId');
+    $this->postJson($path.'/prepare',$reason)->assertOk()->assertJsonPath('data.requestId',$id);
+    $this->postJson($path.'/submit',$approval)->assertForbidden();
+    $reviewer=User::create(['name'=>'Refund authorizer','email'=>uniqid().'@example.test','password'=>'TestPassword123!']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$reviewer->id,'role'=>'admin','is_active'=>true]);
+    Sanctum::actingAs($reviewer,['hotel:read','hotel:write']);
+    $payment=['data'=>['id'=>'pay_submitfixture','type'=>'payment','attributes'=>['livemode'=>true,'currency'=>'PHP','status'=>'paid','amount'=>140000]]];
+    $refund=['data'=>['id'=>'ref_submitfixture','type'=>'refund','attributes'=>['livemode'=>true,'currency'=>'PHP','status'=>'succeeded',
+        'payment_id'=>'pay_submitfixture','amount'=>140000,'notes'=>'PMS refund '.$id]]];
+    Http::preventStrayRequests();
+    Http::fake(function($request)use(&$payment,$refund){
+        if($request->method()==='POST')return Http::response([],503);
+        return Http::response(str_contains($request->url(),'/payments/')?$payment:$refund);
+    });
+    $this->postJson($path.'/submit',$approval)->assertConflict(); // Missing explicit refund history.
+    $payment['data']['attributes']['refunds']=[];
+    $this->postJson($path.'/submit',$approval)->assertOk()->assertJsonPath('data.status','unknown');
+    $this->postJson($path.'/submit',$approval)->assertOk()->assertJsonPath('data.status','unknown');
+    Http::assertSentCount(3);
+    $this->postJson($path.'/verify',['refundId'=>'ref_submitfixture'])->assertOk()->assertJsonPath('data.status','provider_succeeded')
+        ->assertJsonPath('data.ledgerPosted',false);
+    $this->postJson($path.'/submit',$approval)->assertOk()->assertJsonPath('data.status','provider_succeeded');
+    Http::assertSentCount(4);
+    expect(app(\App\Services\Finance\LiveRefundRequestService::class)->unresolved((int)$hotel->id))->toBeTrue();
+    expect(DB::table('financial_posting_journals')->count())->toBe(0);
+    expect(DB::table('reservation_records')->count())->toBe(0);
 });
