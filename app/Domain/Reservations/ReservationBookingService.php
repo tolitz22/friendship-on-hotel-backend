@@ -21,6 +21,20 @@ final class ReservationBookingService
     {
         $source = $data['bookingSource'] ?? 'direct';
         abort_unless(in_array($source, BookingSource::STAFF, true), 422, 'Invalid staff booking source.');
+        return $this->createInternal($hotel, $actorId, $data, $source);
+    }
+
+    /** Internal checkout writer. Only the website conversion service may call this. */
+    public function createFromWebsite(Hotel $hotel, int $actorId, array $data): array
+    {
+        abort_unless(DB::transactionLevel() > 0 && config('booking.public_reservations_enabled', false), 409, 'Website conversion is disabled.');
+        abort_unless(isset($data['dynamicQuoteToken'], $data['taxReviewToken'], $data['ratePlanId'], $data['paymentPlan']), 422, 'Reviewed website pricing is required.');
+        $data['bookingSource'] = 'website';
+        return $this->createInternal($hotel, $actorId, $data, 'website');
+    }
+
+    private function createInternal(Hotel $hotel, int $actorId, array $data, string $source): array
+    {
         $period = new StayPeriod($data['checkIn'], $data['checkOut']);
         if ($period->nights() < (int) config('booking.minimum_nights', 1)
             || $period->nights() > (int) config('booking.maximum_nights', 31)) {
