@@ -31,3 +31,6 @@ Route::post('/online-booking-live-exceptions/{exception}/cancel-refunded-booking
 
 Route::get('/online-booking-live-events', [\App\Http\Controllers\Api\LiveGatewayWebhookController::class, 'index'])->middleware('throttle:60,1');
 Route::post('/online-booking-live-events/{event}/retry', [\App\Http\Controllers\Api\LiveGatewayWebhookController::class, 'retry'])->whereUuid('event')->middleware('throttle:10,1');
+
+Route::post('/online-booking-live-payouts/{payout}/return', [\App\Http\Controllers\Api\LiveGatewayPayoutReturnController::class, 'prepare'])->whereUuid('payout')->middleware('throttle:5,1');
+Route::post('/online-booking-live-payouts/{payout}/return/review', [\App\Http\Controllers\Api\LiveGatewayPayoutReturnController::class, 'review'])->whereUuid('payout')->middleware('throttle:5,1');

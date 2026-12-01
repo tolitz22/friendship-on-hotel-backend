@@ -92,7 +92,7 @@ final class LiveGatewayWebhookService {
             ->whereColumn('r.hotel_id','w.hotel_id')->whereColumn('r.provider_payment_id','w.payment_id'))->exists()
             ||DB::table('live_gateway_events as w')->where('w.hotel_id',$hotelId)->where('w.event_type','payout.returned')
                 ->whereExists(fn($q)=>$q->selectRaw('1')->from('live_gateway_payouts as p')->whereColumn('p.hotel_id','w.hotel_id')
-                    ->whereColumn('p.provider_payout_id','w.resource_id'))->exists();
+                    ->whereColumn('p.provider_payout_id','w.resource_id')->whereNotExists(fn($r)=>$r->selectRaw('1')->from('live_gateway_payout_returns as t')->whereColumn('t.payout_id','p.id')->whereColumn('t.hotel_id','p.hotel_id')->where('t.status','posted')))->exists();
     }
     private function actor(Hotel $hotel,array $entry):int {
         $actor=$entry['webhookActorId']??null;

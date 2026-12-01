@@ -13,6 +13,7 @@ return [
     'live_refund_posting_enabled' => env('BOOKING_PAYMONGO_LIVE_REFUND_POSTING_ENABLED', false),
     'live_exception_import_enabled' => env('BOOKING_PAYMONGO_LIVE_EXCEPTION_IMPORT_ENABLED', false),
     'live_mixed_payout_enabled' => env('BOOKING_PAYMONGO_LIVE_MIXED_PAYOUT_ENABLED', false),
+    'live_payout_return_enabled' => env('BOOKING_PAYMONGO_LIVE_PAYOUT_RETURN_ENABLED', false),
     'live_payout_enabled' => env('BOOKING_PAYMONGO_LIVE_PAYOUT_ENABLED', false),
     'deposit_application_enabled' => env('BOOKING_PAYMONGO_DEPOSIT_APPLICATION_ENABLED', false),
     'live_conversion_enabled' => env('BOOKING_PAYMONGO_LIVE_CONVERSION_ENABLED', false),

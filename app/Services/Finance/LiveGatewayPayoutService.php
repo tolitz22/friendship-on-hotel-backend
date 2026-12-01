@@ -112,7 +112,7 @@ final class LiveGatewayPayoutService
             abort_if((int)$row->prepared_by===$actor,403,'Independent reviewer required.');
             $target=$decision==='post'?'posted':'rejected';
             if($row->status===$target){
-                if($target==='posted')$this->verifyPosted($hotel,$row);
+                if($target==='posted')$this->verifyPosted($hotel,$row,app(LiveGatewayPayoutReturnService::class)->verifiedReversal($hotel,$row));
                 return $this->present($row);
             }
             abort_unless($row->status==='pending',409,'Payout already resolved.');
@@ -147,13 +147,14 @@ final class LiveGatewayPayoutService
             return $this->present($this->query($hotel)->where('id',$id)->firstOrFail());
         },3);
     }
-    private function verifyPosted(Hotel $hotel,object $row): void
+    public function verifyPosted(Hotel $hotel,object $row,?int $reversalId=null): void
     {
         $q=DB::table('financial_posting_journals')->where('hotel_id',$hotel->id);
         $j=(clone $q)->where('source_type','gateway_payout')->where('source_reference',$row->provider_payout_id)->get();
         abort_unless($row->journal_id!==null&&$j->count()===1&&(int)$j[0]->id===(int)$row->journal_id
             &&$j[0]->business_date===$row->bank_deposit_date&&$j[0]->currency==='PHP'&&$j[0]->reverses_journal_id===null
-            &&!(clone $q)->where('reverses_journal_id',$row->journal_id)->exists(),409,'Payout journal identity mismatch.');
+            &&($reversalId===null?!(clone $q)->where('reverses_journal_id',$row->journal_id)->exists():
+                (clone $q)->where('reverses_journal_id',$row->journal_id)->where('id',$reversalId)->count()===1),409,'Payout journal identity mismatch.');
         $actual=DB::table('financial_posting_lines')->where('journal_id',$row->journal_id)->orderBy('line_number')->get()
             ->map(fn($l)=>['account_code'=>$l->account_code,'debit_minor'=>(int)$l->debit_minor,'credit_minor'=>(int)$l->credit_minor])->all();
         abort_unless($actual===$this->lines((int)$row->net_minor),409,'Payout journal amount mismatch.');
@@ -181,26 +182,33 @@ final class LiveGatewayPayoutService
         if(!Schema::hasTable('live_gateway_payouts'))return ['issues'=>[],'metrics'=>[]];
         $receipts=(int)DB::table('online_booking_live_receipts')->where('hotel_id',$hotel->id)->whereIn('status',['converted','unapplied_posted','refunded'])->sum('net_minor');
         $refunds=(int)DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('status','posted')->sum('deduction_minor');
-        $posted=0;$issues=app(LiveGatewayRefundPostingService::class)->integrity($hotel);
+        $posted=0;$returned=0;$issues=app(LiveGatewayRefundPostingService::class)->integrity($hotel);
+        $returns=app(LiveGatewayPayoutReturnService::class);
         foreach($this->query($hotel)->where('status','posted')->cursor() as $row){
             $posted+=(int)$row->net_minor;
-            if(\App\Domain\Reservations\LiveGatewayWebhookService::returnedPayout((int)$hotel->id,$row->provider_payout_id))$issues[]=['reason'=>'gateway_payout_returned','payoutId'=>$row->id];
-            try{$this->verifyPosted($hotel,$row);}catch(\Throwable){$issues[]=['reason'=>'gateway_payout_journal_mismatch','payoutId'=>$row->id];}
+            try{
+                $reversal=$returns->verifiedReversal($hotel,$row);
+                $this->verifyPosted($hotel,$row,$reversal);
+                if($reversal!==null)$returned+=(int)$row->net_minor;
+                elseif(\App\Domain\Reservations\LiveGatewayWebhookService::returnedPayout((int)$hotel->id,$row->provider_payout_id))$issues[]=['reason'=>'gateway_payout_returned','payoutId'=>$row->id];
+            }catch(\Throwable){$issues[]=['reason'=>'gateway_payout_journal_mismatch','payoutId'=>$row->id];}
         }
         $balance=DB::table('financial_posting_lines as l')->join('financial_posting_journals as j','j.id','=','l.journal_id')
             ->where('j.hotel_id',$hotel->id)->where('l.account_code','gateway_clearing')->selectRaw('COALESCE(SUM(l.debit_minor),0)-COALESCE(SUM(l.credit_minor),0) AS balance')->first();
-        $ledger=(int)$balance->balance;$expected=$receipts-$posted-$refunds;
+        $ledger=(int)$balance->balance;$expected=$receipts-$posted+$returned-$refunds;
         if($ledger!==$expected)$issues[]=['reason'=>'gateway_clearing_balance_mismatch'];
         $orphan=DB::table('financial_posting_journals as j')->where('j.hotel_id',$hotel->id)->where('j.source_type','gateway_payout')
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_gateway_payouts as p')->whereColumn('p.journal_id','j.id')->whereColumn('p.hotel_id','j.hotel_id')->where('p.status','posted'))->exists();
         if($orphan)$issues[]=['reason'=>'orphan_gateway_payout_journal'];
-        return ['issues'=>$issues,'metrics'=>['receiptNetMinor'=>$receipts,'postedPayoutMinor'=>$posted,'refundDeductionMinor'=>$refunds,'expectedClearingMinor'=>$expected,
+        if($returns->hasOrphanJournal($hotel))$issues[]=['reason'=>'orphan_gateway_payout_return_journal'];
+        return ['issues'=>$issues,'metrics'=>['receiptNetMinor'=>$receipts,'postedPayoutMinor'=>$posted,'returnedPayoutMinor'=>$returned,'refundDeductionMinor'=>$refunds,'expectedClearingMinor'=>$expected,
             'ledgerClearingMinor'=>$ledger,'differenceMinor'=>$ledger-$expected,'reconciled'=>$issues===[]]];
     }
     public function index(Hotel $hotel): array
     {
         return ['hotelId'=>(string)$hotel->id,'enabled'=>(bool)config('online_payments.live_payout_enabled',false),
             'mixedPayoutEnabled'=>(bool)config('online_payments.live_mixed_payout_enabled',false),
+            'returnEnabled'=>app(LiveGatewayPayoutReturnService::class)->enabled(),
             'payouts'=>$this->query($hotel)->orderByDesc('created_at')->limit(100)->get()->map(fn($r)=>$this->present($r))->all(),
             ...$this->integrity($hotel)];
     }
@@ -211,6 +219,7 @@ final class LiveGatewayPayoutService
             'providerDepositDate'=>$r->provider_deposit_date,'bankDepositDate'=>$r->bank_deposit_date,
             'bankReference'=>$r->bank_reference,'statementReference'=>$r->statement_reference,'statementSha256'=>$r->statement_sha256,
             'preparedBy'=>(string)$r->prepared_by,'reviewedBy'=>$r->reviewed_by===null?null:(string)$r->reviewed_by,'reviewNote'=>$r->review_note,
-            'journalId'=>$r->journal_id===null?null:(string)$r->journal_id,'paymentCount'=>DB::table('live_gateway_payout_items')->where('payout_id',$r->id)->count()];
+            'returnRecord'=>app(LiveGatewayPayoutReturnService::class)->presentFor($r),
+            'returnNotified'=>\App\Domain\Reservations\LiveGatewayWebhookService::returnedPayout((int)$r->hotel_id,$r->provider_payout_id),'journalId'=>$r->journal_id===null?null:(string)$r->journal_id,'paymentCount'=>DB::table('live_gateway_payout_items')->where('payout_id',$r->id)->count()];
     }
 }

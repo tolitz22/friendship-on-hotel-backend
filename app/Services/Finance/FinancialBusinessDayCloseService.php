@@ -49,6 +49,11 @@ final class FinancialBusinessDayCloseService
         if (\App\Domain\Reservations\LiveGatewayWebhookService::closingRisk($hotelId)) {
             $blockers['gateway_webhook_risk']='Reconcile mapped gateway refund, dispute or returned payout notifications before closing.';
         }
+        if (Schema::hasTable('live_gateway_payout_returns') && DB::table('live_gateway_payout_returns')->where('hotel_id',$hotelId)->exists()) {
+            if(DB::table('live_gateway_payout_returns')->where('hotel_id',$hotelId)->where('status','pending')->exists())$blockers['gateway_return_review']='Review pending payout return evidence.';
+            $hotel=\App\Models\Hotel::findOrFail($hotelId);
+            if(app(LiveGatewayPayoutReturnService::class)->hasIntegrityIssue($hotel))$blockers['gateway_return_integrity']='Repair payout reversal integrity before closing.';
+        }
         return $blockers;
     }
 
