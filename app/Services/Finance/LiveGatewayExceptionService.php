@@ -136,6 +136,9 @@ final class LiveGatewayExceptionService
         $receipt=DB::table('online_booking_live_receipts')->where('hotel_id',$row->hotel_id)->where('provider_payment_id',$row->provider_payment_id)->first();
         $total=(int)DB::table('live_gateway_exceptions')->where('hotel_id',$row->hotel_id)->where('provider_payment_id',$row->provider_payment_id)
             ->where('kind','refund')->sum('amount_minor');
+        $hold=$receipt===null?null:DB::table('online_booking_holds')->where('hotel_id',$row->hotel_id)->where('id',$receipt->hold_id)->first();
+        $expired=$hold!==null&&(in_array($hold->status,['expired','released'],true)||($hold->status==='held'&&CarbonImmutable::parse($hold->expires_at,config('app.timezone','UTC'))->isPast()));
+        $hasDispute=DB::table('live_gateway_exceptions')->where('hotel_id',$row->hotel_id)->where('provider_payment_id',$row->provider_payment_id)->where('kind','dispute')->exists();
         return ['id'=>$row->id,'kind'=>$row->kind,'resourceId'=>$row->provider_resource_id,'paymentId'=>$row->provider_payment_id,
             'payoutId'=>$row->provider_payout_id,'amountMinor'=>(int)$row->amount_minor,'feeMinor'=>(int)$row->fee_minor,
             'deductionMinor'=>(int)$row->deduction_minor,'status'=>$row->status,'receiptMatched'=>$receipt!==null,
@@ -144,6 +147,7 @@ final class LiveGatewayExceptionService
             'refundJournalId'=>$row->refund_journal_id===null?null:(string)$row->refund_journal_id,
             'postingNote'=>$row->posting_note,
             'eligibleUnconvertedRefund'=>$row->kind==='refund'&&$row->status==='reviewed'&&$receipt!==null
-                &&in_array($receipt->status,['verified','unapplied_posted'],true)&&$receipt->reservation_record_id===null];
+                &&in_array($receipt->status,['verified','unapplied_posted'],true)&&$receipt->reservation_record_id===null
+                &&$expired&&!$hasDispute&&$total<=(int)$receipt->gross_minor];
     }
 }

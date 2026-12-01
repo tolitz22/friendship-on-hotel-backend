@@ -44,7 +44,8 @@ final class LiveGatewayRefundPostingService
         $sum=0;
         foreach(DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('provider_payment_id',$r->provider_payment_id)->where('status','posted')->get() as $e){
             abort_unless($e->hold_id===$r->hold_id&&$e->merchant_id===$r->merchant_id&&$e->posted_by!==null
-                &&$e->reviewed_by!==null&&(int)$e->posted_by!==(int)$e->imported_by,409,'Refund linkage mismatch.');
+                &&$e->reviewed_by!==null&&(int)$e->reviewed_by!==(int)$e->imported_by&&(int)$e->posted_by!==(int)$e->imported_by
+                &&CarbonImmutable::parse($e->provider_transaction_at,config('app.timezone','UTC'))->greaterThanOrEqualTo(CarbonImmutable::parse($r->provider_paid_at,config('app.timezone','UTC'))),409,'Refund linkage mismatch.');
             $this->verifyJournal($hotel,$e->refund_journal_id,'gateway_unapplied_refund',$e->id,$this->refundLines($e));
             $sum+=(int)$e->amount_minor;
         }
@@ -89,6 +90,7 @@ final class LiveGatewayRefundPostingService
             abort_unless($all<=(int)$r->gross_minor&&$prior+(int)$e->amount_minor<=(int)$r->gross_minor,409,'Cumulative refund exceeds original payment.');
             abort_if(DB::table('live_gateway_payout_items')->where('hold_id',$r->hold_id)->exists(),409,'Existing payout assignment requires mixed-payout reconciliation.');
             $clock=DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->lockForUpdate()->first();
+            abort_unless(CarbonImmutable::parse($e->provider_transaction_at,config('app.timezone','UTC'))->greaterThanOrEqualTo(CarbonImmutable::parse($r->provider_paid_at,config('app.timezone','UTC'))),409,'Refund cannot precede payment.');
             $date=$this->date($hotel,$e->provider_transaction_at);
             abort_unless($clock!==null&&$clock->status==='open'&&$clock->business_date===$date
                 &&($r->receipt_journal_id!==null||$this->date($hotel,$r->provider_paid_at)===$date),409,'Historical or cross-date receipt/refund needs reviewed correction.');
@@ -116,6 +118,11 @@ final class LiveGatewayRefundPostingService
                 abort_unless($total>0&&($r->status==='refunded')===($total===(int)$r->gross_minor),409);
             }catch(\Throwable){$issues[]=['reason'=>'gateway_unapplied_refund_integrity_mismatch'];}
         }
+        $unlinked=DB::table('live_gateway_exceptions as e')->where('e.hotel_id',$hotel->id)->where('e.status','posted')
+            ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('online_booking_live_receipts as r')->whereColumn('r.hold_id','e.hold_id')
+                ->whereColumn('r.hotel_id','e.hotel_id')->whereColumn('r.provider_payment_id','e.provider_payment_id')
+                ->whereIn('r.status',['unapplied_posted','refunded']))->exists();
+        if($unlinked)$issues[]=['reason'=>'posted_gateway_refund_receipt_missing'];
         $orphan=DB::table('financial_posting_journals as j')->where('j.hotel_id',$hotel->id)->where('j.source_type','gateway_unapplied_refund')
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_gateway_exceptions as e')->whereColumn('e.refund_journal_id','j.id')->whereColumn('e.hotel_id','j.hotel_id')->where('e.status','posted'))->exists();
         if($orphan)$issues[]=['reason'=>'orphan_gateway_refund_journal'];

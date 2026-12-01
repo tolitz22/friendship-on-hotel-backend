@@ -42,6 +42,10 @@ final class FinancialBusinessDayCloseService
         if (\Illuminate\Support\Facades\Schema::hasTable('live_gateway_exceptions') && DB::table('live_gateway_exceptions')->where('hotel_id',$hotelId)->where('status','!=','posted')->exists()) {
             $blockers['gateway_exceptions']='Gateway refund/dispute evidence requires dedicated financial reconciliation before closing.';
         }
+        if (Schema::hasColumn('live_gateway_exceptions','refund_journal_id') && DB::table('live_gateway_exceptions')->where('hotel_id',$hotelId)->where('status','posted')->exists()) {
+            $hotel=\App\Models\Hotel::findOrFail($hotelId);
+            if(app(LiveGatewayRefundPostingService::class)->integrity($hotel)!==[]) $blockers['gateway_refund_integrity']='Repair gateway refund journal integrity before closing.';
+        }
         return $blockers;
     }
 
