@@ -186,6 +186,8 @@ final class LiveGatewayPaymentService
             }
             if ($evidence !== null) {
                 $duplicate = DB::table('online_booking_live_receipts')->where('provider_payment_id', $evidence['provider_payment_id'])->exists()
+                    || DB::table('multi_room_gateway_receipts')->where('provider_payment_id',$evidence['provider_payment_id'])->exists()
+                    || DB::table('multi_room_gateway_attempts')->where('provider_session_id',$session)->exists()
                     || DB::table('online_booking_payments')->where('hold_id', $id)->orWhere('provider_payment_id', $evidence['provider_payment_id'])
                         ->orWhere('provider_session_id', $session)->exists();
                 if ($duplicate) {

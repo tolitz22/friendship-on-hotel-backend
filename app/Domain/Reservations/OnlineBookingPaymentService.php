@@ -193,7 +193,9 @@ final class OnlineBookingPaymentService
                 $values['status'] = 'late_test_payment';
                 $values['exception_code'] = 'paid_after_hold_unavailable';
             }
-            if (isset($values['provider_payment_id']) && DB::table('online_booking_payments')->where('provider_payment_id', $values['provider_payment_id'])->where('hold_id', '!=', $id)->exists()) {
+            if (isset($values['provider_payment_id']) && (DB::table('online_booking_payments')->where('provider_payment_id', $values['provider_payment_id'])->where('hold_id', '!=', $id)->exists()
+                || DB::table('multi_room_gateway_receipts')->where('provider_payment_id',$values['provider_payment_id'])->exists()
+                || DB::table('multi_room_gateway_attempts')->where('provider_session_id',$current->provider_session_id)->exists())) {
                 $values = ['status' => 'mismatch', 'exception_code' => 'duplicate_provider_payment'];
             }
             if (in_array($values['status'], ['test_paid', 'late_test_payment', 'expired', 'mismatch'], true)) $values['checkout_url_encrypted'] = null;

@@ -36,7 +36,14 @@ final class MultiRoomPaymentPreviewController
             'refunds.*.appliedMinor'=>['required','integer','min:0','max:100000000'],
             'simulatedRefundFeeMinor'=>['sometimes','integer','min:0','max:100000000'],
         ]);
-        $result = DB::transaction(function () use ($hotel, $input, $catalog, $inventory): array {
+        $result = $this->calculate($hotel, $input, $catalog, $inventory);
+        return response()->json(['data'=>$result])->header('Cache-Control','private, no-store');
+    }
+
+    /** Shared server-derived proposal for preview and sandbox evidence preparation. */
+    public function calculate(Hotel $hotel, array $input, PublicBookingCatalogService $catalog, WebsiteInventoryService $inventory): array
+    {
+        return DB::transaction(function () use ($hotel, $input, $catalog, $inventory): array {
             $hotel = PlatformHotelAccess::lock((int)$hotel->id);
             PlatformHotelAccess::requireNewBooking($hotel);
             $stay = new StayPeriod($input['checkIn'], $input['checkOut']);
@@ -66,6 +73,5 @@ final class MultiRoomPaymentPreviewController
                 'providerVerified'=>false,'journalPosted'=>false,
                 'blockers'=>['multi_room_provider_receipt_linkage','multi_room_deposit_application','multi_room_refund_dispute_payout_reconciliation']];
         },3);
-        return response()->json(['data'=>$result])->header('Cache-Control','private, no-store');
     }
 }
