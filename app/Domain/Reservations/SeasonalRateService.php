@@ -121,9 +121,17 @@ final class SeasonalRateService
         if ($selectedKind !== null && $eligible === null) {
             throw ValidationException::withMessages(['eligibilityCode' => ['No eligible rate covers the entire stay and minimum nights.']]);
         }
+        $nightlyRates = $this->nightlyRates($base['nights'], $base['nightlyMinor'], $rules, $eligible);
+        return array_replace($base, ['nightlyRates' => $nightlyRates, 'roomSubtotalMinor' => array_sum(array_column($nightlyRates, 'amountMinor')),
+            'previewOnly' => true, 'appliedToBookings' => false]);
+    }
+
+    /** Shared read-only pricing calculation, including date overrides and weekend rules. */
+    public function nightlyRates(array $dates, int $baseMinor, \Illuminate\Support\Collection $rules, ?object $eligible = null): array
+    {
         $total = 0;
         $nightlyRates = [];
-        foreach ($base['nights'] as $date) {
+        foreach ($dates as $date) {
             $matches = $rules->filter(fn ($rule) => $rule->starts_on <= $date && $rule->ends_on >= $date);
             $weekday = (int) (new \DateTimeImmutable($date))->format('N');
             $weekend = $matches->first(fn ($rule) => $rule->kind === 'weekend'
@@ -132,7 +140,7 @@ final class SeasonalRateService
                 ?? $matches->firstWhere('kind', 'holiday')
                 ?? $matches->firstWhere('kind', 'seasonal')
                 ?? $weekend;
-            $amount = $rule === null ? $base['nightlyMinor'] : (int) $rule->nightly_minor;
+            $amount = $rule === null ? $baseMinor : (int) $rule->nightly_minor;
             if ($amount < 0 || $amount > PHP_INT_MAX - $total) {
                 throw ValidationException::withMessages(['nightlyMinor' => ['Quote exceeds accounting limits.']]);
             }
@@ -140,7 +148,6 @@ final class SeasonalRateService
             $nightlyRates[] = ['date' => $date, 'amountMinor' => $amount,
                 'source' => $rule?->kind ?? 'base', 'ruleId' => $rule === null ? null : (string) $rule->id];
         }
-        return array_replace($base, ['nightlyRates' => $nightlyRates, 'roomSubtotalMinor' => $total,
-            'previewOnly' => true, 'appliedToBookings' => false]);
+        return $nightlyRates;
     }
 }

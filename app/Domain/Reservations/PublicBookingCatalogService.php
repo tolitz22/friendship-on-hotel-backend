@@ -60,7 +60,7 @@ final class PublicBookingCatalogService
             })
             ->where('r.hotel_id', $hotel->id)->where('p.visible', true)->where('rate.is_active', true)
             ->where('rate.currency', $hotel->currency ?: 'PHP')->whereRaw('p.max_adults + p.max_children <= r.max_occupancy')
-            ->select('r.id', 'r.name', 'r.max_occupancy', 'p.description', 'p.amenities', 'p.bed_configuration', 'p.max_adults', 'p.max_children', 'p.display_order', 'p.revision', 'm.rate_plan_id');
+            ->select('r.id', 'r.name', 'r.max_occupancy', 'p.description', 'p.amenities', 'p.bed_configuration', 'p.max_adults', 'p.max_children', 'p.display_order', 'p.revision', 'm.rate_plan_id', 'rate.nightly_minor');
     }
 
     public function rooms(Hotel $hotel): array
@@ -114,6 +114,12 @@ final class PublicBookingCatalogService
     {
         return $query->where('p.max_adults', '>=', (int) $input['adults'])->where('p.max_children', '>=', (int) $input['children'])
             ->where('r.max_occupancy', '>=', (int) $input['adults'] + (int) $input['children']);
+    }
+
+    /** Scope calendar reads to the same published rate and occupancy rules as quotation. */
+    public function calendarRoom(Hotel $hotel, array $input): ?object
+    {
+        return $this->eligible($this->listings($hotel), $input)->where('r.id', $input['roomTypeId'])->first();
     }
 
     public function availability(Hotel $hotel, array $input): array
@@ -184,7 +190,7 @@ final class PublicBookingCatalogService
         }, 3);
     }
 
-    private static function amount(string $kind, int $value, int $total, int $first): int
+    public static function amount(string $kind, int $value, int $total, int $first): int
     {
         return match ($kind) {
             'none', 'rate_plan' => 0, 'fixed' => min($total, $value), 'first_night' => $first, 'full' => $total,

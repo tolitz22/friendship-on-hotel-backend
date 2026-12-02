@@ -21,6 +21,7 @@ Route::prefix('hotels/{slug}')->where(['slug' => '[a-z0-9]+(?:-[a-z0-9]+)*'])->m
     Route::get('/room-types/{type}/photos/{photo}', [PublicBookingCatalogController::class, 'photo'])->whereNumber('type')->where('photo', 'legacy|[0-9]+');
     Route::get('/offers', [\App\Http\Controllers\Api\WebsitePromotionController::class, 'offers']);
     Route::get('/policies', [PublicBookingCatalogController::class, 'policies']);
+    Route::get('/availability-calendar', [\App\Http\Controllers\Api\WebsitePricingCalendarController::class, 'publicCalendar'])->middleware('throttle:10,1,public-calendar');
     Route::get('/availability', [PublicBookingCatalogController::class, 'availability']);
     Route::post('/quotes', [PublicBookingCatalogController::class, 'quote'])->middleware('throttle:10,1,public-booking-quotes');
     Route::post('/live-payment-sessions', [\App\Http\Controllers\Api\LiveGatewayPaymentController::class, 'store'])->middleware('throttle:5,1,live-checkout');

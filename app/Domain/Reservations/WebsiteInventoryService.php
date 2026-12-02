@@ -79,13 +79,19 @@ final class WebsiteInventoryService
         }
         $last = CarbonImmutable::parse($stay->departure)->subDay()->toDateString();
         $days = $this->calendar($hotel, $typeId, $stay->arrival, $last)['days'];
-        $arrival = $days[0];
         $departure = $this->present($this->rules($hotel, $typeId, $stay->departure, $stay->departure)->get($stay->departure));
-        $local = now($hotel->timezone ?: 'Asia/Manila');
+        return $this->allowsItinerary($stay, $days, $departure, now($hotel->timezone ?: 'Asia/Manila'));
+    }
+
+    /** Shared itinerary check for a preloaded calendar and live quotes. */
+    public function allowsItinerary(StayPeriod $stay, array $days, array $departure, \DateTimeInterface $local): bool
+    {
+        if (count($days) !== $stay->nights() || $days === []) return false;
+        $arrival = $days[0];
         if ($arrival['closedArrival'] || $departure['closedDeparture']
             || ($arrival['minNights'] !== null && $stay->nights() < $arrival['minNights'])
             || ($arrival['maxNights'] !== null && $stay->nights() > $arrival['maxNights'])
-            || ($stay->arrival === $local->toDateString() && $arrival['sameDayCutoff'] !== null
+            || ($stay->arrival === $local->format('Y-m-d') && $arrival['sameDayCutoff'] !== null
                 && $local->format('H:i') >= $arrival['sameDayCutoff'])) {
             return false;
         }

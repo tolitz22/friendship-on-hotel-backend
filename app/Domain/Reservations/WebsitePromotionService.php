@@ -52,6 +52,24 @@ final class WebsitePromotionService
             || ($row->max_redemptions !== null && $this->used($hotel, (int) $row->id) >= (int) $row->max_redemptions)) {
             throw $invalid();
         }
+        return $this->discountQuote($row, $typeId, $stay, $quote);
+    }
+
+    /** Advisory only: no claim or capacity reservation. Never expose the row publicly. */
+    public function calendarOffer(Hotel $hotel, string $code): ?object
+    {
+        if (!self::enabled($hotel)) return null;
+        $today = now($hotel->timezone ?: 'Asia/Manila')->toDateString();
+        $row = DB::table('website_promotions')->where('hotel_id', $hotel->id)->where('code', strtoupper($code))
+            ->whereNull('retired_at')->where('starts_on', '<=', $today)->where('ends_on', '>=', $today)->first();
+        if ($row === null || ($row->max_redemptions !== null && $this->used($hotel, (int) $row->id) >= (int) $row->max_redemptions)) return null;
+        return $row;
+    }
+
+    public function discountQuote(object $row, int $typeId, StayPeriod $stay, array $quote): array
+    {
+        $invalid = static fn () => ValidationException::withMessages(['websitePromoCode' => ['This website offer is unavailable for the selected stay.']]);
+        if ($quote['currency'] !== 'PHP') throw $invalid();
         $types = json_decode($row->room_type_ids, true, 512, JSON_THROW_ON_ERROR);
         if (($types !== [] && !in_array($typeId, array_map('intval', $types), true)) || $stay->nights() < (int) $row->minimum_nights) {
             throw $invalid();
