@@ -38,7 +38,7 @@ final class OnlineBookingHoldService
             $original = $this->decode($token);
             abort_unless($original['purpose'] === 'public_quote' && $original['hotelId'] === (string) $hotel->id, 422, 'Quote is not valid for this checkout.');
             abort_unless($original['expiresAt'] > now()->getTimestamp(), 409, 'Quote expired. Request a new quote.');
-            $input = array_intersect_key($original['quote'], array_flip(['roomTypeId', 'checkIn', 'checkOut', 'adults', 'children', 'paymentChoice']));
+            $input = array_intersect_key($original['quote'], array_flip(['roomTypeId', 'checkIn', 'checkOut', 'adults', 'children', 'paymentChoice', 'websitePromoCode']));
             DB::table('room_types')->where('hotel_id', $hotel->id)->where('id', $input['roomTypeId'])->lockForUpdate()->firstOrFail();
             // Recalculate inside the same hotel/type lock used for staff booking.
             // The quote service rechecks inventory, publication, current rate and tax.
@@ -58,6 +58,7 @@ final class OnlineBookingHoldService
                 'quote_snapshot' => json_encode($original, JSON_THROW_ON_ERROR),
                 'created_at' => now(), 'updated_at' => now(),
             ]);
+            app(WebsitePromotionService::class)->reserve($hotel, $id, $original['quote']);
             $row = DB::table('online_booking_holds')->where('id', $id)->first();
             return [...$this->present($row), 'idempotentReplay' => false];
         }, 3);

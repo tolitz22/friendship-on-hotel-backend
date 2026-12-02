@@ -19,6 +19,7 @@ final class ReservationBookingService
 {
     public function create(Hotel $hotel, int $actorId, array $data): array
     {
+        abort_if(isset($data['websitePromoCode']) || isset($data['websitePromotionHold']), 422, 'Website promotions are checkout-only.');
         $source = $data['bookingSource'] ?? 'direct';
         abort_unless(in_array($source, BookingSource::STAFF, true), 422, 'Invalid staff booking source.');
         return $this->createInternal($hotel, $actorId, $data, $source);
@@ -29,6 +30,7 @@ final class ReservationBookingService
     {
         abort_unless(DB::transactionLevel() > 0 && config('booking.public_reservations_enabled', false), 409, 'Website conversion is disabled.');
         abort_unless(isset($data['dynamicQuoteToken'], $data['taxReviewToken'], $data['ratePlanId'], $data['paymentPlan']), 422, 'Reviewed website pricing is required.');
+        abort_if(isset($data['websitePromoCode']) && !isset($data['websitePromotionHold']), 422, 'A reserved promotion claim is required.');
         $data['bookingSource'] = 'website';
         return $this->createInternal($hotel, $actorId, $data, 'website');
     }
@@ -56,6 +58,10 @@ final class ReservationBookingService
             $fingerprintFields['dynamicQuoteToken'] = $data['dynamicQuoteToken'];
             $fingerprintFields['corporateCode'] = $data['corporateCode'] ?? null;
             $fingerprintFields['promoCode'] = $data['promoCode'] ?? null;
+            if (isset($data['websitePromoCode'])) {
+                $fingerprintFields['websitePromoCode'] = $data['websitePromoCode'];
+                $fingerprintFields['websitePromotionHold'] = $data['websitePromotionHold'] ?? null;
+            }
         }
         if (isset($data['taxReviewToken'])) {
             $fingerprintFields['taxReviewToken'] = $data['taxReviewToken'];
@@ -117,7 +123,8 @@ final class ReservationBookingService
                 abort_unless(config('booking.dynamic_pricing_enabled', false), 422, 'Dynamic booking pricing is not enabled.');
                 abort_unless(isset($data['ratePlanId']), 422, 'Select a rate plan.');
                 $dynamic = app(BookingDynamicQuoteService::class)->quote($hotel, (int) $type->id, (int) $data['ratePlanId'], $period,
-                    $data['corporateCode'] ?? null, $data['promoCode'] ?? null);
+                    $data['corporateCode'] ?? null, $data['promoCode'] ?? null,
+                    $data['websitePromoCode'] ?? null, $data['websitePromotionHold'] ?? null);
                 abort_unless(hash_equals($dynamic['quoteToken'], $data['dynamicQuoteToken']), 422, 'The reviewed price or policy changed. Request a new quote.');
                 $quote = $dynamic;
             }

@@ -10,6 +10,8 @@ return [
     'public_holds_enabled' => env('BOOKING_PUBLIC_HOLDS_ENABLED', false),
     'public_reservations_enabled' => env('BOOKING_PUBLIC_RESERVATIONS_ENABLED', false),
     // Consent-based analytics is independent of booking/payment activation.
+    'website_promotions_enabled' => env('BOOKING_WEBSITE_PROMOTIONS_ENABLED', false),
+    'website_promotions_hotel_ids' => env('BOOKING_WEBSITE_PROMOTIONS_HOTEL_IDS', ''),
     'public_analytics_enabled' => env('BOOKING_PUBLIC_ANALYTICS_ENABLED', false),
     'public_analytics_hotel_ids' => env('BOOKING_PUBLIC_ANALYTICS_HOTEL_IDS', ''),
     // Explicit hotelId:userId mapping for automatic confirmations. Never select an arbitrary staff account.

@@ -9,13 +9,18 @@ use Illuminate\Support\Facades\DB;
 
 final class BookingDynamicQuoteService
 {
-    public function quote(Hotel $hotel, int $typeId, int $planId, StayPeriod $stay, ?string $corporateCode = null, ?string $promoCode = null): array
+    public function quote(Hotel $hotel, int $typeId, int $planId, StayPeriod $stay, ?string $corporateCode = null, ?string $promoCode = null, ?string $websitePromoCode = null, ?string $reservedHold = null): array
     {
         abort_if($corporateCode !== null && $promoCode !== null, 422, 'Choose one eligibility code.');
-        return DB::transaction(function () use ($hotel, $typeId, $planId, $stay, $corporateCode, $promoCode): array {
+        abort_if($websitePromoCode !== null && ($corporateCode !== null || $promoCode !== null), 422, 'Promotions cannot be combined.');
+        return DB::transaction(function () use ($hotel, $typeId, $planId, $stay, $corporateCode, $promoCode, $websitePromoCode, $reservedHold): array {
+            if ($websitePromoCode !== null) \App\Services\PlatformHotelAccess::lock((int) $hotel->id);
             DB::table('room_types')->where('hotel_id', $hotel->id)->where('id', $typeId)->lockForUpdate()->firstOrFail();
             $quote = app(SeasonalRateService::class)->preview($hotel, $typeId, $planId, $stay,
                 $corporateCode === null ? null : strtoupper($corporateCode), $promoCode === null ? null : strtoupper($promoCode));
+            if ($websitePromoCode !== null) {
+                $quote = app(WebsitePromotionService::class)->apply($hotel, $typeId, $stay, $quote, $websitePromoCode, $reservedHold);
+            }
             $policy = DB::table('rate_booking_policies')->where('hotel_id', $hotel->id)->where('rate_plan_id', $planId)->orderByDesc('version')->first();
             $terms = $policy === null ? null : [
                 'version' => (int) $policy->version,

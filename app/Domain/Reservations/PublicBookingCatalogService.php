@@ -93,7 +93,7 @@ final class PublicBookingCatalogService
         return [
             'checkIn' => ['required', 'date_format:Y-m-d'], 'checkOut' => ['required', 'date_format:Y-m-d', 'after:checkIn'],
             'adults' => ['required', 'integer', 'min:1', 'max:65535'], 'children' => ['required', 'integer', 'min:0', 'max:65535'],
-            ...($quote ? ['roomTypeId' => ['required', 'integer', 'min:1'], 'paymentChoice' => ['required', 'in:online,hotel']] : []),
+            ...($quote ? ['roomTypeId' => ['required', 'integer', 'min:1'], 'paymentChoice' => ['required', 'in:online,hotel'], 'websitePromoCode' => ['sometimes', 'string', 'regex:/^[A-Za-z0-9_-]{3,32}$/D']] : []),
         ];
     }
 
@@ -127,9 +127,9 @@ final class PublicBookingCatalogService
             })->all(), 'advisoryOnly' => true, 'bookingEnabled' => false];
     }
 
-    public function quote(Hotel $hotel, array $input, bool $preview): array
+    public function quote(Hotel $hotel, array $input, bool $preview, ?string $reservedHold = null): array
     {
-        return DB::transaction(function () use ($hotel, $input, $preview): array {
+        return DB::transaction(function () use ($hotel, $input, $preview, $reservedHold): array {
             $hotel = PlatformHotelAccess::lock((int) $hotel->id);
             PlatformHotelAccess::requireNewBooking($hotel);
             $policy = $this->policies->current($hotel);
@@ -138,7 +138,7 @@ final class PublicBookingCatalogService
             $room = $this->eligible($this->listings($hotel), $input)->where('r.id', $input['roomTypeId'])->first();
             abort_unless($room !== null, 404, 'Room is not available for online quotation.');
             abort_unless(app(RoomInventoryService::class)->availability($hotel, (int) $room->id, $stay)['canBook'], 409, 'Room is no longer available for the selected dates.');
-            $raw = app(BookingDynamicQuoteService::class)->quote($hotel, (int) $room->id, (int) $room->rate_plan_id, $stay);
+            $raw = app(BookingDynamicQuoteService::class)->quote($hotel, (int) $room->id, (int) $room->rate_plan_id, $stay, null, null, $input['websitePromoCode'] ?? null, $reservedHold);
             $terms = $raw['policyTerms'];
             abort_unless($terms !== null, 422, 'Configure a rate-plan booking policy before quoting this room.');
             $tax = app(BookingTaxPreviewService::class)->preview((int) $hotel->id, $raw);
@@ -168,6 +168,10 @@ final class PublicBookingCatalogService
                 'confirmationMode' => $policy['confirmationMode'], 'policyRevision' => $policy['revision'], 'ratePolicyVersion' => $terms['version'],
                 'ratePolicy' => $terms, 'expiresAt' => $expires->toIso8601String(), 'advisoryOnly' => true, 'inventoryHeld' => false,
                 'bookingEnabled' => false];
+            if (isset($raw['websitePromotion'])) {
+                $quote['websitePromoCode'] = $raw['websitePromotion']['code'];
+                $quote['websitePromotion'] = $raw['websitePromotion'];
+            }
             // Authenticated encrypted token binds the complete quote to tenant, policy,
             // rate and purpose. Preview tokens must never be accepted by a booking writer.
             $quote['quoteToken'] = Crypt::encryptString(json_encode([

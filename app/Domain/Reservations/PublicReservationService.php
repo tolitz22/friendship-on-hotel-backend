@@ -141,8 +141,8 @@ final class PublicReservationService
         // Remove only our own hold from consumption inside the same transaction.
         // Any error rolls back the status change and all guest, reservation and folio writes.
         DB::table('online_booking_holds')->where('id', $hold->id)->update(['status' => 'converting', 'updated_at' => now()]);
-        $input = array_intersect_key($snapshot['quote'], array_flip(['roomTypeId', 'checkIn', 'checkOut', 'adults', 'children', 'paymentChoice']));
-        $fresh = $this->catalog->quote($hotel, $input, false);
+        $input = array_intersect_key($snapshot['quote'], array_flip(['roomTypeId', 'checkIn', 'checkOut', 'adults', 'children', 'paymentChoice', 'websitePromoCode']));
+        $fresh = $this->catalog->quote($hotel, $input, false, $hold->id);
         $current = json_decode(Crypt::decryptString($fresh['quoteToken']), true, 512, JSON_THROW_ON_ERROR);
         abort_unless($this->comparable($snapshot) === $this->comparable($current), 409, 'Booking terms changed. Request a new quote.');
         abort_unless($this->live($hold), 409, 'Hold expired.');
@@ -155,6 +155,7 @@ final class PublicReservationService
             'idempotencyKey' => 'website-'.$hold->id, 'guestId' => $guestId, 'roomTypeId' => $hold->room_type_id,
             'checkIn' => $hold->check_in, 'checkOut' => $hold->check_out, 'ratePlanId' => $snapshot['ratePlanId'],
             'dynamicQuoteToken' => $snapshot['dynamicQuoteToken'], 'taxReviewToken' => $snapshot['taxReviewToken'],
+            ...(!isset($snapshot['quote']['websitePromoCode']) ? [] : ['websitePromoCode' => $snapshot['quote']['websitePromoCode'], 'websitePromotionHold' => $hold->id]),
             'paymentPlan' => ['advanceMinor' => $receipt === null ? 0 : (int) $receipt->gross_minor,
                 'advanceTiming' => $receipt === null ? 'check_in' : 'after_booking', 'securityMinor' => $snapshot['quote']['securityDepositMinor']],
         ]);
