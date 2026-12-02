@@ -57,6 +57,17 @@ it('deduplicates consented sessions, protects checkout attribution and derives r
         ->assertJsonPath('data.checkoutSessions', 1)->assertJsonPath('data.confirmedSessions', 0)
         ->assertJsonPath('data.abandonedCheckoutSessions', 0)->assertJsonPath('data.sessionConversionRate', 0);
     expect(DB::table('online_booking_analytics_sessions')->where('session_hash', hash('sha256', $token))->value('source'))->toBe('facebook');
+    // A recent checkout is not abandoned, but a mature, expired and unconverted one is.
+    $sessionId = DB::table('online_booking_analytics_sessions')->where('session_hash', hash('sha256', $token))->value('id');
+    $older = now()->subHours(25);
+    DB::table('online_booking_analytics_sessions')->where('id', $sessionId)->update(['created_at' => $older]);
+    DB::table('online_booking_holds')->where('id', $hold)->update(['expires_at' => now()->subMinute()]);
+    $olderDay = $older->copy()->setTimezone('Asia/Manila')->toDateString();
+    $range = '/api/v1/hotels/'.$hotel->id.'/reports/website-conversion?from='.$olderDay.'&to='.$day;
+    $this->getJson($range)->assertOk()->assertJsonPath('data.abandonedCheckoutSessions', 1);
+    $this->postJson($public.'/event', ['sessionToken' => $token, 'event' => 'room_selection'])->assertStatus(410);
+    DB::table('online_booking_analytics_sessions')->where('id', $sessionId)->update(['created_at' => now()]);
+    DB::table('online_booking_holds')->where('id', $hold)->update(['expires_at' => now()->addMinutes(15)]);
     $booking = DB::table('reservation_records')->insertGetId(['hotel_id' => $hotel->id, 'room_type_id' => $type->id,
         'reference' => 'FUNNEL', 'check_in' => $day, 'check_out' => now('Asia/Manila')->addDay()->toDateString(),
         'booking_source' => 'website', 'lifecycle_state' => 'confirmed']);
