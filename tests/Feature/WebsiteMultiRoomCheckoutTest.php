@@ -154,8 +154,9 @@ it('holds and confirms all rooms atomically without accepting online money', fun
     $wrongAmount=false;
     $duplicatePayment=false;
     $paidTimes=[];
+    $liveRefs=[];
     \Illuminate\Support\Facades\Http::preventStrayRequests();
-    \Illuminate\Support\Facades\Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$sessionNumber,&$refs,&$paidMode,&$wrongAmount,&$duplicatePayment,&$paidTimes) {
+    \Illuminate\Support\Facades\Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$sessionNumber,&$refs,&$paidMode,&$wrongAmount,&$duplicatePayment,&$paidTimes,&$liveRefs) {
         if ($request->method()==='POST' && $request->url()==='https://api.paymongo.com/v2/checkout_sessions') {
             $attrs=$request->data()['data']['attributes'];
             expect($attrs['line_items'][0]['amount'])->toBe(308000);
@@ -166,6 +167,14 @@ it('holds and confirms all rooms atomically without accepting online money', fun
             ]]]);
         }
         $session=basename($request->url());
+        if (isset($liveRefs[$session])) {
+            $paidTimes[$session]??=now()->timestamp;
+            return \Illuminate\Support\Facades\Http::response(['data'=>['id'=>$session,'attributes'=>[
+                'livemode'=>true,'reference_number'=>$liveRefs[$session],'status'=>'active',
+                'payments'=>[['id'=>str_replace('cs_','pay_',$session),'attributes'=>['status'=>'paid','livemode'=>true,'currency'=>'PHP',
+                    'amount'=>308000,'fee'=>7700,'net_amount'=>300300,'paid_at'=>$paidTimes[$session]]]],
+            ]]]);
+        }
         $paidTimes[$session]??=now()->timestamp;
         $payment=$duplicatePayment?'pay_multifixture1':str_replace('cs_','pay_',$session);
         return \Illuminate\Support\Facades\Http::response(['data'=>['id'=>$session,'attributes'=>[
@@ -206,6 +215,76 @@ it('holds and confirms all rooms atomically without accepting online money', fun
     DB::table('multi_room_gateway_allocations')->where('attempt_id',$first)->where('position',1)->update(['advance_minor'=>140000]);
     config(['online_payments.secret_key'=>'sk_live_fixture_only']);
     $this->postJson($registry,[...$attemptInput,'requestKey'=>'multi-test-attempt-03'])->assertNotFound();
+
+    // OB-11.7C: only internal methods are exercised. All live provider evidence
+    // is synthetic HTTP fake data, and the test database is isolated.
+    $multi=app(\App\Domain\Reservations\WebsiteMultiRoomService::class);
+    $live=app(\App\Services\Finance\MultiRoomLiveReceiptService::class);
+    $liveInput=['checkIn'=>$later,'checkOut'=>$end,'rooms'=>[$room,$second]];
+    $liveSecret=bin2hex(random_bytes(32));
+    expect(fn()=>$multi->preparePrepaid($hotel,$liveInput,$guest,$liveSecret))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    config(['online_payments.multi_room_live_conversion_enabled'=>true,'online_payments.live_conversion_enabled'=>true,
+        'online_payments.live_retrieval_enabled'=>true,'financial_accounting.enable_verified_settlement'=>true,
+        'online_payments.live_release_hotel_ids'=>(string)$hotel->id,
+        'online_payments.live_merchant_map'=>$hotel->id.':merchant_multifixture',
+        'online_payments.live_credentials'=>json_encode([(string)$hotel->id=>[
+            'merchantId'=>'merchant_multifixture','secretKey'=>'sk_live_fixture_only','returnUrl'=>'https://example.test/return','methods'=>['card'],
+        ]])]);
+    $prepared=$multi->preparePrepaid($hotel,$liveInput,$guest,$liveSecret);
+    $liveId=$prepared['id'];
+    expect($prepared['advanceMinor'])->toBe(308000)->and($prepared['inventoryHeld'])->toBeTrue();
+    expect($multi->preparePrepaid($hotel,$liveInput,$guest,$liveSecret)['id'])->toBe($liveId);
+    expect(app(RoomInventoryService::class)->availability($hotel,$family->id,new StayPeriod($later,$end))['canBook'])->toBeFalse();
+    // Existing public pay-at-hotel routes cannot access or confirm this internal cart.
+    $this->postJson($holds.'/'.$liveId.'/status',['checkoutSecret'=>$liveSecret])->assertNotFound();
+    $this->postJson($admin.'/'.$liveId.'/confirm')->assertNotFound();
+    expect(fn()=>$multi->decide($hotel,$user->id,$liveId,true,true))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    expect(fn()=>$live->retrieve($hotel,$liveId,'cs_multifixture1'))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $liveRefs['cs_multilive1']=$prepared['paymentReference'];
+    expect($live->retrieve($hotel,$liveId,'cs_multilive1')['status'])->toBe('verified');
+    expect($live->retrieve($hotel,$liveId,'cs_multilive1')['idempotentReplay'])->toBeTrue();
+    expect(DB::transaction(fn()=>\App\Domain\Reservations\GatewayProviderIdentity::claim(
+        'payment','pay_multilive1','multi_test',$first,(int)$hotel->id)))->toBeFalse();
+    // No open accounting period: receipt posting fails after group/member creation.
+    // The whole conversion must roll back, including the group and folios.
+    $before=[];
+    foreach(['group_reservations','group_reservation_members','reservation_records','folio_entries','folio_payment_records',
+        'financial_posting_journals','multi_room_live_allocations'] as $table) $before[$table]=DB::table($table)->count();
+    expect(fn()=>$multi->decide($hotel,$user->id,$liveId,true,true))->toThrow(\Illuminate\Validation\ValidationException::class);
+    foreach($before as $table=>$count) expect(DB::table($table)->count())->toBe($count);
+    expect(DB::table('multi_room_live_receipts')->where('checkout_id',$liveId)->value('status'))->toBe('verified');
+    expect(DB::table('website_multi_room_checkouts')->where('id',$liveId)->value('status'))->toBe('pending');
+    DB::table('financial_accounting_periods')->insert(['hotel_id'=>$hotel->id,'starts_on'=>$day,'ends_on'=>$day,'status'=>'open']);
+    $converted=$multi->decide($hotel,$user->id,$liveId,true,true);
+    expect($converted['status'])->toBe('confirmed');
+    expect($multi->decide($hotel,$user->id,$liveId,true,true)['groupReference'])->toBe($converted['groupReference']);
+    expect(DB::table('group_reservations')->count())->toBe($before['group_reservations']+1);
+    expect(DB::table('reservation_records')->count())->toBe($before['reservation_records']+2);
+    expect(DB::table('folio_payment_records')->count())->toBe($before['folio_payment_records']+2);
+    expect(DB::table('financial_posting_journals')->count())->toBe($before['financial_posting_journals']+3);
+    expect((int)DB::table('multi_room_live_allocations')->where('checkout_id',$liveId)->sum('advance_minor'))->toBe(308000);
+    $receipt=DB::table('multi_room_live_receipts')->where('checkout_id',$liveId)->first();
+    expect($receipt->status)->toBe('converted');
+    $journalIds=DB::table('multi_room_live_allocations')->where('checkout_id',$liveId)->pluck('deposit_journal_id')->push($receipt->receipt_journal_id);
+    foreach($journalIds as $journalId) {
+        $lines=DB::table('financial_posting_lines')->where('journal_id',$journalId);
+        expect((int)(clone $lines)->sum('debit_minor'))->toBe((int)(clone $lines)->sum('credit_minor'));
+        expect((clone $lines)->where('account_code','cashier_cash')->exists())->toBeFalse();
+    }
+    // Late payment remains independent of booking and is recoverable as unapplied liability.
+    $lateInput=[...$liveInput,'checkIn'=>now('Asia/Manila')->addDays(7)->toDateString(),'checkOut'=>now('Asia/Manila')->addDays(8)->toDateString()];
+    $lateCart=$multi->preparePrepaid($hotel,$lateInput,$guest,bin2hex(random_bytes(32)));
+    $lateId=$lateCart['id'];
+    $liveRefs['cs_multilive2']=$lateCart['paymentReference'];
+    DB::table('website_multi_room_checkouts')->where('id',$lateId)->update(['expires_at'=>now()->subMinute()]);
+    expect($live->retrieve($hotel,$lateId,'cs_multilive2')['status'])->toBe('late_payment');
+    expect(fn()=>$multi->decide($hotel,$user->id,$lateId,true,true))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+    $recovery=$live->postUnapplied($hotel,$lateId,$user->id);
+    expect($recovery['unappliedMinor'])->toBe(308000);
+    expect(DB::table('multi_room_live_allocations')->where('checkout_id',$lateId)->count())->toBe(0);
+    expect(DB::table('financial_posting_lines')->where('journal_id',$recovery['journalId'])->where('account_code','unapplied_gateway_receipts')->value('credit_minor'))->toBe(308000);
+    expect(DB::table('reservation_records')->count())->toBe($before['reservation_records']+2);
+
 
 
 });
