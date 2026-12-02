@@ -167,6 +167,7 @@ final class PublicReservationService
             'reservation_record_id' => $booking['id'], 'resolved_by' => $actor, 'guest_payload' => null, 'updated_at' => now()]);
         $hold->status = 'converted';
         // Durable outbox in the same transaction; never send mail during conversion.
+        app(GuestBookingLookupService::class)->bind($hotel,(int)$booking['id'],(int)$guestId,$hold->id,$guest['email']);
         app(GuestLifecycleEmailService::class)->bind($hotel,(int)$booking['id'],(int)$guestId,$guest['email']);
         app(GuestConfirmationEmailService::class)->enqueue($hotel,$hold,(int)$booking['id'],$guest['email'],$snapshot['quote']);
         return $this->present($this->request($hotel, $hold->id), $hold);

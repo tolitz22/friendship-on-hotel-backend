@@ -22,6 +22,10 @@ Route::prefix('hotels/{slug}')->where(['slug' => '[a-z0-9]+(?:-[a-z0-9]+)*'])->m
     Route::post('/payment-sessions/{hold}/status', [OnlineBookingPaymentController::class, 'status'])->whereUuid('hold')->middleware('throttle:15,1,public-payment-status');
     Route::post('/bookings', [PublicReservationController::class, 'store'])->middleware('throttle:5,1,public-booking-create');
     Route::post('/bookings/{hold}/status', [PublicReservationController::class, 'status'])->whereUuid('hold')->middleware('throttle:20,1,public-booking-status');
+    Route::post('/manage-booking/code', [\App\Http\Controllers\Api\GuestBookingLookupController::class,'requestCode'])->middleware('throttle:5,1,guest-lookup-code');
+    Route::post('/manage-booking/verify', [\App\Http\Controllers\Api\GuestBookingLookupController::class,'verify'])->middleware('throttle:10,1,guest-lookup-verify');
+    Route::post('/manage-booking/details', [\App\Http\Controllers\Api\GuestBookingLookupController::class,'details'])->middleware('throttle:20,1,guest-lookup-details');
+    Route::post('/manage-booking/logout', [\App\Http\Controllers\Api\GuestBookingLookupController::class,'logout'])->middleware('throttle:10,1,guest-lookup-logout');
     Route::post('/booking-holds', [PublicBookingHoldController::class, 'store'])->middleware('throttle:5,1,public-booking-holds');
     Route::post('/booking-holds/{hold}/status', [PublicBookingHoldController::class, 'status'])->whereUuid('hold')->middleware('throttle:20,1,public-booking-hold-status');
     Route::post('/booking-holds/{hold}/release', [PublicBookingHoldController::class, 'release'])->whereUuid('hold')->middleware('throttle:10,1,public-booking-hold-release');

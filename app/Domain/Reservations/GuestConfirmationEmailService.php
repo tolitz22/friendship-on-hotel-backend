@@ -18,7 +18,8 @@ final class GuestConfirmationEmailService {
         return ['hotelId'=>(string)$hotel->id,'revision'=>(int)($r?->revision??0),
             'confirmationEmailEnabled'=>(bool)($r?->confirmation_email_enabled??false),'lifecycleEmailEnabled'=>(bool)($r?->lifecycle_email_enabled??false),
             'arrivalInstructions'=>$r?->arrival_instructions??'',
-            'deliveryEnabled'=>$this->allowed((int)$hotel->id),'transportReady'=>$this->transportReady()];
+            'deliveryEnabled'=>$this->allowed((int)$hotel->id),'transportReady'=>$this->transportReady(),
+            'guestLookupEnabled'=>app(GuestBookingLookupService::class)->enabled($hotel)];
     }
     public function allowed(int $id):bool {
         if(!config('booking.guest_email_delivery_enabled',false))return false;

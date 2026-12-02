@@ -13,6 +13,8 @@ return [
     // Confirmation delivery is independent of booking/payment activation.
     'guest_email_delivery_enabled' => env('BOOKING_GUEST_EMAIL_DELIVERY_ENABLED', false),
     'guest_email_hotel_ids' => env('BOOKING_GUEST_EMAIL_HOTEL_IDS', ''),
+    'guest_lookup_enabled' => env('BOOKING_GUEST_LOOKUP_ENABLED', false),
+    'guest_lookup_hotel_ids' => env('BOOKING_GUEST_LOOKUP_HOTEL_IDS', ''),
     'public_actor_map' => env('BOOKING_PUBLIC_ACTOR_MAP', ''),
     'tax_delta_amendments_enabled' => (bool) env('BOOKING_TAX_DELTA_AMENDMENTS_ENABLED', false),
     // Do not enable until folio, amendments, cancellation and accounting acceptance pass.

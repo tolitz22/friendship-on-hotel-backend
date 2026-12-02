@@ -53,3 +53,8 @@ Artisan::command('pms:online-booking-emails', function (): void {
     $this->info('Confirmation email attempts: '.app(\App\Domain\Reservations\GuestConfirmationEmailService::class)->sweep());
 })->purpose('Deliver queued guest booking confirmations and prune expired payloads');
 \Illuminate\Support\Facades\Schedule::command('pms:online-booking-emails')->everyMinute()->withoutOverlapping(10);
+
+Artisan::command('pms:guest-booking-lookup-codes',function():void {
+    $this->info('Guest lookup mail attempts: '.app(\App\Domain\Reservations\GuestBookingLookupService::class)->sweep());
+})->purpose('Deliver short-lived guest verification codes and prune expired challenges');
+\Illuminate\Support\Facades\Schedule::command('pms:guest-booking-lookup-codes')->everyMinute()->withoutOverlapping(5);
