@@ -3,6 +3,10 @@
 {{ $c['reference'] }}
 @if($c['kind']==='rejected')
 No reservation was confirmed through this request.
+@elseif($c['kind']==='cancel_requested')
+The hotel received your request. Your reservation is not cancelled yet. No refund has been initiated by this request.
+@elseif($c['kind']==='cancel_declined')
+Your cancellation request was not approved. Your reservation remains confirmed. Contact the hotel for assistance.
 @elseif($c['kind']==='cancelled')
 This message does not confirm a refund.
 @elseif($c['kind']==='amended')

@@ -11,6 +11,7 @@ final class PushAlertPayload
         $kind = $alert['kind'];
         $target = $alert['target'] ?? 'reservations';
         $params = ['hotel' => (string) $hotelId];
+        if ($kind==='website_cancellation_request') $params['section']='cancellations';
         if (isset($alert['requestId'])) $params['request'] = $alert['requestId'];
         if (isset($alert['bookingId'])) $params['booking'] = $alert['bookingId'];
         if (isset($alert['paymentId'])) $params['payment'] = $alert['paymentId'];
@@ -31,6 +32,7 @@ final class PushAlertPayload
             'id' => $hotelId.':'.$alert['id'],
             'title' => 'Friendship On Hotel PMS',
             'body' => match ($kind) {
+                'website_cancellation_request' => 'A verified website guest requested cancellation. Review the booking before resolving.',
                 'website_booking_request' => 'A website booking request needs review before its hold expires.',
                 'new_booking' => 'New booking received.',
                 'checkout_overdue' => 'An overdue checkout requires attention.',

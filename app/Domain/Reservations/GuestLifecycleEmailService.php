@@ -44,6 +44,16 @@ final class GuestLifecycleEmailService {
   ->where('c.hotel_id',$h->id)->where('b.id',$id)->where('b.booking_source','website')->where('r.status','confirmed')
   ->first(['b.id','b.reference','b.check_in','b.check_out','b.lifecycle_state','g.email','c.recipient_hash','r.hold_id']);
  }
+ public function cancellationRequest(Hotel $h,int $booking,string $id,string $status):void {
+  abort_unless(DB::transactionLevel()>0,500);
+  if(!$this->enabled($h)||!in_array($status,['pending','declined'],true))return;
+  $r=DB::table('guest_cancellation_requests')->where('hotel_id',$h->id)->where('id',$id)->where('reservation_record_id',$booking)->where('status',$status)->first();
+  $b=$this->booking($h,$booking);
+  if($r===null||$b===null||!is_string($b->email)||!$this->valid($b->email)||!hash_equals($b->recipient_hash,$this->hash($b->email)))return;
+  $kind=$status==='pending'?'cancel_requested':'cancel_declined';
+  $this->enqueue($h,$b->hold_id,$booking,$kind.':'.$id,$kind,[...$this->base($h,$b->email),'kind'=>$kind,'reference'=>$b->reference,
+    'checkIn'=>$b->check_in,'checkOut'=>$b->check_out,'requestId'=>$id]);
+ }
  private function eventQuery(string $kind) {
   if($kind==='refund_verified'){
    $q=DB::table('folio_refund_disbursement_evidence as e')->join('folio_refund_requests as r',function($j){
@@ -94,6 +104,10 @@ final class GuestLifecycleEmailService {
   if($row->kind==='rejected')return DB::table('online_booking_requests')->where('hotel_id',$h->id)->where('hold_id',$row->hold_id)->where('status','rejected')->whereNull('reservation_record_id')->exists();
   $b=$this->booking($h,(int)$row->reservation_record_id);
   if($b===null||$b->hold_id!==$row->hold_id||$b->reference!==$p['reference']||$b->email!==$p['email']||!hash_equals($b->recipient_hash,$this->hash($p['email'])))return false;
+  if(in_array($row->kind,['cancel_requested','cancel_declined'],true)){
+   return $b->lifecycle_state==='confirmed'&&DB::table('guest_cancellation_requests')->where('hotel_id',$h->id)
+    ->where('reservation_record_id',$b->id)->where('id',$p['requestId']??'')->where('status',$row->kind==='cancel_requested'?'pending':'declined')->exists();
+  }
   if($row->kind==='cancelled'&&$b->lifecycle_state!=='cancelled')return false;
   if($row->kind==='amended'&&(!in_array($b->lifecycle_state,['confirmed','checked_in'],true)||$b->check_in!==$p['checkIn']||$b->check_out!==$p['checkOut']))return false;
   [$q,$booking,$time,$fields]=$this->eventQuery($row->kind);

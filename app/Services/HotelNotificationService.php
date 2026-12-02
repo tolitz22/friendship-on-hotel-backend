@@ -108,7 +108,7 @@ final class HotelNotificationService
 
     public function current(Hotel $hotel, string $id): ?array
     {
-        if (str_starts_with($id,'website_booking_request:')) return app(OnlineBookingStaffNotifications::class)->current($hotel,$id);
+        if (str_starts_with($id,'website_booking_request:')||str_starts_with($id,'website_cancellation_request:')) return app(OnlineBookingStaffNotifications::class)->current($hotel,$id);
         if (! preg_match('/^([a-z_]+):([1-9][0-9]*)(?::[0-9]{4}-[0-9]{2}-[0-9]{2})?$/D', $id, $parts)) {
             return null;
         }

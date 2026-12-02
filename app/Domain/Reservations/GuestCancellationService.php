@@ -107,6 +107,7 @@ final class GuestCancellationService {
    'estimated_fee_minor'=>$preview['estimatedFeeMinor'],'requested_check_in'=>$b->check_in,'requested_check_out'=>$b->check_out,
    'free_window'=>$preview['withinFreeWindow'],'resolved_by'=>$actor,'resolved_at'=>$auto?now():null,
    'resolution_note'=>$auto?'Guest verified free unpaid cancellation':null,'created_at'=>now(),'updated_at'=>now()]);
+  if(!$auto)app(GuestLifecycleEmailService::class)->cancellationRequest($h,(int)$b->id,$id,'pending');
   return $this->publicResult($this->row($h,(int)$b->id),$auto?'cancelled':$b->lifecycle_state);
  }
  private function publicResult(object $r,string $state):array {
@@ -136,6 +137,7 @@ final class GuestCancellationService {
    // This closes the request only. Actual paid cancellation/refund stays in the existing reviewed booking/finance workflow.
    abort_unless($decision==='completed'?$r->lifecycle_state==='cancelled':$r->lifecycle_state!=='cancelled',409,'Resolve the actual booking first, or decline an uncancelled request.');
    DB::table('guest_cancellation_requests')->where('id',$id)->update(['status'=>$decision,'resolved_by'=>$actor,'resolution_note'=>trim($note),'resolved_at'=>now(),'updated_at'=>now()]);
+   if($decision==='declined')app(GuestLifecycleEmailService::class)->cancellationRequest($h,(int)$r->reservation_record_id,$id,'declined');
    return $this->staffRow($this->staffQuery($h)->where('r.id',$id)->firstOrFail());
   },3);
  }

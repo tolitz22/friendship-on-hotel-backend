@@ -26,7 +26,7 @@ return new class extends Migration {
    $t->char('token_hash',64)->primary();$t->foreignId('hotel_id')->constrained()->cascadeOnDelete();
    $t->foreignId('reservation_record_id')->constrained('reservation_records')->cascadeOnDelete();
    $t->char('recipient_hash',64);$t->timestamp('expires_at');$t->timestamp('created_at');
-   $t->index('expires_at');$t->index(['hotel_id','reservation_record_id']);
+   $t->index('expires_at');$t->index(['hotel_id','reservation_record_id'],'guest_lookup_session_booking_idx');
   });
  }
  public function down():void {
