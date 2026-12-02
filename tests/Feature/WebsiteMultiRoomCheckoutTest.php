@@ -116,4 +116,27 @@ it('holds and confirms all rooms atomically without accepting online money', fun
     $this->artisan('pms:multi-room-expire')->assertExitCode(0);
     expect(DB::table('website_multi_room_checkouts')->where('id',$nextId)->value('guest_payload'))->toBeNull();
     $this->postJson($admin.'/'.$nextId.'/confirm')->assertConflict();
+    // Payment preview is intentionally staff-only, quote-derived and nonposting.
+    $this->putJson($base.'/online-booking-settings', [...OnlineBookingPolicyService::DEFAULTS, 'revision' => 1,
+        'activationRequested' => true, 'securityDepositMinor' => 50000, 'paymentMode'=>'online_required',
+        'advanceKind'=>'percent','advanceValue'=>5000])->assertOk();
+    $previewInput=['checkIn'=>$later,'checkOut'=>$end,'rooms'=>[$room,$second],'simulatedFeeMinor'=>7700,
+        'refunds'=>[['position'=>1,'refundMinor'=>50000,'previousRefundMinor'=>20000,'appliedMinor'=>30000]],
+        'simulatedRefundFeeMinor'=>200];
+    $counts=[];
+    foreach(['website_multi_room_checkouts','reservation_records','folio_entries','folio_payment_records','financial_posting_journals','online_booking_live_receipts','online_booking_live_sessions'] as $table) {
+        $counts[$table]=DB::table($table)->count();
+    }
+    $this->postJson($admin.'/payment-preview',$previewInput)->assertOk()
+        ->assertJsonPath('data.plan.advanceMinor',308000)->assertJsonPath('data.plan.netMinor',300300)
+        ->assertJsonPath('data.plan.allocations.0.advanceMinor',140000)->assertJsonPath('data.plan.allocations.1.advanceMinor',168000)
+        ->assertJsonPath('data.plan.dueAtHotelMinor',408000)->assertJsonPath('data.refund.principalMinor',50000)
+        ->assertJsonPath('data.refund.allocations.0.remainingDepositMinor',40000)
+        ->assertJsonPath('data.paymentEnabled',false)->assertJsonPath('data.providerVerified',false)
+        ->assertJsonPath('data.journalPosted',false)->assertJsonMissingPath('data.rooms.0.quoteToken');
+    $this->postJson($admin.'/payment-preview',[...$previewInput,'simulatedFeeMinor'=>308001])->assertUnprocessable();
+    $this->postJson($admin.'/payment-preview',[...$previewInput,'refunds'=>[[...$previewInput['refunds'][0],'refundMinor'=>90001]]])->assertUnprocessable();
+    $this->postJson($public.'/multi-room/holds',['quoteToken'=>'not-a-payment-token','checkoutSecret'=>$nextSecret])->assertConflict();
+    foreach($counts as $table=>$count) expect(DB::table($table)->count())->toBe($count);
+
 });
