@@ -29,6 +29,9 @@ final class HotelNotificationService
             'new_booking' => (clone $bookings)->whereIn('lifecycle_state', ['confirmed', 'checked_in'])
                 ->where('created_at', '>=', now()->subDay())->latest('created_at')->orderByDesc('id'),
         ];
+        if (! app(OnlineBookingStaffNotifications::class)->enabled($hotel)) {
+            $queues['new_booking']->where(fn($q)=>$q->whereNull('booking_source')->orWhere('booking_source','!=','website'));
+        }
         if ($overdueToday) {
             unset($queues['checkout_due']);
         }
@@ -95,6 +98,7 @@ final class HotelNotificationService
 
     private function activity(Hotel $hotel, ?int $limit = null): iterable
     {
+        yield from app(OnlineBookingStaffNotifications::class)->all($hotel,$limit);
         yield from app(BookingActivityNotifications::class)->all($hotel, $limit);
         yield from app(FinancialActivityNotifications::class)->all($hotel, $limit);
         yield from app(OperationalActivityNotifications::class)->all($hotel, $limit);
@@ -104,6 +108,7 @@ final class HotelNotificationService
 
     public function current(Hotel $hotel, string $id): ?array
     {
+        if (str_starts_with($id,'website_booking_request:')) return app(OnlineBookingStaffNotifications::class)->current($hotel,$id);
         if (! preg_match('/^([a-z_]+):([1-9][0-9]*)(?::[0-9]{4}-[0-9]{2}-[0-9]{2})?$/D', $id, $parts)) {
             return null;
         }

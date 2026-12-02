@@ -204,7 +204,7 @@ final class PublicReservationService
     public function list(Hotel $hotel): array
     {
         return DB::table('online_booking_requests')->where('hotel_id', $hotel->id)
-            ->orderByDesc('created_at')->orderByDesc('hold_id')->limit(100)->get()->map(function ($row) use ($hotel): array {
+            ->orderByRaw("CASE WHEN status = 'pending' AND hold_id IN (SELECT id FROM online_booking_holds WHERE hotel_id = ? AND status = 'held' AND expires_at > ?) THEN 0 ELSE 1 END",[$hotel->id,now()])->orderByDesc('created_at')->orderByDesc('hold_id')->limit(100)->get()->map(function ($row) use ($hotel): array {
                 $hold = DB::table('online_booking_holds')->where('hotel_id', $hotel->id)->where('id', $row->hold_id)->firstOrFail();
                 $result = $this->present($row, $hold);
                 $guest = $result['status'] === 'pending' && $row->guest_payload !== null

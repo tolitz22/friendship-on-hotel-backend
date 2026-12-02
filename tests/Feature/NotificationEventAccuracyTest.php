@@ -24,7 +24,7 @@ it('executes every expanded discovery query on a migrated empty hotel without le
     expect($service->feed($this->hotel, true, $this->admin->id)['notifications'])->toBe([]);
     expect(iterator_to_array($service->all($this->hotel), false))->toBe([]);
     $preferences = app(PushPreferences::class)->get($this->hotel->id, $this->admin->id);
-    expect($preferences)->toHaveCount(47);
+    expect($preferences)->toHaveCount(48);
     foreach (['hk_checkout_handoff','hk_arrival_urgent','hk_overdue','lost_found_registered','hk_assigned'] as $kind) {
         expect($preferences[$kind])->toBeTrue();
     }
@@ -75,4 +75,35 @@ it('excludes rolled-back records and clears reconciled cashier action alerts', f
     expect($service->current($this->other, 'cashier_discrepancy:'.$id))->toBeNull();
     DB::table('cashier_shifts')->where('id', $id)->update(['status' => 'reconciled', 'reconciled_at' => now()]);
     expect($service->current($this->hotel, 'cashier_discrepancy:'.$id))->toBeNull();
+});
+
+it('scopes pending website notifications and removes them when resolved, expired or disabled',function():void{
+    $id=(string)\Illuminate\Support\Str::uuid();
+    DB::table('online_booking_holds')->insert(['id'=>$id,'hotel_id'=>$this->hotel->id,'room_type_id'=>$this->type->id,
+        'check_in'=>now()->addDay()->toDateString(),'check_out'=>now()->addDays(2)->toDateString(),'status'=>'held',
+        'expires_at'=>now()->addMinutes(15),'checkout_secret_hash'=>hash('sha256',$id),'quote_token_hash'=>hash('sha256','quote'.$id),
+        'quote_snapshot'=>'{}','created_at'=>now(),'updated_at'=>now()]);
+    DB::table('online_booking_requests')->insert(['hold_id'=>$id,'hotel_id'=>$this->hotel->id,'status'=>'pending',
+        'guest_fingerprint'=>str_repeat('a',64),'guest_payload'=>'synthetic encrypted guest','created_at'=>now(),'updated_at'=>now()]);
+    $service=app(HotelNotificationService::class);$key='website_booking_request:'.$id;
+    $alert=$service->current($this->hotel,$key);
+    expect($alert['requestId'])->toBe($id);
+    expect($alert)->not->toHaveKey('guest');
+    expect($service->current($this->other,$key))->toBeNull();
+    expect(collect($service->feed($this->hotel,true)['notifications'])->where('id',$key))->toHaveCount(1);
+    expect(collect($service->feed($this->hotel,false)['notifications'])->where('id',$key))->toHaveCount(0);
+    $push=\App\Services\PushAlertPayload::make($this->hotel->id,$alert);
+    expect($push['url'])->toBe('/settings?hotel='.$this->hotel->id.'&request='.$id);
+    expect(app(\App\Services\OnlineBookingStaffNotifications::class)->summary($this->hotel)['pendingCount'])->toBe(1);
+    DB::table('online_booking_policy_versions')->insert(['hotel_id'=>$this->hotel->id,'revision'=>1,
+        'settings'=>json_encode(['notifyStaff'=>false]),'created_by'=>$this->admin->id,'created_at'=>now(),'updated_at'=>now()]);
+    expect($service->current($this->hotel,$key))->toBeNull();
+    expect(app(\App\Services\OnlineBookingStaffNotifications::class)->summary($this->hotel)['pendingCount'])->toBe(1);
+    DB::table('online_booking_policy_versions')->where('hotel_id',$this->hotel->id)->update(['settings'=>json_encode(['notifyStaff'=>true])]);
+    DB::table('online_booking_holds')->where('id',$id)->update(['expires_at'=>now()->subSecond()]);
+    expect($service->current($this->hotel,$key))->toBeNull();
+    expect(app(\App\Services\OnlineBookingStaffNotifications::class)->summary($this->hotel)['pendingCount'])->toBe(0);
+    DB::table('online_booking_holds')->where('id',$id)->update(['expires_at'=>now()->addMinutes(10)]);
+    DB::table('online_booking_requests')->where('hold_id',$id)->update(['status'=>'rejected']);
+    expect($service->current($this->hotel,$key))->toBeNull();
 });
