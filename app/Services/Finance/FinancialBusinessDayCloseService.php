@@ -34,6 +34,12 @@ final class FinancialBusinessDayCloseService
             $blockers['gateway_receipts'] = 'Reconcile unapplied live gateway receipts before closing the financial day.';
         }
 
+        if (Schema::hasTable('multi_room_live_receipts') && DB::table('multi_room_live_receipts')->where('hotel_id',$hotelId)->exists()) {
+            $multi=app(MultiRoomDepositIntegrity::class)->report(\App\Models\Hotel::findOrFail($hotelId));
+            if ($multi['issues']!==[]) $blockers['multi_room_gateway_integrity']='Repair consolidated receipt and room deposit integrity before closing.';
+            if ($multi['pending']>0||$multi['unapplied']>0) $blockers['multi_room_gateway_recovery']='Resolve unapplied or unconverted consolidated payments before closing.';
+        }
+
         if (Schema::hasTable('live_gateway_payouts') && DB::table('live_gateway_payouts')
             ->where('hotel_id',$hotelId)->where('status','pending')->where('bank_deposit_date','<=',
                 DB::table('financial_business_clocks')->where('hotel_id',$hotelId)->value('business_date') ?? '0001-01-01')->exists()) {

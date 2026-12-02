@@ -99,7 +99,7 @@ final class GroupFinanceController
                         ->on('verify.hotel_id', '=', 'pay.hotel_id');
                 })
                 ->where('pay.hotel_id', $hotel->id)->where('pay.folio_id', $row->folio_id)
-                ->where('pay.status', 'staff_confirmed')->where('verify.status', 'verified')
+                ->where('pay.status', 'staff_confirmed')->where('verify.status', 'verified')->where('pay.method','!=','paymongo')
                 ->orderBy('pay.id')->get(['pay.id', 'pay.reference', 'pay.amount_minor'])
                 ->map(function (object $payment) use ($hotel): array {
                     $allocated = (int) DB::table('folio_settlement_allocations')
@@ -202,7 +202,8 @@ final class GroupFinanceController
 
         return response()->json([
             'data' => ['hotelId' => (string) $hotel->id, 'groupId' => (string) $group,
-                'currencies' => array_values($totals), 'rooms' => $individual],
+                'currencies' => array_values($totals), 'rooms' => $individual,
+                'multiRoomGatewayDeposit' => app(\App\Services\Finance\MultiRoomDepositIntegrity::class)->group($hotel,(int)$group)],
             'meta' => [
                 'readOnly' => true, 'finalInvoice' => false, 'postsTransactions' => false,
                 'verifiedMeansIndependentStaffEvidenceReview' => true,

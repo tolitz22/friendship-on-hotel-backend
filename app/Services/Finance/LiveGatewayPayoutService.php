@@ -184,9 +184,11 @@ final class LiveGatewayPayoutService
     {
         if(!Schema::hasTable('live_gateway_payouts'))return ['issues'=>[],'metrics'=>[]];
         $receipts=(int)DB::table('online_booking_live_receipts')->where('hotel_id',$hotel->id)->whereIn('status',['converted','unapplied_posted','refunded','charged_back'])->sum('net_minor');
+        $multi=app(MultiRoomDepositIntegrity::class)->report($hotel);
+        $receipts+=$multi['net'];
         $refunds=(int)DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('kind','refund')->where('status','posted')->sum('deduction_minor');
         $chargebacks=(int)DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('kind','dispute')->where('status','posted')->sum('deduction_minor');
-        $posted=0;$returned=0;$issues=app(LiveGatewayRefundPostingService::class)->integrity($hotel);
+        $posted=0;$returned=0;$issues=[...app(LiveGatewayRefundPostingService::class)->integrity($hotel),...$multi['issues']];
         $returns=app(LiveGatewayPayoutReturnService::class);
         foreach($this->query($hotel)->where('status','posted')->cursor() as $row){
             $posted+=(int)$row->net_minor;
@@ -205,7 +207,7 @@ final class LiveGatewayPayoutService
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_gateway_payouts as p')->whereColumn('p.journal_id','j.id')->whereColumn('p.hotel_id','j.hotel_id')->where('p.status','posted'))->exists();
         if($orphan)$issues[]=['reason'=>'orphan_gateway_payout_journal'];
         if($returns->hasOrphanJournal($hotel))$issues[]=['reason'=>'orphan_gateway_payout_return_journal'];
-        return ['issues'=>$issues,'metrics'=>['receiptNetMinor'=>$receipts,'postedPayoutMinor'=>$posted,'returnedPayoutMinor'=>$returned,'refundDeductionMinor'=>$refunds,'chargebackDeductionMinor'=>$chargebacks,'expectedClearingMinor'=>$expected,
+        return ['issues'=>$issues,'metrics'=>['receiptNetMinor'=>$receipts,'multiRoomReceiptNetMinor'=>$multi['net'],'multiRoomOutstandingDepositMinor'=>$multi['remaining'],'multiRoomUnappliedReceiptMinor'=>$multi['unapplied'],'postedPayoutMinor'=>$posted,'returnedPayoutMinor'=>$returned,'refundDeductionMinor'=>$refunds,'chargebackDeductionMinor'=>$chargebacks,'expectedClearingMinor'=>$expected,
             'ledgerClearingMinor'=>$ledger,'differenceMinor'=>$ledger-$expected,'reconciled'=>$issues===[]]];
     }
     public function index(Hotel $hotel): array

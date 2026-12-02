@@ -31,7 +31,7 @@ final class GatewayDepositApplicationService
         ];
     }
 
-    private function journal(int $hotelId, mixed $id, string $type, string $ref, array $expected): void
+    public function journal(int $hotelId, mixed $id, string $type, string $ref, array $expected): void
     {
         $query = DB::table('financial_posting_journals')->where('hotel_id',$hotelId);
         $rows = (clone $query)->where('source_type',$type)->where('source_reference',$ref)->get();
@@ -47,6 +47,9 @@ final class GatewayDepositApplicationService
     {
         $receipt=DB::table('online_booking_live_receipts')->where('hotel_id',$hotel->id)
             ->where('folio_payment_record_id',$payment->id)->first();
+        if ($receipt === null && Schema::hasTable('multi_room_live_allocations')) {
+            return app(MultiRoomDepositIntegrity::class)->forPayment($hotel,$folio,$payment);
+        }
         abort_unless($receipt !== null && $receipt->status === 'converted' && $receipt->mode === 'live'
             && $receipt->currency === 'PHP' && $folio->currency === 'PHP'
             && (int)$receipt->reservation_record_id === (int)$folio->reservation_record_id
@@ -77,12 +80,13 @@ final class GatewayDepositApplicationService
         app(FolioNightJournalIntegrity::class)->verify((int)$hotel->id,$a);
     }
 
-    private function allocated(Hotel $hotel, object $folio, object $payment, object $receipt): int
+    public function allocated(Hotel $hotel, object $folio, object $payment, object $receipt): int
     {
         $sum=0;
         foreach (DB::table('folio_settlement_allocations')->where('hotel_id',$hotel->id)->where('payment_record_id',$payment->id)->get() as $allocation) {
-            $link=DB::table('gateway_deposit_applications')->where('hotel_id',$hotel->id)->where('allocation_id',$allocation->id)->first();
-            abort_unless($link !== null && $link->hold_id === $receipt->hold_id && (int)$allocation->folio_id === (int)$folio->id
+            $multi=isset($receipt->multiRoomAllocationId);
+            $link=DB::table($multi?'multi_room_deposit_applications':'gateway_deposit_applications')->where('hotel_id',$hotel->id)->where('allocation_id',$allocation->id)->first();
+            abort_unless($link !== null && ($multi?(int)$link->room_allocation_id===$receipt->multiRoomAllocationId:$link->hold_id === $receipt->hold_id) && (int)$allocation->folio_id === (int)$folio->id
                 && $allocation->folio_entry_id !== null && (int)$allocation->amount_minor > 0,409,'Gateway allocation is missing its journal linkage.');
             $entry=ActiveFolioEntryScope::apply(DB::table('folio_entries'))->where('hotel_id',$hotel->id)->where('folio_id',$folio->id)
                 ->where('id',$allocation->folio_entry_id)->where('entry_type','room_night')->first();
@@ -116,7 +120,13 @@ final class GatewayDepositApplicationService
             $receipt=$this->verifiedConvertedReceipt($hotel,$folio,$payment);
             LiveBookingRefundService::assertNoUnresolved($hotel,$receipt->provider_payment_id);
             $already=$this->allocated($hotel,$folio,$payment,$receipt);
-            $remaining=(int)$payment->amount_minor-$already-app(LiveBookingRefundService::class)->verifiedPrincipal($hotel,$receipt,$folio,$payment);
+            $multi=isset($receipt->multiRoomAllocationId);
+            if ($multi) {
+                abort_unless(config('online_payments.multi_room_deposit_application_enabled',false),409,'Multi-room deposit application is disabled.');
+                app(MultiRoomDepositIntegrity::class)->assertNoRefundOrDispute($hotel,$receipt->provider_payment_id);
+            }
+            $refunded=$multi?0:app(LiveBookingRefundService::class)->verifiedPrincipal($hotel,$receipt,$folio,$payment);
+            $remaining=(int)$payment->amount_minor-$already-$refunded;
             abort_unless($remaining>=0,409,'Refund and allocations exceed original payment.');
             if ($remaining === 0) return ['appliedMinor'=>0,'totalAppliedMinor'=>$already,'remainingDepositMinor'=>0,'allocationIds'=>[]];
             // Existing ordinary allocations are not linked to AR journals. Do
@@ -133,7 +143,9 @@ final class GatewayDepositApplicationService
                 $a=DB::table('financial_folio_night_assessments')->where('hotel_id',$hotel->id)->where('folio_entry_id',$entry->id)->where('status','approved')->first();
                 if ($a === null) continue;
                 $this->assessment($hotel,$folio,$entry,$a);
-                if (DB::table('gateway_deposit_applications')->where('hold_id',$receipt->hold_id)->where('assessment_id',$a->id)->exists()) continue;
+                $links=DB::table($multi?'multi_room_deposit_applications':'gateway_deposit_applications')
+                    ->where($multi?'room_allocation_id':'hold_id',$multi?$receipt->multiRoomAllocationId:$receipt->hold_id);
+                if ($links->where('assessment_id',$a->id)->exists()) continue;
                 $amount=min($remaining,(int)$a->payable_minor);
                 abort_unless($amount > 0,409,'Invalid approved receivable.');
                 $id=DB::table('folio_settlement_allocations')->insertGetId(['hotel_id'=>$hotel->id,'folio_id'=>$folio->id,
@@ -141,7 +153,9 @@ final class GatewayDepositApplicationService
                     'amount_minor'=>$amount,'idempotency_key'=>'gateway-apply-'.$paymentId.'-'.$a->id,'allocated_by'=>$actor,'created_at'=>now()]);
                 $journal=app(FinancialJournalPostingService::class)->post((int)$hotel->id,'gateway-application-'.$id,
                     'gateway_deposit_application','folio-allocation-'.$id,'Apply gateway deposit to approved room-night receivable',$this->applicationLines($amount),$actor);
-                DB::table('gateway_deposit_applications')->insert(['allocation_id'=>$id,'hotel_id'=>$hotel->id,'hold_id'=>$receipt->hold_id,
+                DB::table($multi?'multi_room_deposit_applications':'gateway_deposit_applications')->insert([
+                    'allocation_id'=>$id,'hotel_id'=>$hotel->id,
+                    ...($multi?['room_allocation_id'=>$receipt->multiRoomAllocationId]:['hold_id'=>$receipt->hold_id]),
                     'assessment_id'=>$a->id,'journal_id'=>$journal,'created_at'=>now()]);
                 $remaining-=$amount; $applied+=$amount; $ids[]=(string)$id;
             }
@@ -159,7 +173,9 @@ final class GatewayDepositApplicationService
                 $receipt=$this->verifiedConvertedReceipt($hotel,$folio,$payment);
                 if (\App\Domain\Reservations\LiveGatewayWebhookService::hasPendingRisk($hotel,$receipt->provider_payment_id)) $issues[]='gateway_webhook_risk_unresolved';
                 $allocated=$this->allocated($hotel,$folio,$payment,$receipt);
-                $refunded=app(LiveBookingRefundService::class)->verifiedPrincipal($hotel,$receipt,$folio,$payment);
+                $multi=isset($receipt->multiRoomAllocationId);
+                if ($multi) app(MultiRoomDepositIntegrity::class)->assertNoRefundOrDispute($hotel,$receipt->provider_payment_id);
+                $refunded=$multi?0:app(LiveBookingRefundService::class)->verifiedPrincipal($hotel,$receipt,$folio,$payment);
                 abort_unless($allocated+$refunded<=(int)$payment->amount_minor,409,'Refund and allocations exceed receipt.');
                 if (DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)
                     ->where('provider_payment_id',$receipt->provider_payment_id)->where('status','!=','posted')->exists()) {

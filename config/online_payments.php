@@ -27,6 +27,7 @@ return [
     'live_conversion_enabled' => env('BOOKING_PAYMONGO_LIVE_CONVERSION_ENABLED', false),
     'live_merchant_map' => env('BOOKING_PAYMONGO_LIVE_MERCHANT_MAP', ''),
     // Internal conversion only: no public prepaid endpoint in this release.
+    'multi_room_deposit_application_enabled' => env('BOOKING_MULTI_ROOM_DEPOSIT_APPLICATION_ENABLED', false),
     'multi_room_live_conversion_enabled' => env('BOOKING_MULTI_ROOM_LIVE_CONVERSION_ENABLED', false),
     'multi_room_sandbox_enabled' => env('BOOKING_MULTI_ROOM_SANDBOX_ENABLED', false),
     'sandbox_enabled' => env('BOOKING_PAYMONGO_SANDBOX_ENABLED', false),

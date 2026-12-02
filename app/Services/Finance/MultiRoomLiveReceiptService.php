@@ -131,6 +131,27 @@ final class MultiRoomLiveReceiptService
         },3);
     }
 
+    /** Read-only proof validation, independent of activation and current credentials. */
+    public function historicalPlan(Hotel $hotel, object $receipt): array
+    {
+        $hold=$this->hold($hotel,$receipt->checkout_id);
+        $cart=json_decode($hold->quote_snapshot,true,512,JSON_THROW_ON_ERROR);
+        abort_unless((int)$receipt->hotel_id===(int)$hotel->id
+            &&$receipt->quote_sha256===$this->digest($cart)
+            &&hash_equals($receipt->evidence_sha256,$this->evidenceHash($hold,$receipt)),409,'Consolidated receipt evidence changed.');
+        $plan=$this->plan($hold,$cart,(int)$receipt->fee_minor);
+        abort_unless($plan['advanceMinor']===(int)$receipt->gross_minor&&$plan['netMinor']===(int)$receipt->net_minor,409,'Receipt totals changed.');
+        $paid=CarbonImmutable::parse($receipt->provider_paid_at,config('app.timezone','UTC'));
+        $verified=CarbonImmutable::parse($receipt->verified_at,config('app.timezone','UTC'));
+        abort_unless($paid->greaterThanOrEqualTo(CarbonImmutable::parse($hold->created_at,config('app.timezone','UTC')))
+            &&$verified->greaterThanOrEqualTo($paid)&&!$verified->isFuture(),409,'Receipt timing changed.');
+        foreach (['session'=>$receipt->provider_session_id,'payment'=>$receipt->provider_payment_id] as $kind=>$provider) {
+            abort_unless(DB::table('gateway_provider_identity_claims')->where('kind',$kind)->where('provider_id',$provider)
+                ->where('owner_kind','multi_live')->where('owner_id',$hold->id)->where('hotel_id',$hotel->id)->exists(),409,'Provider identity claim missing.');
+        }
+        return ['hold'=>$hold,'cart'=>$cart,'plan'=>$plan];
+    }
+
     private function checkedReceipt(Hotel $hotel,object $hold,array $cart,bool $replayUnapplied=false): object
     {
         abort_unless(DB::transactionLevel()>0,409,'Atomic financial transaction required.');
