@@ -287,6 +287,72 @@ it('holds and confirms all rooms atomically without accepting online money', fun
     expect($live->postUnapplied($hotel,$lateId,$user->id)['journalId'])->toBe($recovery['journalId']);
     expect(DB::table('reservation_records')->count())->toBe($before['reservation_records']+2);
 
+    // OB-11.7D — receipt and room allocation integrity, then application to approved AR.
+    $integrity=app(\App\Services\Finance\MultiRoomDepositIntegrity::class);
+    $gateway=app(\App\Services\Finance\GatewayDepositApplicationService::class);
+    $groupId=(int)DB::table('website_multi_room_checkouts')->where('id',$liveId)->value('group_reservation_id');
+    $initial=$integrity->group($hotel,$groupId);
+    expect($initial['integrityValid'])->toBeTrue()
+        ->and($initial['grossMinor'])->toBe(308000)
+        ->and($initial['appliedMinor'])->toBe(0)
+        ->and($initial['remainingDepositMinor'])->toBe(308000);
+    $groupPath=$base.'/group-reservations/'.$groupId.'/financial-summary';
+    $this->getJson($groupPath)->assertOk()->assertJsonPath('data.multiRoomGatewayDeposit.remainingDepositMinor',308000);
+    $closing=app(\App\Services\Finance\FinancialBusinessDayCloseService::class);
+    expect($closing->pendingReviewBlockers((int)$hotel->id))->toHaveKey('multi_room_gateway_recovery');
+    $clearing=app(\App\Services\Finance\LiveGatewayPayoutService::class)->integrity($hotel);
+    expect($clearing['metrics']['multiRoomReceiptNetMinor'])->toBe(600600)
+        ->and($clearing['metrics']['differenceMinor'])->toBe(0);
+    $members=DB::table('multi_room_live_allocations')->where('checkout_id',$liveId)->orderBy('position')->get();
+    $firstMember=$members[0]; $secondMember=$members[1];
+    $applyUrl=fn($m)=>$base.'/bookings/'.$m->reservation_record_id.'/payment-records/'.$m->folio_payment_record_id.'/gateway-application';
+    config(['online_payments.deposit_application_enabled'=>true,'online_payments.multi_room_deposit_application_enabled'=>false]);
+    DB::table('reservation_records')->whereIn('id',$members->pluck('reservation_record_id'))->update(['lifecycle_state'=>'checked_in']);
+    DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->update(['business_date'=>$later]);
+    DB::table('financial_accounting_periods')->where('hotel_id',$hotel->id)->update(['ends_on'=>$later]);
+    $this->postJson($applyUrl($firstMember))->assertConflict();
+    config(['online_payments.multi_room_deposit_application_enabled'=>true]);
+    $this->postJson($applyUrl($firstMember))->assertOk()->assertJsonPath('data.appliedMinor',0)->assertJsonPath('data.remainingDepositMinor',140000);
+    $reviewer=User::create(['name'=>'Multi room reviewer','email'=>uniqid().'@example.test','password'=>'TestPassword123!']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$reviewer->id,'role'=>'admin','is_active'=>true]);
+    $assessmentService=app(\App\Services\Finance\FolioNightAssessmentService::class);
+    foreach($members as $member) {
+        $folio=DB::table('reservation_folios')->where('reservation_record_id',$member->reservation_record_id)->first();
+        $entry=DB::table('folio_entries')->where('folio_id',$folio->id)->where('entry_type','room_night')->first();
+        $policy=DB::table('folio_night_tax_charge_evidence')->where('folio_entry_id',$entry->id)->value('tax_policy_id');
+        $assessmentService->prepare((int)$hotel->id,(int)$entry->id,(int)$policy,(int)$user->id);
+        $assessment=DB::table('financial_folio_night_assessments')->where('folio_entry_id',$entry->id)->first();
+        $assessmentService->approve((int)$hotel->id,(int)$assessment->id,(int)$reviewer->id);
+    }
+    $beforeApplication=DB::table('financial_posting_journals')->count();
+    $this->postJson($applyUrl($firstMember))->assertOk()->assertJsonPath('data.appliedMinor',140000)->assertJsonPath('data.remainingDepositMinor',0);
+    $this->postJson($applyUrl($firstMember))->assertOk()->assertJsonPath('data.appliedMinor',0)->assertJsonPath('data.totalAppliedMinor',140000);
+    expect($integrity->group($hotel,$groupId)['remainingDepositMinor'])->toBe(168000);
+    $this->postJson($applyUrl($secondMember))->assertOk()->assertJsonPath('data.appliedMinor',168000)->assertJsonPath('data.remainingDepositMinor',0);
+    expect(DB::table('financial_posting_journals')->count())->toBe($beforeApplication+2);
+    expect(DB::table('multi_room_deposit_applications')->count())->toBe(2);
+    expect(DB::table('gateway_deposit_applications')->count())->toBe(0);
+    $this->getJson($groupPath)->assertOk()->assertJsonPath('data.multiRoomGatewayDeposit.appliedMinor',308000)
+        ->assertJsonPath('data.multiRoomGatewayDeposit.remainingDepositMinor',0);
+    $firstLink=DB::table('multi_room_deposit_applications')->where('room_allocation_id',$firstMember->id)->first();
+    $lines=DB::table('financial_posting_lines')->where('journal_id',$firstLink->journal_id)->orderBy('line_number')->get();
+    expect($lines->pluck('account_code')->all())->toBe(['guest_deposit_liability','AR']);
+    expect((int)$lines[0]->debit_minor)->toBe(140000);
+    expect((int)$lines[1]->credit_minor)->toBe(140000);
+    $secondFolio=DB::table('reservation_folios')->where('reservation_record_id',$secondMember->reservation_record_id)->first();
+    expect($gateway->findings($hotel,$secondFolio))->toBe([]);
+    // Corrupt one room's application: the sibling and group are not trustworthy either.
+    DB::table('financial_posting_lines')->where('journal_id',$firstLink->journal_id)->where('line_number',2)->update(['credit_minor'=>139999]);
+    expect($gateway->findings($hotel,$secondFolio))->toContain('gateway_receipt_or_application_mismatch');
+    $this->postJson($applyUrl($secondMember))->assertConflict();
+    $this->getJson($groupPath)->assertOk()->assertJsonPath('data.multiRoomGatewayDeposit.integrityValid',false);
+    expect($closing->pendingReviewBlockers((int)$hotel->id))->toHaveKey('multi_room_gateway_integrity');
+    DB::table('financial_posting_lines')->where('journal_id',$firstLink->journal_id)->where('line_number',2)->update(['credit_minor'=>140000]);
+    config(['online_payments.multi_room_deposit_application_enabled'=>false,'online_payments.multi_room_live_conversion_enabled'=>false]);
+    expect($integrity->group($hotel,$groupId)['integrityValid'])->toBeTrue();
+    expect($gateway->findings($hotel,$secondFolio))->toBe([]);
+
+
 
 
 });
