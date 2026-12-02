@@ -55,6 +55,23 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     config(['booking.public_catalog_hotel_ids' => (string) $hotel->id]);
     $this->getJson($public)->assertOk()->assertJsonPath('data.name', 'Public Name')->assertJsonMissingPath('data.hotelId');
     $this->getJson($public.'/room-types')->assertOk()->assertJsonCount(1, 'data')->assertJsonMissingPath('data.0.ratePlanId');
+    $calendarInput = ['from' => $input['checkIn'], 'to' => $input['checkOut'],
+        'roomTypeId' => $type->id, 'nights' => 2, 'adults' => 2, 'children' => 1];
+    $calendarUrl = $public.'/availability-calendar?'.http_build_query($calendarInput);
+    $this->getJson($calendarUrl)->assertOk()->assertJsonCount(2, 'data.days')
+        ->assertJsonPath('data.days.0.stayTotalMinor', 560000)->assertJsonPath('data.days.0.firstNightMinor', 280000)
+        ->assertJsonPath('data.days.0.available', true)->assertJsonPath('data.inventoryHeld', false)
+        ->assertJsonMissingPath('data.hotelId')->assertJsonMissingPath('data.days.0.websiteRemaining')
+        ->assertJsonMissingPath('data.days.0.quoteToken');
+    $this->getJson($staff.'/availability-calendar?'.http_build_query($calendarInput))->assertOk()
+        ->assertJsonPath('data.hotelId', (string) $hotel->id)->assertJsonPath('data.days.0.stayTotalMinor', 560000);
+    $this->postJson($public.'/quotes', [...$quote, 'checkOut' => now($hotel->timezone ?: 'Asia/Manila')->addDays(4)->toDateString()])
+        ->assertOk()->assertJsonPath('data.roomTotalMinor', 560000);
+    $this->getJson($public.'/availability-calendar?'.http_build_query([...$calendarInput, 'roomTypeId' => $foreign->id]))->assertNotFound();
+    $this->getJson($public.'/availability-calendar?'.http_build_query([...$calendarInput, 'nights' => 32]))->assertUnprocessable();
+    $this->getJson($public.'/availability-calendar?'.http_build_query([...$calendarInput, 'from' => now('Asia/Manila')->toDateString(), 'to' => now('Asia/Manila')->toDateString()]))
+        ->assertOk()->assertJsonPath('data.days.0.status', 'price_unavailable')->assertJsonPath('data.days.0.stayTotalMinor', null);
+    expect(DB::table('online_booking_holds')->count())->toBe(0);
     $publicToken = $this->postJson($public.'/quotes', $quote)->assertOk()->assertJsonPath('data.bookingEnabled', false)->json('data.quoteToken');
     expect(json_decode(Crypt::decryptString($publicToken), true)['purpose'])->toBe('public_quote');
     $competingToken = $this->postJson($public.'/quotes', $quote)->assertOk()->json('data.quoteToken');
@@ -67,6 +84,8 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     $this->putJson($restrictionPath, $rule)->assertOk()->assertJsonPath('data.days.0.websiteRemaining', 0)
         ->assertJsonPath('data.days.0.remaining', 1);
     $this->putJson($restrictionPath, $rule)->assertConflict();
+    $this->getJson($calendarUrl)->assertOk()->assertJsonPath('data.days.0.available', false)
+        ->assertJsonPath('data.days.0.stayTotalMinor', null);
     $this->getJson($public.'/availability?'.http_build_query($input))->assertOk()->assertJsonPath('data.rooms.0.available', false);
     $this->postJson($public.'/quotes', $quote)->assertConflict();
     config(['booking.public_holds_enabled' => true]);
