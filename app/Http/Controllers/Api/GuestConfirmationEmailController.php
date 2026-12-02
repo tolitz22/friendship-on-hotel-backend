@@ -11,7 +11,7 @@ final class GuestConfirmationEmailController {
     }
     public function update(Request $request,Hotel $hotel,GuestConfirmationEmailService $s):JsonResponse {
         $d=$request->validate(['revision'=>['required','integer','min:0'],'confirmationEmailEnabled'=>['required','boolean'],
-            'arrivalInstructions'=>['nullable','string','max:1200']]);
+            'lifecycleEmailEnabled'=>['sometimes','boolean'],'arrivalInstructions'=>['nullable','string','max:1200']]);
         return response()->json(['data'=>$s->save($hotel,(int)$request->user()->id,$d)])->header('Cache-Control','private, no-store');
     }
 }
