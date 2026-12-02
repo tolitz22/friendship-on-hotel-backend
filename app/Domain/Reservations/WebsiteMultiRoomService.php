@@ -27,7 +27,7 @@ final class WebsiteMultiRoomService
             && in_array((string) $hotel->id, array_map('trim', explode(',', (string) config('booking.multi_room_hotel_ids', ''))), true);
     }
 
-    private function gate(Hotel $hotel): void
+    private function gate(Hotel $hotel, bool $prepaid = false): void
     {
         abort_unless(self::enabled($hotel) && config('booking.public_holds_enabled', false)
             && config('booking.public_reservations_enabled', false), 404);
@@ -35,8 +35,13 @@ final class WebsiteMultiRoomService
         abort_unless(is_string($slug) && (int) $this->catalog->resolve($slug)->id === (int) $hotel->id, 404);
         PlatformHotelAccess::requireNewBooking($hotel);
         $policy = $this->policies->current($hotel);
-        abort_unless($policy['confirmationMode'] === 'manual' && $policy['paymentMode'] !== 'online_required',
-            409, 'Multi-room pilot requires manual confirmation and pay-at-hotel collection.');
+        if ($prepaid) {
+            \App\Services\Finance\MultiRoomLiveReceiptService::assertConversionEnabled($hotel);
+            abort_unless($policy['confirmationMode']==='manual' && $policy['paymentMode']!=='pay_at_hotel',409,'Manual online collection is required.');
+        } else {
+            abort_unless($policy['confirmationMode'] === 'manual' && $policy['paymentMode'] !== 'online_required',
+                409, 'Multi-room pilot requires manual confirmation and pay-at-hotel collection.');
+        }
         $tax = app(BookingTaxChargeActivation::class);
         abort_unless(config('booking.dynamic_pricing_enabled', false) && $tax->requested((int) $hotel->id) && $tax->ready(),
             409, 'Tax-aware website booking is not ready.');
@@ -51,7 +56,7 @@ final class WebsiteMultiRoomService
         }
     }
 
-    private function calculate(Hotel $hotel, array $input): array
+    private function calculate(Hotel $hotel, array $input, bool $prepaid = false): array
     {
         $this->lockTypes($hotel, $input['rooms']);
         $stay = new StayPeriod($input['checkIn'], $input['checkOut']);
@@ -65,37 +70,40 @@ final class WebsiteMultiRoomService
                 409, 'Not enough online inventory for every requested room.');
         }
         $lines = [];
-        $roomTotal = $security = 0;
+        $roomTotal = $security = $advance = 0;
         foreach ($input['rooms'] as $room) {
             // Child tokens are staff-preview purpose and never leave the outer
             // encrypted cart token; no child can be checked out individually.
             $quote = $this->catalog->quote($hotel, [
                 'roomTypeId' => $room['roomTypeId'], 'adults' => $room['adults'], 'children' => $room['children'],
-                'checkIn' => $stay->arrival, 'checkOut' => $stay->departure, 'paymentChoice' => 'hotel',
+                'checkIn' => $stay->arrival, 'checkOut' => $stay->departure, 'paymentChoice' => $prepaid?'online':'hotel',
             ], true);
-            abort_unless($quote['advanceMinor'] === 0 && $quote['currency'] === 'PHP'
+            abort_unless(($prepaid || $quote['advanceMinor'] === 0) && $quote['currency'] === 'PHP'
                 && $quote['confirmationMode'] === 'manual', 409, 'Multi-room payment or confirmation mode is unsupported.');
             $snapshot = json_decode(Crypt::decryptString($quote['quoteToken']), true, 512, JSON_THROW_ON_ERROR);
             unset($snapshot['expiresAt'], $snapshot['quote']['expiresAt']);
             $lines[] = $snapshot;
             $roomTotal += $quote['roomTotalMinor'];
             $security += $quote['securityDepositMinor'];
+            $advance += $quote['advanceMinor'];
         }
         abort_unless($roomTotal > 0 && $roomTotal + $security <= 1000000000000, 422, 'Cart exceeds supported amount.');
         return ['purpose' => 'website_multi_room', 'version' => 1, 'hotelId' => (string) $hotel->id,
             'checkIn' => $stay->arrival, 'checkOut' => $stay->departure,
             'rooms' => $lines, 'roomTotalMinor' => $roomTotal, 'securityDepositMinor' => $security,
-            'dueAtHotelMinor' => $roomTotal + $security];
+            'dueAtHotelMinor' => $roomTotal + $security - $advance,
+            ...($prepaid?['paymentChoice'=>'online','advanceMinor'=>$advance]:[])];
+
     }
 
     private function publicQuote(array $cart): array
     {
         return ['checkIn' => $cart['checkIn'], 'checkOut' => $cart['checkOut'], 'currency' => 'PHP',
             'roomTotalMinor' => $cart['roomTotalMinor'], 'securityDepositMinor' => $cart['securityDepositMinor'],
-            'advanceMinor' => 0, 'dueAtHotelMinor' => $cart['dueAtHotelMinor'],
+            'advanceMinor' => $cart['advanceMinor']??0, 'dueAtHotelMinor' => $cart['dueAtHotelMinor'],
             'rooms' => array_map(fn ($line) => array_intersect_key($line['quote'], array_flip([
-                'roomTypeId', 'roomName', 'adults', 'children', 'roomBaseMinor', 'taxMinor', 'roomTotalMinor', 'securityDepositMinor',
-            ])), $cart['rooms']), 'paymentChoice' => 'hotel', 'confirmationMode' => 'manual'];
+                'roomTypeId', 'roomName', 'adults', 'children', 'roomBaseMinor', 'taxMinor', 'roomTotalMinor', 'securityDepositMinor', 'advanceMinor',
+            ])), $cart['rooms']), 'paymentChoice' => $cart['paymentChoice']??'hotel', 'confirmationMode' => 'manual'];
     }
 
     public function quote(string $slug, array $input): array
@@ -125,9 +133,9 @@ final class WebsiteMultiRoomService
         return $value;
     }
 
-    private function assertCurrent(Hotel $hotel, array $cart): void
+    private function assertCurrent(Hotel $hotel, array $cart, bool $prepaid = false): void
     {
-        $fresh = $this->calculate($hotel, $this->input($cart));
+        $fresh = $this->calculate($hotel, $this->input($cart),$prepaid);
         unset($cart['expiresAt']);
         abort_unless($this->canonical($cart) === $this->canonical($fresh), 409, 'Cart terms changed. Request a new quote.');
     }
@@ -148,7 +156,7 @@ final class WebsiteMultiRoomService
             $hash = hash('sha256', $token);
             $previous = DB::table('website_multi_room_checkouts')->where('hotel_id', $hotel->id)->where('secret_hash', $secretHash)->first();
             if ($previous !== null) {
-                abort_unless(hash_equals($previous->quote_hash, $hash), 409, 'Checkout key already used for another cart.');
+                abort_unless($previous->payment_choice==='hotel' && hash_equals($previous->quote_hash, $hash), 409, 'Checkout key already used for another cart.');
                 return [...$this->present($previous), 'idempotentReplay' => true];
             }
             abort_if(DB::table('website_multi_room_checkouts')->where('hotel_id', $hotel->id)->where('quote_hash', $hash)->exists(), 409, 'Cart already used.');
@@ -158,7 +166,7 @@ final class WebsiteMultiRoomService
                 abort(422, 'Invalid cart quote.');
             }
             abort_unless(is_array($cart) && ($cart['purpose'] ?? null) === 'website_multi_room'
-                && ($cart['version'] ?? null) === 1 && ($cart['hotelId'] ?? null) === (string) $hotel->id
+                && !isset($cart['paymentChoice']) && ($cart['version'] ?? null) === 1 && ($cart['hotelId'] ?? null) === (string) $hotel->id
                 && count($cart['rooms'] ?? []) >= 2 && count($cart['rooms']) <= 4, 422, 'Invalid cart quote.');
             abort_unless(($cart['expiresAt'] ?? 0) > now()->getTimestamp(), 409, 'Cart quote expired.');
             $this->assertCurrent($hotel, $cart);
@@ -181,9 +189,9 @@ final class WebsiteMultiRoomService
         }, 3);
     }
 
-    private function row(Hotel $hotel, string $id, ?string $secret = null): object
+    private function row(Hotel $hotel, string $id, ?string $secret = null, bool $prepaid = false): object
     {
-        $row = DB::table('website_multi_room_checkouts')->where('hotel_id', $hotel->id)->where('id', $id)->lockForUpdate()->first();
+        $row = DB::table('website_multi_room_checkouts')->where('hotel_id', $hotel->id)->where('id', $id)->where('payment_choice',$prepaid?'online':'hotel')->lockForUpdate()->first();
         abort_unless($row !== null && ($secret === null || hash_equals($row->secret_hash, hash('sha256', $secret))), 404);
         return $row;
     }
@@ -252,11 +260,62 @@ final class WebsiteMultiRoomService
         }, 3);
     }
 
-    public function decide(Hotel $hotel, int $actor, string $id, bool $confirm): array
+    /**
+     * Internal-only future adapter entry. Validated guest and cart are retained
+     * on the real inventory hold. No HTTP controller invokes this method.
+     */
+    public function preparePrepaid(Hotel $hotel, array $input, array $guest, string $secret): array
     {
-        return DB::transaction(function () use ($hotel, $actor, $id, $confirm): array {
+        abort_unless(preg_match('/^[a-f0-9]{64}$/D',$secret),422,'Invalid checkout key.');
+        $input=validator($input,[
+            'checkIn'=>['required','date_format:Y-m-d'],'checkOut'=>['required','date_format:Y-m-d','after:checkIn'],
+            'rooms'=>['required','array','list','min:2','max:4'],'rooms.*'=>['required','array:roomTypeId,adults,children'],
+            'rooms.*.roomTypeId'=>['required','integer','min:1'],'rooms.*.adults'=>['required','integer','min:1','max:65535'],
+            'rooms.*.children'=>['required','integer','min:0','max:65535'],
+        ])->validate();
+        $guest=validator($guest,[
+            'firstName'=>['required','string','max:120','regex:/\S/u'],'lastName'=>['required','string','max:120','regex:/\S/u'],
+            'email'=>['required','email','max:255'],'phone'=>['required','string','max:40','regex:/\S/u'],
+            'occupants'=>['required','array','list','min:1','max:3'],'occupants.*'=>['required','array:firstName,lastName'],
+            'occupants.*.firstName'=>['required','string','max:120','regex:/\S/u'],'occupants.*.lastName'=>['required','string','max:120','regex:/\S/u'],
+        ])->validate();
+        abort_unless(count($guest['occupants'])===count($input['rooms'])-1,422,'Provide a lead guest for each room.');
+        $input['rooms']=array_map(fn($r)=>['roomTypeId'=>(string)$r['roomTypeId'],'adults'=>(int)$r['adults'],'children'=>(int)$r['children']],$input['rooms']);
+        return DB::transaction(function () use ($hotel,$input,$guest,$secret): array {
+            $hotel=PlatformHotelAccess::lock((int)$hotel->id);
+            $this->gate($hotel,true);
+            $secretHash=hash('sha256',$secret);
+            $fingerprint=hash_hmac('sha256',json_encode($this->canonical([$input,$guest]),JSON_THROW_ON_ERROR),(string)config('app.key'));
+            $previous=DB::table('website_multi_room_checkouts')->where('hotel_id',$hotel->id)->where('secret_hash',$secretHash)->first();
+            if ($previous!==null) {
+                abort_unless($previous->payment_choice==='online' && hash_equals($previous->guest_fingerprint??'',$fingerprint),409,'Checkout key reused.');
+                return [...$this->present($previous),'idempotentReplay'=>true,'paymentReference'=>'PMS-MULTI-LIVE-'.$previous->id];
+            }
+            $cart=$this->calculate($hotel,$input,true);
+            try {\App\Services\Finance\MultiRoomGatewayAccountingPlan::build(array_column($cart['rooms'],'quote'),0);}
+            catch (\InvalidArgumentException $e) {abort(422,$e->getMessage());}
+            $single=DB::table('online_booking_holds')->where('hotel_id',$hotel->id)->where('status','held')->where('expires_at','>',now())->count();
+            abort_if($single+self::activeRooms((int)$hotel->id)+count($cart['rooms'])>10,429,'Too many active online rooms.');
+            $id=(string)Str::uuid();
+            DB::table('website_multi_room_checkouts')->insert([
+                'id'=>$id,'hotel_id'=>$hotel->id,'check_in'=>$cart['checkIn'],'check_out'=>$cart['checkOut'],
+                'status'=>'pending','payment_choice'=>'online','expires_at'=>now()->addMinutes($this->policies->current($hotel)['paymentHoldMinutes']),
+                'secret_hash'=>$secretHash,'quote_hash'=>hash('sha256',$id.'|'.$fingerprint),
+                'quote_snapshot'=>json_encode($cart,JSON_THROW_ON_ERROR),'guest_fingerprint'=>$fingerprint,
+                'guest_payload'=>Crypt::encryptString(json_encode($guest,JSON_THROW_ON_ERROR)),'created_at'=>now(),'updated_at'=>now(),
+            ]);
+            foreach ($cart['rooms'] as $index=>$line) DB::table('website_multi_room_lines')->insert([
+                'checkout_id'=>$id,'room_type_id'=>$line['quote']['roomTypeId'],'position'=>$index+1,
+            ]);
+            return [...$this->present($this->row($hotel,$id,null,true)),'idempotentReplay'=>false,'paymentReference'=>'PMS-MULTI-LIVE-'.$id];
+        },3);
+    }
+
+    public function decide(Hotel $hotel, int $actor, string $id, bool $confirm, bool $prepaid = false): array
+    {
+        return DB::transaction(function () use ($hotel, $actor, $id, $confirm,$prepaid): array {
             $hotel = PlatformHotelAccess::lock((int) $hotel->id);
-            $row = $this->row($hotel, $id);
+            $row = $this->row($hotel, $id,null,$prepaid);
             if ($row->status === ($confirm ? 'confirmed' : 'rejected')) return $this->present($row);
             abort_unless($this->status($row) === 'pending', 409, 'Checkout no longer pending.');
             $cart = $this->cart($row);
@@ -265,13 +324,14 @@ final class WebsiteMultiRoomService
                 DB::table('website_multi_room_checkouts')->where('id', $id)->update([
                     'status' => 'rejected', 'resolved_by' => $actor, 'guest_payload' => null, 'updated_at' => now(),
                 ]);
-                return $this->present($this->row($hotel, $id));
+                return $this->present($this->row($hotel, $id,null,$prepaid));
             }
-            $this->gate($hotel);
+            $this->gate($hotel,$prepaid);
+            $receipt=$prepaid?app(\App\Services\Finance\MultiRoomLiveReceiptService::class)->lockForConversion($hotel,$row,$cart):null;
             // Release this cart's inventory inside the same transaction. Other
             // holds stay consuming; any failure restores the entire cart.
             DB::table('website_multi_room_checkouts')->where('id', $id)->update(['status' => 'converting']);
-            $this->assertCurrent($hotel, $cart);
+            $this->assertCurrent($hotel, $cart,$prepaid);
             $guest = json_decode(Crypt::decryptString($row->guest_payload), true, 512, JSON_THROW_ON_ERROR);
             $name = mb_substr(trim($guest['firstName'].' '.$guest['lastName']), 0, 120);
             $groupId = DB::table('group_reservations')->insertGetId([
@@ -280,6 +340,7 @@ final class WebsiteMultiRoomService
                 'idempotency_key' => 'website-multi-'.$id, 'payload_sha256' => $row->guest_fingerprint,
                 'created_by' => $actor, 'created_at' => now(), 'updated_at' => now(),
             ]);
+            $memberIds=[];
             foreach ($cart['rooms'] as $index => $line) {
                 $person = $index === 0 ? $guest : $guest['occupants'][$index - 1];
                 $guestId = $hotel->guests()->create([
@@ -290,24 +351,26 @@ final class WebsiteMultiRoomService
                     'idempotencyKey' => 'webmulti-'.$id.'-'.($index + 1), 'guestId' => $guestId,
                     'roomTypeId' => $line['quote']['roomTypeId'], 'checkIn' => $cart['checkIn'], 'checkOut' => $cart['checkOut'],
                     'ratePlanId' => $line['ratePlanId'], 'dynamicQuoteToken' => $line['dynamicQuoteToken'],
-                    'taxReviewToken' => $line['taxReviewToken'], 'paymentPlan' => ['advanceMinor' => 0,
-                        'advanceTiming' => 'check_in', 'securityMinor' => $line['quote']['securityDepositMinor']],
+                    'taxReviewToken' => $line['taxReviewToken'], 'paymentPlan' => ['advanceMinor' => $prepaid?$line['quote']['advanceMinor']:0,
+                        'advanceTiming' => $prepaid&&$line['quote']['advanceMinor']>0?'after_booking':'check_in', 'securityMinor' => $line['quote']['securityDepositMinor']],
                 ]);
+                $memberIds[]=(int)$booking['id'];
                 DB::table('group_reservation_members')->insert(['hotel_id' => $hotel->id, 'group_reservation_id' => $groupId,
                     'reservation_record_id' => $booking['id'], 'position' => $index + 1, 'created_at' => now(), 'updated_at' => now()]);
             }
+            if ($prepaid) app(\App\Services\Finance\MultiRoomLiveReceiptService::class)->postForGroup($hotel,$row,$cart,$receipt,$groupId,$memberIds,$actor);
             abort_unless($row->expires_at > now()->toDateTimeString(), 409, 'Checkout expired during confirmation.');
             DB::table('website_multi_room_checkouts')->where('id', $id)->update([
                 'status' => 'confirmed', 'group_reservation_id' => $groupId, 'resolved_by' => $actor,
                 'guest_payload' => null, 'updated_at' => now(),
             ]);
-            return $this->present($this->row($hotel, $id));
+            return $this->present($this->row($hotel, $id,null,$prepaid));
         }, 3);
     }
 
     public function list(Hotel $hotel): array
     {
-        return DB::table('website_multi_room_checkouts')->where('hotel_id', $hotel->id)
+        return DB::table('website_multi_room_checkouts')->where('hotel_id', $hotel->id)->where('payment_choice','hotel')
             ->orderByRaw("CASE WHEN status = 'pending' AND expires_at > ? THEN 0 ELSE 1 END", [now()])
             ->orderByDesc('created_at')->orderByDesc('id')->limit(100)->get()->map(function ($row) {
                 $result = $this->present($row);
