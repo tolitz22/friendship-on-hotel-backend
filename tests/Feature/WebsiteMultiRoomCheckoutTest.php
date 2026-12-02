@@ -261,6 +261,7 @@ it('holds and confirms all rooms atomically without accepting online money', fun
     expect(DB::table('group_reservations')->count())->toBe($before['group_reservations']+1);
     expect(DB::table('reservation_records')->count())->toBe($before['reservation_records']+2);
     expect(DB::table('folio_payment_records')->count())->toBe($before['folio_payment_records']+2);
+    expect(DB::table('folio_payment_records')->where('method','paymongo')->distinct()->count('reference'))->toBe(2);
     expect(DB::table('financial_posting_journals')->count())->toBe($before['financial_posting_journals']+3);
     expect((int)DB::table('multi_room_live_allocations')->where('checkout_id',$liveId)->sum('advance_minor'))->toBe(308000);
     $receipt=DB::table('multi_room_live_receipts')->where('checkout_id',$liveId)->first();
@@ -282,7 +283,8 @@ it('holds and confirms all rooms atomically without accepting online money', fun
     $recovery=$live->postUnapplied($hotel,$lateId,$user->id);
     expect($recovery['unappliedMinor'])->toBe(308000);
     expect(DB::table('multi_room_live_allocations')->where('checkout_id',$lateId)->count())->toBe(0);
-    expect(DB::table('financial_posting_lines')->where('journal_id',$recovery['journalId'])->where('account_code','unapplied_gateway_receipts')->value('credit_minor'))->toBe(308000);
+    expect((int)DB::table('financial_posting_lines')->where('journal_id',$recovery['journalId'])->where('account_code','unapplied_gateway_receipts')->value('credit_minor'))->toBe(308000);
+    expect($live->postUnapplied($hotel,$lateId,$user->id)['journalId'])->toBe($recovery['journalId']);
     expect(DB::table('reservation_records')->count())->toBe($before['reservation_records']+2);
 
 

@@ -131,12 +131,12 @@ final class MultiRoomLiveReceiptService
         },3);
     }
 
-    private function checkedReceipt(Hotel $hotel,object $hold,array $cart): object
+    private function checkedReceipt(Hotel $hotel,object $hold,array $cart,bool $replayUnapplied=false): object
     {
         abort_unless(DB::transactionLevel()>0,409,'Atomic financial transaction required.');
         self::assertConversionEnabled($hotel);
         $receipt=DB::table('multi_room_live_receipts')->where('hotel_id',$hotel->id)->where('checkout_id',$hold->id)->lockForUpdate()->first();
-        abort_unless($receipt!==null&&in_array($receipt->status,['verified','late_payment'],true)&&$receipt->receipt_journal_id===null
+        abort_unless($receipt!==null&&($replayUnapplied ? ($receipt->status==='unapplied_posted'&&$receipt->receipt_journal_id!==null) : (in_array($receipt->status,['verified','late_payment'],true)&&$receipt->receipt_journal_id===null))
             &&$receipt->quote_sha256===$this->digest($cart)&&hash_equals($receipt->evidence_sha256,$this->evidenceHash($hold,$receipt)),409,'Verified unconsumed live receipt required.');
         $merchant=app(LiveGatewayMerchant::class)->forHotel($hotel);
         abort_unless($receipt->merchant_id===$merchant['merchantId']&&hash_equals($receipt->credential_fingerprint,$merchant['fingerprint']),409,'Merchant changed.');
@@ -204,7 +204,7 @@ final class MultiRoomLiveReceiptService
                 $payment=DB::table('folio_payment_records')->insertGetId([
                     'hotel_id'=>$hotel->id,'folio_id'=>$folio->id,'request_key'=>$key,
                     'payload_sha256'=>$this->digest([$bookingId,$stored->provider_payment_id,$advance]),
-                    'method'=>'paymongo','reference'=>$stored->provider_payment_id,'amount_minor'=>$advance,
+                    'method'=>'paymongo','reference'=>$key,'amount_minor'=>$advance,
                     'status'=>'staff_confirmed','recorded_by'=>$actor,'review_note'=>'Verified multi-room live gateway allocation','created_at'=>now(),'updated_at'=>now(),
                 ]);
                 DB::table('folio_settlement_verifications')->insert([
@@ -233,11 +233,14 @@ final class MultiRoomLiveReceiptService
             $cart=json_decode($hold->quote_snapshot,true,512,JSON_THROW_ON_ERROR);
             abort_unless($hold->group_reservation_id===null&&(in_array($hold->status,['expired','rejected','released'],true)
                 ||($hold->status==='pending'&&CarbonImmutable::parse($hold->expires_at,config('app.timezone','UTC'))->isPast())),409,'Active cart cannot be posted as unapplied.');
-            $receipt=$this->checkedReceipt($hotel,$hold,$cart);
+            $posted=DB::table('multi_room_live_receipts')->where('checkout_id',$id)->where('hotel_id',$hotel->id)->where('status','unapplied_posted')->exists();
+            $receipt=$this->checkedReceipt($hotel,$hold,$cart,$posted);
             abort_unless(!DB::table('multi_room_live_allocations')->where('checkout_id',$id)->exists(),409,'Already allocated.');
             $journal=$this->receiptJournal($hotel,$receipt,$actor);
+            if ($posted) abort_unless($journal===(int)$receipt->receipt_journal_id
+                && !DB::table('financial_posting_journals')->where('reverses_journal_id',$journal)->exists(),409,'Unapplied receipt journal changed.');
             DB::table('multi_room_live_receipts')->where('checkout_id',$id)->update(['status'=>'unapplied_posted','receipt_journal_id'=>$journal,'updated_at'=>now()]);
-            return ['checkoutId'=>$id,'status'=>'unapplied_posted','journalId'=>$journal,'unappliedMinor'=>(int)$receipt->gross_minor];
+            return ['checkoutId'=>$id,'status'=>'unapplied_posted','journalId'=>$journal,'unappliedMinor'=>(int)$receipt->gross_minor,'idempotentReplay'=>$posted];
         },3);
     }
 }

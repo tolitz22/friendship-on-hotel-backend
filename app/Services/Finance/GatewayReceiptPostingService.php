@@ -51,6 +51,8 @@ final class GatewayReceiptPostingService
             $query->where('hold_id', $row->hold_id)->orWhere('provider_payment_id', $row->provider_payment_id)
                 ->orWhere('provider_session_id', $row->provider_session_id);
         })->exists(), 409, 'Sandbox checkout evidence cannot fund a live reservation.');
+        abort_unless(\App\Domain\Reservations\GatewayProviderIdentity::claim('session',$row->provider_session_id,'single_live',$hold->id,(int)$hotel->id)
+            && \App\Domain\Reservations\GatewayProviderIdentity::claim('payment',$row->provider_payment_id,'single_live',$hold->id,(int)$hotel->id),409,'Gateway identity already claimed.');
         LiveGatewayExceptionService::assertReceiptClear($hotel, $row->provider_payment_id);
         $quote = $snapshot['quote'];
         abort_unless(($snapshot['purpose'] ?? null) === 'public_quote' && ($snapshot['hotelId'] ?? null) === (string) $hotel->id

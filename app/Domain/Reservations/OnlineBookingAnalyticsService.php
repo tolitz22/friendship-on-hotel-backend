@@ -101,10 +101,14 @@ final class OnlineBookingAnalyticsService
     public function report(Hotel $hotel, string $from, string $to): array
     {
         $zone = $hotel->timezone ?: 'Asia/Manila';
-        $start = CarbonImmutable::parse($from, $zone)->startOfDay()->utc()->toDateTimeString();
-        $end = CarbonImmutable::parse($to, $zone)->startOfDay()->addDay()->utc()->toDateTimeString();
-        $now = now()->utc()->toDateTimeString();
-        $matureBefore = now()->utc()->subHours(self::SESSION_HOURS)->toDateTimeString();
+        // Query-builder timestamps are stored in the application's configured
+        // timezone, not necessarily UTC. Convert hotel-local boundaries into
+        // that same storage timezone before comparing timestamps.
+        $storageZone = config('app.timezone','UTC');
+        $start = CarbonImmutable::parse($from, $zone)->startOfDay()->setTimezone($storageZone)->toDateTimeString();
+        $end = CarbonImmutable::parse($to, $zone)->startOfDay()->addDay()->setTimezone($storageZone)->toDateTimeString();
+        $now = now($storageZone)->toDateTimeString();
+        $matureBefore = now($storageZone)->subHours(self::SESSION_HOURS)->toDateTimeString();
 
         // A real, secret-verified hold is required for checkout. Submitted and
         // confirmed stages come exclusively from persisted booking requests.
