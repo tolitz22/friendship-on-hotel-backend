@@ -58,7 +58,7 @@ final class MultiRoomGatewayRegistry
     private function snapshot(object $row): array
     {
         $data = json_decode($row->quote_snapshot,true,512,JSON_THROW_ON_ERROR);
-        abort_unless($this->digest($data)===$row->quote_hash && $data['hotelId']===(string)$row->hotel_id
+        abort_unless(hash_equals($row->quote_hash,$this->digest($data)) && $data['hotelId']===(string)$row->hotel_id
             && $data['plan']['advanceMinor']===(int)$row->gross_minor,409,'Stored proposal integrity mismatch.');
         return $data;
     }
@@ -101,7 +101,7 @@ final class MultiRoomGatewayRegistry
                 return [$old,false];
             }
             abort_if(DB::table('multi_room_gateway_attempts')->where('hotel_id',$hotel->id)
-                ->whereIn('status',['creating','creation_unknown','active'])->count()>=10,429,'Review existing sandbox attempts first.');
+                ->whereIn('status',['creating','creation_unknown','active','review_required'])->count()>=10,429,'Review existing sandbox attempts first.');
             $preview=app(MultiRoomPaymentPreviewController::class)->calculate($hotel,[...$input,'simulatedFeeMinor'=>0],
                 app(PublicBookingCatalogService::class),app(WebsiteInventoryService::class));
             $id=(string)Str::uuid();
@@ -147,6 +147,11 @@ final class MultiRoomGatewayRegistry
         return [...$this->present($this->row($hotel,$row->id)),'idempotentReplay'=>false];
     }
 
+    private function staleCreation(object $row): bool
+    {
+        return $row->status==='creating' && CarbonImmutable::parse($row->updated_at,config('app.timezone','UTC'))->lessThan(now()->subMinutes(2));
+    }
+
     /** A reference-bound GET is the only path that can create test payment evidence. */
     public function reconcile(Hotel $hotel, string $id, ?string $recoverySession = null): array
     {
@@ -157,7 +162,7 @@ final class MultiRoomGatewayRegistry
         $session=$row->provider_session_id??$recoverySession;
         abort_unless(is_string($session)&&preg_match('/^cs_[A-Za-z0-9]{1,110}$/D',$session)
             && ($recoverySession===null||$row->provider_session_id===null||$recoverySession===$row->provider_session_id),422,'Supply the original test session ID.');
-        if ($row->provider_session_id===null) abort_unless($row->status==='creation_unknown',409,'Only ambiguous creation can be recovered.');
+        if ($row->provider_session_id===null) abort_unless($row->status==='creation_unknown'||$this->staleCreation($row),409,'Only ambiguous creation can be recovered.');
         // Retrieve outside database locks; never trust browser redirect, uploaded evidence or webhook body.
         try {
             $data=$this->client($key)->get('/v1/checkout_sessions/'.$session)->throw()->json('data');
@@ -193,6 +198,7 @@ final class MultiRoomGatewayRegistry
                 return [...$this->present($row),'idempotentReplay'=>true];
             }
             if ($row->provider_session_id===null) {
+                abort_unless($row->status==='creation_unknown'||$this->staleCreation($row),409,'Creation is still in progress.');
                 DB::table('multi_room_gateway_attempts')->where('id',$id)->update(['provider_session_id'=>$session]);
                 $row=$this->row($hotel,$id,true);
             }
@@ -252,7 +258,7 @@ final class MultiRoomGatewayRegistry
         } else abort_unless($allocations->isEmpty()&&!in_array($row->status,['test_verified','late_test_payment'],true),409,'Receipt missing.');
         $expiry=CarbonImmutable::parse($row->expires_at,config('app.timezone','UTC'));
         $url=$row->status==='active'&&$expiry->isFuture()&&$row->checkout_url_encrypted!==null?Crypt::decryptString($row->checkout_url_encrypted):null;
-        return ['id'=>$row->id,'reference'=>$row->reference,'status'=>$row->status,'mode'=>'test','currency'=>'PHP',
+        return ['id'=>$row->id,'reference'=>$row->reference,'status'=>$this->staleCreation($row)?'creation_unknown':$row->status,'mode'=>'test','currency'=>'PHP',
             'grossMinor'=>(int)$row->gross_minor,'rooms'=>$snapshot['rooms'],'expiresAt'=>$expiry->toIso8601String(),
             'providerSessionId'=>$row->provider_session_id,'providerPaymentId'=>$receipt?->provider_payment_id,
             'feeMinor'=>$receipt===null?null:(int)$receipt->fee_minor,'netMinor'=>$receipt===null?null:(int)$receipt->net_minor,

@@ -153,8 +153,9 @@ it('holds and confirms all rooms atomically without accepting online money', fun
     $paidMode=false;
     $wrongAmount=false;
     $duplicatePayment=false;
+    $paidTimes=[];
     \Illuminate\Support\Facades\Http::preventStrayRequests();
-    \Illuminate\Support\Facades\Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$sessionNumber,&$refs,&$paidMode,&$wrongAmount,&$duplicatePayment) {
+    \Illuminate\Support\Facades\Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$sessionNumber,&$refs,&$paidMode,&$wrongAmount,&$duplicatePayment,&$paidTimes) {
         if ($request->method()==='POST' && $request->url()==='https://api.paymongo.com/v2/checkout_sessions') {
             $attrs=$request->data()['data']['attributes'];
             expect($attrs['line_items'][0]['amount'])->toBe(308000);
@@ -165,11 +166,12 @@ it('holds and confirms all rooms atomically without accepting online money', fun
             ]]]);
         }
         $session=basename($request->url());
+        $paidTimes[$session]??=now()->timestamp;
         $payment=$duplicatePayment?'pay_multifixture1':str_replace('cs_','pay_',$session);
         return \Illuminate\Support\Facades\Http::response(['data'=>['id'=>$session,'attributes'=>[
             'livemode'=>false,'reference_number'=>$refs[$session],'status'=>'active',
             'payments'=>$paidMode?[['id'=>$payment,'attributes'=>['status'=>'paid','livemode'=>false,'currency'=>'PHP',
-                'amount'=>$wrongAmount?307999:308000,'fee'=>7700,'net_amount'=>300300,'paid_at'=>now()->timestamp]]]:[],
+                'amount'=>$wrongAmount?307999:308000,'fee'=>7700,'net_amount'=>300300,'paid_at'=>$paidTimes[$session]]]]:[],
         ]]]);
     });
     $first=$this->postJson($registry,$attemptInput)->assertCreated()->assertJsonPath('data.status','active')
