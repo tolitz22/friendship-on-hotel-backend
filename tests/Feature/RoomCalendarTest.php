@@ -67,3 +67,35 @@ it('rejects more than a month and unauthenticated calendar requests', function (
     $this->getJson('/api/v1/hotels/'.$hotel->id.'/room-calendar?start=2026-11-17&end=2027-02-01')
         ->assertStatus(422);
 });
+
+it('filters matching room rows before pagination without discarding their other booking records', function (): void {
+    $hotel = Hotel::create(['name' => 'Status Calendar']);
+    $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Standard', 'max_occupancy' => 2]);
+    $empty = Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'number' => '101']);
+    $room = Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'number' => '201']);
+    $guest = $hotel->guests()->create(['first_name' => 'Calendar', 'last_name' => 'Guest']);
+    foreach ([
+        ['reference' => 'HISTORY', 'check_in' => '2026-11-18', 'check_out' => '2026-11-19', 'lifecycle_state' => 'checked_out'],
+        ['reference' => 'MATCH', 'check_in' => '2026-11-19', 'check_out' => '2026-11-21', 'lifecycle_state' => 'confirmed'],
+    ] as $stay) {
+        DB::table('reservation_records')->insert($stay + [
+            'hotel_id' => $hotel->id, 'room_type_id' => $type->id,
+            'guest_id' => $guest->id, 'assigned_room_id' => $room->id,
+        ]);
+    }
+    $staff = User::create(['name' => 'Status Admin', 'email' => 'status-calendar@example.test',
+        'password' => 'fake-long-testing-password', 'is_active' => true]);
+    HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $staff->id, 'role' => 'admin', 'is_active' => true]);
+    Sanctum::actingAs($staff, ['hotel:read', 'hotel:write']);
+
+    $url = '/api/v1/hotels/'.$hotel->id.'/room-calendar?start=2026-11-17&end=2026-11-24&per_page=1';
+    $this->getJson($url)->assertOk()->assertJsonPath('data.rooms.0.id', (string) $empty->id)
+        ->assertJsonPath('meta.total', 2);
+    $this->getJson($url.'&booking_status=confirmed')->assertOk()
+        ->assertJsonCount(1, 'data.rooms')->assertJsonPath('data.rooms.0.id', (string) $room->id)
+        ->assertJsonPath('meta.total', 1)->assertJsonCount(2, 'data.bookings')
+        ->assertJsonPath('data.bookings.0.reference', 'HISTORY')
+        ->assertJsonPath('data.bookings.1.reference', 'MATCH');
+    $this->getJson($url.'&booking_status=checked_in')->assertOk()
+        ->assertJsonCount(0, 'data.rooms')->assertJsonPath('meta.total', 0);
+});
