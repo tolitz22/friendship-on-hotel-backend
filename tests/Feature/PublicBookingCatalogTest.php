@@ -417,6 +417,11 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     // synthetic refund deductions. Restore the prior tamper fixture first.
     DB::table('financial_posting_lines')->where('journal_id',$allocation->journal_id)->where('line_number',2)->update(['credit_minor'=>140000]);
     DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->update(['business_date'=>$businessDate]);
+    // Cancellation test installed a separate policy with activation disabled.
+    // Restore the original live payment policy before testing a new paid quote.
+    $this->putJson('/api/v1/hotels/'.$hotel->id.'/online-booking-settings', [...$manual,
+        'revision'=>6,'confirmationMode'=>'automatic','paymentMode'=>'online_required',
+        'advanceKind'=>'percent','advanceValue'=>5000])->assertOk();
     $refundQuote=[...$paidQuote,'checkIn'=>now($hotel->timezone?:'Asia/Manila')->addDays(6)->toDateString(),
         'checkOut'=>now($hotel->timezone?:'Asia/Manila')->addDays(7)->toDateString()];
     $refundToken=$this->postJson($public.'/quotes',$refundQuote)->assertOk()->json('data.quoteToken');
