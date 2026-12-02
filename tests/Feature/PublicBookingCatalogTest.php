@@ -58,6 +58,24 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     $publicToken = $this->postJson($public.'/quotes', $quote)->assertOk()->assertJsonPath('data.bookingEnabled', false)->json('data.quoteToken');
     expect(json_decode(Crypt::decryptString($publicToken), true)['purpose'])->toBe('public_quote');
     $competingToken = $this->postJson($public.'/quotes', $quote)->assertOk()->json('data.quoteToken');
+    // Restrictions are website-only and are rechecked when a previously issued quote is used.
+    $restrictionPath = '/api/v1/hotels/'.$hotel->id.'/website-inventory/room-types/'.$type->id;
+    $restrictionDay = $input['checkIn'];
+    $defaults = \App\Domain\Reservations\WebsiteInventoryService::DEFAULTS;
+    $rule = ['from' => $restrictionDay, 'to' => $restrictionDay,
+        'expectedRevisions' => [$restrictionDay => 0], 'rules' => [...$defaults, 'stopSell' => true]];
+    $this->putJson($restrictionPath, $rule)->assertOk()->assertJsonPath('data.days.0.websiteRemaining', 0)
+        ->assertJsonPath('data.days.0.remaining', 1);
+    $this->putJson($restrictionPath, $rule)->assertConflict();
+    $this->getJson($public.'/availability?'.http_build_query($input))->assertOk()->assertJsonPath('data.rooms.0.available', false);
+    $this->postJson($public.'/quotes', $quote)->assertConflict();
+    config(['booking.public_holds_enabled' => true]);
+    $this->postJson($public.'/booking-holds', ['quoteToken' => $publicToken, 'checkoutSecret' => bin2hex(random_bytes(32))])->assertConflict();
+    config(['booking.public_holds_enabled' => false]);
+    expect(app(\App\Domain\Reservations\RoomInventoryService::class)->availability($hotel, $type->id,
+        new \App\Domain\Reservations\StayPeriod($input['checkIn'], $input['checkOut']))['canBook'])->toBeTrue();
+    $this->putJson($restrictionPath, [...$rule, 'expectedRevisions' => [$restrictionDay => 1], 'rules' => $defaults])->assertOk();
+    $this->getJson($public.'/availability?'.http_build_query($input))->assertOk()->assertJsonPath('data.rooms.0.available', true);
     $holdPath = $public.'/booking-holds';
     $secret = bin2hex(random_bytes(32));
     $payload = ['quoteToken' => $publicToken, 'checkoutSecret' => $secret];
@@ -110,6 +128,8 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     $manualToken = $this->postJson($public.'/quotes', $quote)->assertOk()->json('data.quoteToken');
     $manualSecret = bin2hex(random_bytes(32));
     $manualHold = $this->postJson($holdPath, ['quoteToken' => $manualToken, 'checkoutSecret' => $manualSecret])->assertCreated()->json('data.id');
+    // Closing sales after a real hold must not strand a valid existing checkout.
+    $this->putJson($restrictionPath, [...$rule, 'expectedRevisions' => [$restrictionDay => 2]])->assertOk();
     $emailPath='/api/v1/hotels/'.$hotel->id.'/online-booking-notifications';
     config(['booking.guest_email_delivery_enabled'=>false,'booking.guest_email_hotel_ids'=>'','mail.default'=>'array']);
     $this->getJson($emailPath)->assertOk()->assertJsonPath('data.settings.confirmationEmailEnabled',false);
