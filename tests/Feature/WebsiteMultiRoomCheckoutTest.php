@@ -1,0 +1,119 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Domain\Reservations\OnlineBookingPolicyService;
+use App\Domain\Reservations\RoomInventoryService;
+use App\Domain\Reservations\StayPeriod;
+use App\Domain\Reservations\WebsiteInventoryService;
+use App\Models\Hotel;
+use App\Models\HotelMembership;
+use App\Models\Room;
+use App\Models\RoomType;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Laravel\Sanctum\Sanctum;
+
+it('holds and confirms all rooms atomically without accepting online money', function (): void {
+    $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+    $hotel = Hotel::create(['name' => 'Multi fixture', 'currency' => 'PHP']);
+    $other = Hotel::create(['name' => 'Other fixture']);
+    $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Deluxe', 'max_occupancy' => 2]);
+    $family = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Family', 'max_occupancy' => 4]);
+    $foreign = RoomType::create(['hotel_id' => $other->id, 'name' => 'Foreign', 'max_occupancy' => 2]);
+    Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'number' => '101']);
+    Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'number' => '102']);
+    Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $family->id, 'number' => '201']);
+    $user = User::create(['name' => 'Admin', 'email' => uniqid().'@example.test', 'password' => 'TestPassword123!']);
+    HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $user->id, 'role' => 'admin', 'is_active' => true]);
+    Sanctum::actingAs($user, ['hotel:read', 'hotel:write']);
+    $base = '/api/v1/hotels/'.$hotel->id;
+    $public = '/api/v1/public/hotels/multi-fixture';
+    $day = now('Asia/Manila')->toDateString();
+    $arrival = now('Asia/Manila')->addDays(2)->toDateString();
+    $departure = now('Asia/Manila')->addDays(3)->toDateString();
+    DB::table('hotel_public_profiles')->insert(['hotel_id' => $hotel->id, 'slug' => 'multi-fixture', 'public_name' => 'Multi fixture', 'publication_ready' => true]);
+    foreach ([[$type, 250000, 2], [$family, 300000, 4]] as [$roomType, $rate, $occupancy]) {
+        $plan = DB::table('room_rate_plans')->insertGetId(['hotel_id' => $hotel->id, 'room_type_id' => $roomType->id,
+            'name' => 'Website rate', 'nightly_minor' => $rate, 'currency' => 'PHP', 'created_by' => $user->id]);
+        DB::table('room_type_public_profiles')->insert(['room_type_id' => $roomType->id, 'description' => 'Room',
+            'bed_configuration' => 'Queen', 'max_adults' => $occupancy, 'max_children' => 0, 'visible' => true]);
+        $this->putJson($base.'/online-booking-preview/room-types/'.$roomType->id.'/rate', ['ratePlanId' => $plan])->assertOk();
+        $this->postJson($base.'/rate-plans/'.$plan.'/booking-policies', ['expectedVersion' => 0, 'depositKind' => 'none',
+            'depositValue' => 0, 'freeCancelDays' => 2, 'lateCancelKind' => 'none', 'lateCancelValue' => 0,
+            'noShowKind' => 'none', 'noShowValue' => 0, 'reason' => 'Multi room fixture'])->assertCreated();
+    }
+    DB::table('financial_tax_policies')->insert(['hotel_id' => $hotel->id, 'classification' => 'vat_standard',
+        'price_mode' => 'exclusive', 'rate_bps' => 1200, 'effective_from' => $day, 'status' => 'approved']);
+    DB::table('financial_business_clocks')->insert(['hotel_id' => $hotel->id, 'business_date' => $day, 'status' => 'open']);
+    $this->putJson($base.'/online-booking-settings', [...OnlineBookingPolicyService::DEFAULTS, 'revision' => 0,
+        'activationRequested' => true, 'securityDepositMinor' => 50000])->assertOk();
+    config(['booking.public_catalog_enabled' => true, 'booking.public_catalog_hotel_ids' => (string) $hotel->id,
+        'booking.public_holds_enabled' => true, 'booking.public_reservations_enabled' => true,
+        'booking.dynamic_pricing_enabled' => true, 'booking.tax_charge_writes_enabled' => true,
+        'booking.tax_charge_hotel_ids' => (string) $hotel->id, 'financial_accounting.enable_live_folio_tax' => true,
+        'booking.multi_room_enabled' => false, 'booking.multi_room_hotel_ids' => (string) $hotel->id]);
+    $room = ['roomTypeId' => $type->id, 'adults' => 2, 'children' => 0];
+    $second = ['roomTypeId' => $family->id, 'adults' => 3, 'children' => 0];
+    $input = ['checkIn' => $arrival, 'checkOut' => $departure, 'paymentChoice' => 'hotel', 'rooms' => [$room, $second]];
+    $quotes = $public.'/multi-room/quotes';
+    $holds = $public.'/multi-room/holds';
+    $admin = $base.'/website-multi-room';
+    $this->postJson($quotes, $input)->assertNotFound();
+    config(['booking.multi_room_enabled' => true]);
+    $this->postJson($quotes, [...$input, 'paymentChoice' => 'online'])->assertUnprocessable();
+    $this->postJson($quotes, [...$input, 'rooms' => [$room,$room,$room]])->assertConflict();
+    $this->postJson($quotes, [...$input, 'rooms' => [$room,[...$second,'roomTypeId'=>$foreign->id]]])->assertNotFound();
+    $token = $this->postJson($quotes, $input)->assertOk()->assertJsonPath('data.roomTotalMinor', 616000)
+        ->assertJsonPath('data.securityDepositMinor', 100000)->assertJsonPath('data.dueAtHotelMinor', 716000)
+        ->assertJsonMissingPath('data.rooms.0.quoteToken')->json('data.quoteToken');
+    $competing = $this->postJson($quotes, $input)->assertOk()->json('data.quoteToken');
+    $this->postJson($public.'/booking-holds', ['quoteToken' => $token, 'checkoutSecret' => bin2hex(random_bytes(32))])->assertUnprocessable();
+    $secret = bin2hex(random_bytes(32));
+    $payload = ['quoteToken' => $token, 'checkoutSecret' => $secret];
+    $id = $this->postJson($holds, $payload)->assertCreated()->json('data.id');
+    $this->postJson($holds, $payload)->assertOk()->assertJsonPath('data.id', $id);
+    $this->postJson($holds, ['quoteToken' => $competing, 'checkoutSecret' => bin2hex(random_bytes(32))])->assertConflict();
+    $stay = new StayPeriod($arrival,$departure);
+    expect(app(RoomInventoryService::class)->availability($hotel,$type->id,$stay)['nights'][0]['websiteHeld'])->toBe(1);
+    expect(app(RoomInventoryService::class)->availability($hotel,$family->id,$stay)['canBook'])->toBeFalse();
+    $this->postJson($holds.'/'.$id.'/status', ['checkoutSecret' => bin2hex(random_bytes(32))])->assertNotFound();
+    $guest = ['firstName' => 'Lead', 'lastName' => 'Guest', 'email' => 'lead@example.test', 'phone' => '+639123456789',
+        'occupants' => [['firstName' => 'Other', 'lastName' => 'Guest']]];
+    $submission = ['checkoutSecret' => $secret,'acceptTerms' => true,'guest' => $guest];
+    $this->postJson($holds.'/'.$id.'/submit',$submission)->assertStatus(202)->assertJsonPath('data.status','pending');
+    $this->postJson($holds.'/'.$id.'/submit',$submission)->assertOk();
+    expect(DB::table('reservation_records')->count())->toBe(0);
+    $this->getJson('/api/v1/hotels/'.$other->id.'/website-multi-room')->assertNotFound();
+    // Force a conflict on the second type after the cart is held.
+    $restrictions = $base.'/website-inventory/room-types/'.$family->id;
+    $restriction = ['from'=>$arrival,'to'=>$arrival,'expectedRevisions'=>[$arrival=>0],
+        'rules'=>[...WebsiteInventoryService::DEFAULTS,'stopSell'=>true]];
+    $this->putJson($restrictions,$restriction)->assertOk();
+    $this->postJson($admin.'/'.$id.'/confirm')->assertConflict();
+    expect(DB::table('group_reservations')->count())->toBe(0);
+    expect(DB::table('reservation_records')->count())->toBe(0);
+    expect(DB::table('folio_entries')->count())->toBe(0);
+    expect(DB::table('website_multi_room_checkouts')->where('id',$id)->value('status'))->toBe('pending');
+    $this->putJson($restrictions,[...$restriction,'expectedRevisions'=>[$arrival=>1],'rules'=>WebsiteInventoryService::DEFAULTS])->assertOk();
+    $reference = $this->postJson($admin.'/'.$id.'/confirm')->assertOk()->assertJsonPath('data.status','confirmed')->json('data.groupReference');
+    $this->postJson($admin.'/'.$id.'/confirm')->assertOk()->assertJsonPath('data.groupReference',$reference);
+    expect(DB::table('group_reservations')->count())->toBe(1);
+    expect(DB::table('group_reservation_members')->count())->toBe(2);
+    expect(DB::table('reservation_records')->where('booking_source','website')->count())->toBe(2);
+    expect((int)DB::table('folio_entries')->where('entry_type','room_night')->sum('amount_minor'))->toBe(616000);
+    expect(DB::table('folio_payment_records')->count())->toBe(0);
+    expect(DB::table('website_multi_room_checkouts')->where('id',$id)->value('guest_payload'))->toBeNull();
+    // Expiry releases both rooms and scrubs contact data.
+    $later = now('Asia/Manila')->addDays(4)->toDateString();
+    $end = now('Asia/Manila')->addDays(5)->toDateString();
+    $next = $this->postJson($quotes,[...$input,'checkIn'=>$later,'checkOut'=>$end])->assertOk()->json('data.quoteToken');
+    $nextSecret = bin2hex(random_bytes(32));
+    $nextId = $this->postJson($holds,['quoteToken'=>$next,'checkoutSecret'=>$nextSecret])->assertCreated()->json('data.id');
+    $this->postJson($holds.'/'.$nextId.'/submit',[...$submission,'checkoutSecret'=>$nextSecret])->assertStatus(202);
+    DB::table('website_multi_room_checkouts')->where('id',$nextId)->update(['expires_at'=>now()->subMinute()]);
+    expect(app(RoomInventoryService::class)->availability($hotel,$family->id,new StayPeriod($later,$end))['canBook'])->toBeTrue();
+    $this->artisan('pms:multi-room-expire')->assertExitCode(0);
+    expect(DB::table('website_multi_room_checkouts')->where('id',$nextId)->value('guest_payload'))->toBeNull();
+    $this->postJson($admin.'/'.$nextId.'/confirm')->assertConflict();
+});
