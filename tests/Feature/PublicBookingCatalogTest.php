@@ -126,6 +126,14 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
     $this->getJson($requestPath)->assertOk()->assertJsonPath('data.requests.0.guest.email', 'online@example.test');
     $this->postJson($bookingPath.'/'.$manualHold.'/status', ['checkoutSecret' => bin2hex(random_bytes(32))])->assertNotFound();
     expect(DB::table('guest_confirmation_emails')->count())->toBe(0);
+    // JSON storage may reorder object keys. A semantically identical quote must confirm.
+    $storedQuote=json_decode(DB::table('online_booking_holds')->where('id',$manualHold)->value('quote_snapshot'),true,512,JSON_THROW_ON_ERROR);
+    $reorder=function(array $value)use(&$reorder):array {
+        if(!array_is_list($value))krsort($value,SORT_STRING);
+        foreach($value as $key=>$part)if(is_array($part))$value[$key]=$reorder($part);
+        return $value;
+    };
+    DB::table('online_booking_holds')->where('id',$manualHold)->update(['quote_snapshot'=>json_encode($reorder($storedQuote),JSON_THROW_ON_ERROR)]);
     $reference = $this->postJson($requestPath.'/'.$manualHold.'/confirm')->assertOk()->assertJsonPath('data.status', 'confirmed')->json('data.reference');
     $this->postJson($requestPath.'/'.$manualHold.'/confirm')->assertOk()->assertJsonPath('data.reference', $reference);
     $this->postJson($bookingPath, $submission)->assertOk()->assertJsonPath('data.reference', $reference)->assertJsonMissingPath('data.guest');

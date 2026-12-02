@@ -117,6 +117,17 @@ final class PublicReservationService
     private function comparable(array $data): array
     {
         unset($data['expiresAt'], $data['quote']['expiresAt']);
+        // Native JSON columns can reorder object keys (notably MySQL).
+        // Preserve list order, scalar types and every value while ignoring object key order.
+        return $this->canonicalQuote($data);
+    }
+
+    private function canonicalQuote(array $data): array
+    {
+        if (!array_is_list($data)) ksort($data,SORT_STRING);
+        foreach ($data as $key=>$value) {
+            if (is_array($value)) $data[$key]=$this->canonicalQuote($value);
+        }
         return $data;
     }
 
