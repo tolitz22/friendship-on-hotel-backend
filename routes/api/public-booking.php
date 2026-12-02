@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\OnlineBookingPaymentController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('hotels/{slug}')->where(['slug' => '[a-z0-9]+(?:-[a-z0-9]+)*'])->middleware('throttle:30,1,public-booking')->group(function (): void {
+    require __DIR__.'/public-multi-room.php';
     Route::get('/', [PublicBookingCatalogController::class, 'profile']);
     Route::prefix('analytics')->group(function (): void {
         Route::post('/session', [\App\Http\Controllers\Api\OnlineBookingAnalyticsController::class, 'start'])->middleware('throttle:10,1,analytics-session');

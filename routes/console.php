@@ -21,6 +21,10 @@ Artisan::command('pms:online-holds-expire', function (): void {
 })->purpose('Mark expired website holds for audit; inventory is released by time independently');
 
 \Illuminate\Support\Facades\Schedule::command('pms:online-holds-expire')->everyMinute()->withoutOverlapping(10);
+Artisan::command('pms:multi-room-expire', function (): void {
+    $this->info('Expired multi-room checkouts: '.app(\App\Domain\Reservations\WebsiteMultiRoomService::class)->expire());
+})->purpose('Expire multi-room website holds and purge pending guest payload');
+\Illuminate\Support\Facades\Schedule::command('pms:multi-room-expire')->everyMinute()->withoutOverlapping(10);
 
 Artisan::command('pms:online-payments-reconcile', function (): void {
     $this->info('Reconciled sandbox sessions: '.app(\App\Domain\Reservations\OnlineBookingPaymentService::class)->sweep());

@@ -50,6 +50,13 @@ final class RoomInventoryService
             ->where('check_in', '<', $stay->departure)->where('check_out', '>', $stay->arrival)
             ->get(['check_in', 'check_out']);
 
+        $multiHolds = DB::table('website_multi_room_lines as l')
+            ->join('website_multi_room_checkouts as c', 'c.id', '=', 'l.checkout_id')
+            ->where('c.hotel_id', $hotel->id)->where('l.room_type_id', $typeId)
+            ->whereIn('c.status', ['held', 'pending'])->where('c.expires_at', '>', now())
+            ->where('c.check_in', '<', $stay->departure)->where('c.check_out', '>', $stay->arrival)
+            ->get(['c.check_in', 'c.check_out']);
+
         $days = [];
         $arrival = new \DateTimeImmutable($stay->arrival);
         for ($i = 0; $i < $stay->nights(); $i++) {
@@ -60,7 +67,7 @@ final class RoomInventoryService
                 ->pluck('room_id')->unique()->count();
             $held = $allotments->filter(fn (object $h): bool => $h->check_in <= $day && $day < $h->check_out)
                 ->sum('quantity');
-            $websiteHeld = $websiteHolds->filter(fn (object $h): bool => $h->check_in <= $day && $day < $h->check_out)->count();
+            $websiteHeld = $websiteHolds->concat($multiHolds)->filter(fn (object $h): bool => $h->check_in <= $day && $day < $h->check_out)->count();
             $days[] = [
                 'date' => $day,
                 'physicalRooms' => $capacity,

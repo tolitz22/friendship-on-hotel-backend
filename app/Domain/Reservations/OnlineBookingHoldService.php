@@ -48,7 +48,7 @@ final class OnlineBookingHoldService
             abort_unless($original['expiresAt'] > now()->getTimestamp(), 409, 'Quote expired. Request a new quote.');
             $policy = $this->policies->current($hotel);
             // A conservative pilot ceiling limits anonymous holds per property.
-            abort_if(DB::table('online_booking_holds')->where('hotel_id', $hotel->id)->where('status', 'held')->where('expires_at', '>', now())->count() >= 10, 429, 'Too many active online checkouts. Please retry later.');
+            abort_if(DB::table('online_booking_holds')->where('hotel_id', $hotel->id)->where('status', 'held')->where('expires_at', '>', now())->count() + WebsiteMultiRoomService::activeRooms((int) $hotel->id) >= 10, 429, 'Too many active online checkouts. Please retry later.');
             $id = (string) Str::uuid();
             DB::table('online_booking_holds')->insert([
                 'id' => $id, 'hotel_id' => $hotel->id, 'room_type_id' => $input['roomTypeId'],

@@ -7,6 +7,8 @@ return [
     'public_catalog_enabled' => env('BOOKING_PUBLIC_CATALOG_ENABLED', false),
     'public_catalog_hotel_ids' => env('BOOKING_PUBLIC_CATALOG_HOTEL_IDS', ''),
     // Explicit pilot gate, independent of the public read-only catalog.
+    'multi_room_enabled' => env('BOOKING_MULTI_ROOM_ENABLED', false),
+    'multi_room_hotel_ids' => env('BOOKING_MULTI_ROOM_HOTEL_IDS', ''),
     'public_holds_enabled' => env('BOOKING_PUBLIC_HOLDS_ENABLED', false),
     'public_reservations_enabled' => env('BOOKING_PUBLIC_RESERVATIONS_ENABLED', false),
     // Consent-based analytics is independent of booking/payment activation.
