@@ -27,6 +27,7 @@ final class RoomCalendarController
             'room_type_id' => ['sometimes', 'integer', 'min:1'],
             'search' => ['sometimes', 'string', 'max:32'],
             'group_id' => ['sometimes', 'integer', 'min:1'],
+            'booking_status' => ['sometimes', 'string', 'max:64', 'not_in:cancelled,no_show'],
         ]);
         $from = CarbonImmutable::createFromFormat('!Y-m-d', $input['start']);
         $until = CarbonImmutable::createFromFormat('!Y-m-d', $input['end']);
@@ -63,6 +64,22 @@ final class RoomCalendarController
         if (isset($input['search']) && trim($input['search']) !== '') {
             $rooms->where('rm.number', 'like', '%'.addcslashes(trim($input['search']), '%_\\').'%');
         }
+        // Match rooms before pagination, but keep all occupancy records for those
+        // rooms so the display filter cannot weaken overlap or availability checks.
+        if (isset($input['booking_status'])) {
+            $matching = DB::table('reservation_records')
+                ->where('hotel_id', $hotel->id)
+                ->where('check_in', '<', $input['end'])->where('check_out', '>', $input['start']);
+            if ($input['booking_status'] === 'unknown') {
+                $matching->whereNull('lifecycle_state');
+            } else {
+                $matching->where('lifecycle_state', $input['booking_status']);
+            }
+            $matchingBookings = $matching->get(['id', 'assigned_room_id', 'check_in', 'check_out']);
+            $matchingRoomIds = $this->bookingSegments($hotel, $matchingBookings, $input)
+                ->pluck('assigned_room_id')->unique()->values()->all();
+            $rooms->whereIn('rm.id', $matchingRoomIds);
+        }
         $page = $rooms->orderBy('rm.number')->orderBy('rm.id')
             ->select('rm.id', 'rm.number', 'rm.floor_number', 'rm.room_type_id', 'rt.name as room_type_name')
             ->paginate((int) ($input['per_page'] ?? 30));
@@ -98,29 +115,7 @@ final class RoomCalendarController
                 'grp.id as group_id', 'grp.reference as group_reference', 'grp.name as group_name',
             ]) : collect();
 
-        $transfers = DB::table('reservation_room_transfers')->where('hotel_id', $hotel->id)
-            ->whereIn('reservation_record_id', $bookings->pluck('id')->all())->orderBy('id')->get()->groupBy('reservation_record_id');
-        $visibleRoomIds = array_map('strval', $roomIds);
-        $bookings = $bookings->flatMap(function ($booking) use ($transfers, $visibleRoomIds, $input) {
-            $segments = [];
-            $start = \Carbon\CarbonImmutable::parse($booking->check_in)->toDateString();
-            $end = \Carbon\CarbonImmutable::parse($booking->check_out)->toDateString();
-            foreach ($transfers->get($booking->id, collect()) as $move) {
-                $date = \Carbon\CarbonImmutable::parse($move->effective_date)->toDateString();
-                if ($date > $start) {
-                    $segment = clone $booking;
-                    $segment->assigned_room_id = $move->from_room_id;
-                    $segment->check_in = $start; $segment->check_out = min($date, $end);
-                    $segments[] = $segment;
-                }
-                $start = max($start, $date);
-            }
-            $last = clone $booking;
-            $last->check_in = $start; $last->check_out = $end;
-            $segments[] = $last;
-            return array_values(array_filter($segments, fn ($segment) => in_array((string) $segment->assigned_room_id, $visibleRoomIds, true)
-                && $segment->check_in < $segment->check_out && $segment->check_in < $input['end'] && $segment->check_out > $input['start']));
-        });
+        $bookings = $this->bookingSegments($hotel, $bookings, $input, array_map('strval', $roomIds));
 
         $blocks = count($roomIds) ? DB::table('room_inventory_blocks')
             ->where('hotel_id', $hotel->id)->whereIn('room_id', $roomIds)
@@ -214,5 +209,33 @@ final class RoomCalendarController
                 'isActualPhysicalOccupancyEvidence' => false,
             ],
         ]);
+    }
+
+    private function bookingSegments(Hotel $hotel, \Illuminate\Support\Collection $bookings, array $input, ?array $visibleRoomIds = null): \Illuminate\Support\Collection
+    {
+        $transfers = DB::table('reservation_room_transfers')->where('hotel_id', $hotel->id)
+            ->whereIn('reservation_record_id', $bookings->pluck('id')->all())->orderBy('id')->get()->groupBy('reservation_record_id');
+        return $bookings->flatMap(function ($booking) use ($transfers, $visibleRoomIds, $input) {
+            $segments = [];
+            $start = \Carbon\CarbonImmutable::parse($booking->check_in)->toDateString();
+            $end = \Carbon\CarbonImmutable::parse($booking->check_out)->toDateString();
+            foreach ($transfers->get($booking->id, collect()) as $move) {
+                $date = \Carbon\CarbonImmutable::parse($move->effective_date)->toDateString();
+                if ($date > $start) {
+                    $segment = clone $booking;
+                    $segment->assigned_room_id = $move->from_room_id;
+                    $segment->check_in = $start; $segment->check_out = min($date, $end);
+                    $segments[] = $segment;
+                }
+                $start = max($start, $date);
+            }
+            $last = clone $booking;
+            $last->check_in = $start; $last->check_out = $end;
+            $segments[] = $last;
+            return array_values(array_filter($segments, fn ($segment) => $segment->assigned_room_id !== null
+                && ($visibleRoomIds === null || in_array((string) $segment->assigned_room_id, $visibleRoomIds, true))
+                && $segment->check_in < $segment->check_out && $segment->check_in < $input['end'] && $segment->check_out > $input['start']));
+        });
+
     }
 }
