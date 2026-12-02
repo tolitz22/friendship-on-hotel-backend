@@ -139,4 +139,71 @@ it('holds and confirms all rooms atomically without accepting online money', fun
     $this->postJson($public.'/multi-room/holds',['quoteToken'=>'not-a-payment-token','checkoutSecret'=>$nextSecret])->assertConflict();
     foreach($counts as $table=>$count) expect(DB::table($table)->count())->toBe($count);
 
+    // The new registry uses only synthetic, independently retrieved test evidence.
+    $registry=$admin.'/gateway-attempts';
+    $attemptInput=['requestKey'=>'multi-test-attempt-01','checkIn'=>$later,'checkOut'=>$end,
+        'rooms'=>[$room,$second],'acceptTestOnly'=>true];
+    $this->postJson($registry,$attemptInput)->assertNotFound();
+    config(['online_payments.multi_room_sandbox_enabled'=>true,'online_payments.sandbox_enabled'=>true,
+        'online_payments.hotel_id'=>(string)$hotel->id,'online_payments.secret_key'=>'sk_test_fixture_only',
+        'online_payments.return_url'=>'https://example.test/return','online_payments.methods'=>'card',
+        'paymongo_sandbox.enabled'=>true,'paymongo_sandbox.hotel_id'=>(string)$hotel->id]);
+    $sessionNumber=0;
+    $refs=[];
+    $paidMode=false;
+    $wrongAmount=false;
+    $duplicatePayment=false;
+    \Illuminate\Support\Facades\Http::preventStrayRequests();
+    \Illuminate\Support\Facades\Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$sessionNumber,&$refs,&$paidMode,&$wrongAmount,&$duplicatePayment) {
+        if ($request->method()==='POST' && $request->url()==='https://api.paymongo.com/v2/checkout_sessions') {
+            $attrs=$request->data()['data']['attributes'];
+            expect($attrs['line_items'][0]['amount'])->toBe(308000);
+            $session='cs_multifixture'.(++$sessionNumber);
+            $refs[$session]=$attrs['reference_number'];
+            return \Illuminate\Support\Facades\Http::response(['data'=>['id'=>$session,'attributes'=>[
+                'livemode'=>false,'reference_number'=>$refs[$session],'checkout_url'=>'https://checkout.paymongo.com/'.$session,
+            ]]]);
+        }
+        $session=basename($request->url());
+        $payment=$duplicatePayment?'pay_multifixture1':str_replace('cs_','pay_',$session);
+        return \Illuminate\Support\Facades\Http::response(['data'=>['id'=>$session,'attributes'=>[
+            'livemode'=>false,'reference_number'=>$refs[$session],'status'=>'active',
+            'payments'=>$paidMode?[['id'=>$payment,'attributes'=>['status'=>'paid','livemode'=>false,'currency'=>'PHP',
+                'amount'=>$wrongAmount?307999:308000,'fee'=>7700,'net_amount'=>300300,'paid_at'=>now()->timestamp]]]:[],
+        ]]]);
+    });
+    $first=$this->postJson($registry,$attemptInput)->assertCreated()->assertJsonPath('data.status','active')
+        ->assertJsonPath('data.grossMinor',308000)->assertJsonPath('data.inventoryHeld',false)->json('data.id');
+    $this->postJson($registry,$attemptInput)->assertOk()->assertJsonPath('data.id',$first)->assertJsonPath('data.idempotentReplay',true);
+    expect($sessionNumber)->toBe(1);
+    $this->postJson($registry,[...$attemptInput,'rooms'=>[$room,$room]])->assertConflict();
+    $this->postJson($registry.'/'.$first.'/reconcile')->assertOk()->assertJsonPath('data.providerVerified',false);
+    $paidMode=true;$wrongAmount=true;
+    $this->postJson($registry.'/'.$first.'/reconcile')->assertConflict();
+    expect(DB::table('multi_room_gateway_receipts')->count())->toBe(0);
+    $wrongAmount=false;
+    $this->postJson($registry.'/'.$first.'/reconcile')->assertOk()->assertJsonPath('data.status','test_verified')
+        ->assertJsonPath('data.providerVerified',true)->assertJsonPath('data.allocationCount',2)
+        ->assertJsonPath('data.netMinor',300300)->assertJsonPath('data.journalPosted',false);
+    $this->postJson($registry.'/'.$first.'/reconcile')->assertOk()->assertJsonPath('data.idempotentReplay',true);
+    expect(DB::table('multi_room_gateway_receipts')->count())->toBe(1);
+    expect((int)DB::table('multi_room_gateway_allocations')->sum('advance_minor'))->toBe(308000);
+    $secondAttempt=$this->postJson($registry,[...$attemptInput,'requestKey'=>'multi-test-attempt-02'])->assertCreated()->json('data.id');
+    $duplicatePayment=true;
+    $this->postJson($registry.'/'.$secondAttempt.'/reconcile')->assertConflict();
+    expect(DB::table('multi_room_gateway_receipts')->count())->toBe(1);
+    $duplicatePayment=false;
+    DB::table('multi_room_gateway_attempts')->where('id',$secondAttempt)->update(['expires_at'=>now()->subMinute()]);
+    $this->postJson($registry.'/'.$secondAttempt.'/reconcile')->assertOk()->assertJsonPath('data.status','late_test_payment')
+        ->assertJsonPath('data.bookingCreated',false);
+    $this->getJson($registry)->assertOk()->assertJsonCount(2,'data.attempts');
+    $this->getJson('/api/v1/hotels/'.$other->id.'/website-multi-room/gateway-attempts')->assertNotFound();
+    foreach($counts as $table=>$count) expect(DB::table($table)->count())->toBe($count);
+    DB::table('multi_room_gateway_allocations')->where('attempt_id',$first)->where('position',1)->update(['advance_minor'=>1]);
+    $this->postJson($registry.'/'.$first.'/reconcile')->assertConflict();
+    DB::table('multi_room_gateway_allocations')->where('attempt_id',$first)->where('position',1)->update(['advance_minor'=>140000]);
+    config(['online_payments.secret_key'=>'sk_live_fixture_only']);
+    $this->postJson($registry,[...$attemptInput,'requestKey'=>'multi-test-attempt-03'])->assertNotFound();
+
+
 });
