@@ -64,7 +64,7 @@ final class GuestConfirmationEmailService {
         $snapshot=['email'=>$email,'hotelName'=>$profile?->public_name?:$hotel->name,'address'=>$profile?->address??'',
             'contactEmail'=>$profile?->contact_email??'','contactPhone'=>$profile?->contact_phone??'',
             'checkInTime'=>$profile?->check_in_time??'14:00','checkOutTime'=>$profile?->check_out_time??'12:00',
-            'reference'=>$booking->reference,'roomType'=>$quote['roomName'],'roomTypeId'=>(string)$hold->room_type_id,
+            'reference'=>$booking->reference,'guestId'=>(string)$booking->guest_id,'roomType'=>$quote['roomName'],'roomTypeId'=>(string)$hold->room_type_id,
             'checkIn'=>$hold->check_in,'checkOut'=>$hold->check_out,'adults'=>$quote['adults'],'children'=>$quote['children'],
             'currency'=>$quote['currency'],'roomTotalMinor'=>$quote['roomTotalMinor'],'advanceMinor'=>$quote['advanceMinor'],
             'remainingRoomMinor'=>$quote['remainingRoomMinor'],'securityDepositMinor'=>$quote['securityDepositMinor'],
@@ -118,7 +118,8 @@ final class GuestConfirmationEmailService {
                     }
                 }else{
                 $b=DB::table('reservation_records')->where('hotel_id',$hotel->id)->where('id',$row->reservation_record_id)->first();
-                if($b===null||$b->lifecycle_state!=='confirmed'||$b->reference!==$p['reference']||$b->check_in!==$p['checkIn']
+                $recipient=$b===null?null:DB::table('guests')->where('hotel_id',$hotel->id)->where('id',$b->guest_id)->value('email');
+                if($b===null||$recipient!==$p['email']||(isset($p['guestId'])&&(string)$b->guest_id!==$p['guestId'])||$b->lifecycle_state!=='confirmed'||$b->reference!==$p['reference']||$b->check_in!==$p['checkIn']
                     ||$b->check_out!==$p['checkOut']||(string)$b->room_type_id!==$p['roomTypeId']){
                     $this->terminal($row->id,'suppressed','booking_changed',$table);return null;
                 }

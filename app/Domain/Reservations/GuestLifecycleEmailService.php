@@ -67,6 +67,12 @@ final class GuestLifecycleEmailService {
      ->orderBy($time)->orderBy('e.id')->limit(50)->get(['e.id','e.hotel_id',$booking.' as booking_id',...$fields]);
    foreach($events as $e)DB::transaction(function()use($e,$kind){
     $h=PlatformHotelAccess::lock((int)$e->hotel_id);if(!$this->enabled($h))return;
+    [$eventQuery,$bookingColumn,$timestamp,$columns]=$this->eventQuery($kind);
+    $enabledAt=DB::table('online_booking_notification_settings')->where('hotel_id',$h->id)->value('lifecycle_enabled_at');
+    $current=$eventQuery->where('e.hotel_id',$h->id)->where('e.id',$e->id)->where($bookingColumn,$e->booking_id)
+        ->where($timestamp,'>=',$enabledAt)->where($timestamp,'>=',now()->subDay())->first(['e.id',...$columns]);
+    if($current===null)return;
+    foreach($columns as $column){$field=substr($column,strpos($column,'.')+1);$e->{$field}=$current->{$field};}
     $b=$this->booking($h,(int)$e->booking_id);
     if($b===null||!is_string($b->email)||!$this->valid($b->email)||!hash_equals($b->recipient_hash,$this->hash($b->email))){
      $r=DB::table('online_booking_requests')->where('hotel_id',$h->id)->where('reservation_record_id',$e->booking_id)->first();
@@ -84,7 +90,7 @@ final class GuestLifecycleEmailService {
   }
  }
  public function stillCurrent(Hotel $h,object $row,array $p):bool {
-  if(($p['kind']??null)!==$row->kind||!$this->valid($p['email']??''))return false;
+  if(($p['kind']??null)!==$row->kind||!is_string($p['email']??null)||!$this->valid($p['email']))return false;
   if($row->kind==='rejected')return DB::table('online_booking_requests')->where('hotel_id',$h->id)->where('hold_id',$row->hold_id)->where('status','rejected')->whereNull('reservation_record_id')->exists();
   $b=$this->booking($h,(int)$row->reservation_record_id);
   if($b===null||$b->hold_id!==$row->hold_id||$b->reference!==$p['reference']||$b->email!==$p['email']||!hash_equals($b->recipient_hash,$this->hash($p['email'])))return false;
