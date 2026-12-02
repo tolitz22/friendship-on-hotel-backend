@@ -122,8 +122,8 @@ final class PublicBookingCatalogService
         $rooms = $this->eligible($this->listings($hotel), $input)->orderBy('p.display_order')->orderBy('r.id')->limit(100)->get();
         return ['checkIn' => $stay->arrival, 'checkOut' => $stay->departure, 'adults' => (int) $input['adults'], 'children' => (int) $input['children'],
             'rooms' => $rooms->map(function ($room) use ($hotel, $stay): array {
-                $inventory = app(RoomInventoryService::class)->availability($hotel, (int) $room->id, $stay);
-                return ['roomTypeId' => (string) $room->id, 'name' => $room->name, 'available' => $inventory['canBook']];
+                $available = app(WebsiteInventoryService::class)->canBook($hotel, (int) $room->id, $stay);
+                return ['roomTypeId' => (string) $room->id, 'name' => $room->name, 'available' => $available];
             })->all(), 'advisoryOnly' => true, 'bookingEnabled' => false];
     }
 
@@ -137,7 +137,7 @@ final class PublicBookingCatalogService
             DB::table('room_types')->where('hotel_id', $hotel->id)->where('id', $input['roomTypeId'])->lockForUpdate()->firstOrFail();
             $room = $this->eligible($this->listings($hotel), $input)->where('r.id', $input['roomTypeId'])->first();
             abort_unless($room !== null, 404, 'Room is not available for online quotation.');
-            abort_unless(app(RoomInventoryService::class)->availability($hotel, (int) $room->id, $stay)['canBook'], 409, 'Room is no longer available for the selected dates.');
+            abort_unless(app(WebsiteInventoryService::class)->canBook($hotel, (int) $room->id, $stay, $reservedHold), 409, 'Room is no longer available for online booking for the selected dates.');
             $raw = app(BookingDynamicQuoteService::class)->quote($hotel, (int) $room->id, (int) $room->rate_plan_id, $stay, null, null, $input['websitePromoCode'] ?? null, $reservedHold);
             $terms = $raw['policyTerms'];
             abort_unless($terms !== null, 422, 'Configure a rate-plan booking policy before quoting this room.');
