@@ -98,8 +98,12 @@ final class OnlineBookingPaymentService
             $url = $response['attributes']['checkout_url'] ?? null;
             if (!is_string($session) || !preg_match('/^cs_[A-Za-z0-9]+$/D', $session)) throw new \RuntimeException('Invalid session ID.');
             // Preserve a valid provider identity even if the hosted URL is malformed.
-            DB::table('online_booking_payments')->where('hold_id', $id)->where('status', 'creating')
-                ->update(['provider_session_id' => $session, 'updated_at' => now()]);
+            DB::transaction(function () use ($hotel,$id,$session): void {
+                PlatformHotelAccess::lock((int)$hotel->id);
+                $current=DB::table('online_booking_payments')->where('hold_id',$id)->where('status','creating')->lockForUpdate()->first();
+                abort_unless($current!==null && GatewayProviderIdentity::claim('session',$session,'single_test',$id,(int)$hotel->id),409,'Provider session already claimed.');
+                DB::table('online_booking_payments')->where('hold_id',$id)->update(['provider_session_id'=>$session,'updated_at'=>now()]);
+            },3);
             if (!is_string($url) || parse_url($url, PHP_URL_SCHEME) !== 'https' || parse_url($url, PHP_URL_HOST) !== 'checkout.paymongo.com'
                 || parse_url($url, PHP_URL_USER) !== null || parse_url($url, PHP_URL_PASS) !== null
                 || ($response['attributes']['livemode'] ?? false) !== false) throw new \RuntimeException('Unexpected checkout response.');
@@ -195,7 +199,9 @@ final class OnlineBookingPaymentService
             }
             if (isset($values['provider_payment_id']) && (DB::table('online_booking_payments')->where('provider_payment_id', $values['provider_payment_id'])->where('hold_id', '!=', $id)->exists()
                 || DB::table('multi_room_gateway_receipts')->where('provider_payment_id',$values['provider_payment_id'])->exists()
-                || DB::table('multi_room_gateway_attempts')->where('provider_session_id',$current->provider_session_id)->exists())) {
+                || DB::table('multi_room_gateway_attempts')->where('provider_session_id',$current->provider_session_id)->exists()
+                || !GatewayProviderIdentity::claim('session',$current->provider_session_id,'single_test',$id,$hotelId)
+                || !GatewayProviderIdentity::claim('payment',$values['provider_payment_id'],'single_test',$id,$hotelId))) {
                 $values = ['status' => 'mismatch', 'exception_code' => 'duplicate_provider_payment'];
             }
             if (in_array($values['status'], ['test_paid', 'late_test_payment', 'expired', 'mismatch'], true)) $values['checkout_url_encrypted'] = null;

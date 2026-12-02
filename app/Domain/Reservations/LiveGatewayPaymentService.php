@@ -91,8 +91,12 @@ final class LiveGatewayPaymentService
                 $providerId = $data['id'] ?? null;
                 $attrs = $data['attributes'] ?? [];
                 if (!is_string($providerId) || !preg_match('/^cs_[A-Za-z0-9]+$/D', $providerId)) throw new \RuntimeException('Invalid provider session.');
-                DB::table('online_booking_live_sessions')->where('hold_id', $id)->where('status', 'creating')
-                    ->update(['provider_session_id' => $providerId, 'updated_at' => now()]);
+                DB::transaction(function () use ($hotel,$id,$providerId): void {
+                    PlatformHotelAccess::lock((int)$hotel->id);
+                    $current=DB::table('online_booking_live_sessions')->where('hold_id',$id)->where('status','creating')->lockForUpdate()->first();
+                    abort_unless($current!==null && GatewayProviderIdentity::claim('session',$providerId,'single_live',$id,(int)$hotel->id),409,'Provider session already claimed.');
+                    DB::table('online_booking_live_sessions')->where('hold_id',$id)->update(['provider_session_id'=>$providerId,'updated_at'=>now()]);
+                },3);
                 $url = $attrs['checkout_url'] ?? null;
                 if (($attrs['livemode'] ?? null) !== true || ($attrs['reference_number'] ?? null) !== $session->reference
                     || !is_string($url) || parse_url($url, PHP_URL_SCHEME) !== 'https' || parse_url($url, PHP_URL_HOST) !== 'checkout.paymongo.com'
@@ -190,7 +194,8 @@ final class LiveGatewayPaymentService
                     || DB::table('multi_room_gateway_attempts')->where('provider_session_id',$session)->exists()
                     || DB::table('online_booking_payments')->where('hold_id', $id)->orWhere('provider_payment_id', $evidence['provider_payment_id'])
                         ->orWhere('provider_session_id', $session)->exists();
-                if ($duplicate) {
+                if ($duplicate || !GatewayProviderIdentity::claim('session',$session,'single_live',$id,(int)$hotel->id)
+                    || !GatewayProviderIdentity::claim('payment',$evidence['provider_payment_id'],'single_live',$id,(int)$hotel->id)) {
                     $outcome = ['status' => 'mismatch', 'exception_code' => 'duplicate_or_sandbox_evidence'];
                 } else {
                     $late = !$this->active($hold) || $evidence['provider_paid_at']->lessThan(CarbonImmutable::parse($hold->created_at, config('app.timezone','UTC')))

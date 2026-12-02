@@ -134,7 +134,8 @@ final class MultiRoomGatewayRegistry
                 PlatformHotelAccess::lock((int)$hotel->id);
                 $current=$this->row($hotel,$row->id,true);
                 if ($current->status!=='creating') return;
-                abort_if($this->foreignSession($id)||DB::table('multi_room_gateway_attempts')->where('provider_session_id',$id)->exists(),409);
+                abort_if($this->foreignSession($id)||DB::table('multi_room_gateway_attempts')->where('provider_session_id',$id)->exists()
+                    || !GatewayProviderIdentity::claim('session',$id,'multi_test',$row->id,(int)$hotel->id),409);
                 DB::table('multi_room_gateway_attempts')->where('id',$row->id)->update([
                     'provider_session_id'=>$id,'checkout_url_encrypted'=>$safeUrl?Crypt::encryptString($url):null,
                     'status'=>$safeUrl?'active':'creation_unknown','exception_code'=>$safeUrl?null:'checkout_url_requires_review','updated_at'=>now(),
@@ -192,6 +193,7 @@ final class MultiRoomGatewayRegistry
                 &&($row->provider_session_id===null||$row->provider_session_id===$session),409,'Attempt changed during verification.');
             $snapshot=$this->snapshot($row);
             abort_if($this->foreignSession($session)||DB::table('multi_room_gateway_attempts')->where('provider_session_id',$session)->where('id','!=',$id)->exists(),409,'Provider session already belongs to another checkout.');
+            abort_unless(GatewayProviderIdentity::claim('session',$session,'multi_test',$id,(int)$hotel->id),409,'Provider session already claimed.');
             $existing=DB::table('multi_room_gateway_receipts')->where('attempt_id',$id)->first();
             if ($existing!==null) {
                 abort_unless($evidence!==null&&hash_equals($existing->evidence_sha256,$this->evidenceDigest($row,$evidence)),409,'Previously verified evidence changed; review required.');
@@ -212,6 +214,7 @@ final class MultiRoomGatewayRegistry
                 return [...$this->present($this->row($hotel,$id)),'idempotentReplay'=>false];
             }
             abort_if($this->foreignPayment($evidence['paymentId'])||DB::table('multi_room_gateway_receipts')->where('provider_payment_id',$evidence['paymentId'])->exists(),409,'Provider payment already belongs to another checkout.');
+            abort_unless(GatewayProviderIdentity::claim('payment',$evidence['paymentId'],'multi_test',$id,(int)$hotel->id),409,'Provider payment already claimed.');
             $expiry=CarbonImmutable::parse($row->expires_at,config('app.timezone','UTC'));
             $late=$expiry->isPast()||$evidence['paidAt']>=$expiry->timestamp;
             $status=$late?'late_test_payment':'test_verified';
