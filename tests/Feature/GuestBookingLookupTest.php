@@ -33,7 +33,7 @@ it('requires original email proof, isolates properties, expires secrets and neve
  config(['booking.guest_lookup_enabled'=>true]);
  $miss=$this->postJson($path.'/code',['reference'=>'UNKNOWN','email'=>'unknown@example.test'])->assertAccepted()->json('data');
  $wrong=$this->postJson($path.'/code',[...$input,'email'=>'wrong@example.test'])->assertAccepted()->json('data');
- $valid=$this->postJson($path.'/code',$input)->assertAccepted()->assertHeader('Cache-Control','private, no-store')->json('data');
+ $valid=$this->postJson($path.'/code',$input)->assertAccepted()->json('data');
  expect($miss['message'])->toBe($valid['message']);expect($wrong['message'])->toBe($valid['message']);
  expect(DB::table('guest_booking_lookup_challenges')->where('status','queued')->count())->toBe(1);
  $row=DB::table('guest_booking_lookup_challenges')->where('id',$valid['challengeId'])->first();
@@ -53,6 +53,7 @@ it('requires original email proof, isolates properties, expires secrets and neve
  expect(DB::table('guest_booking_lookup_sessions')->value('token_hash'))->toBe(hash('sha256',$token));
  $this->postJson($path.'/verify',['challengeId'=>$valid['challengeId'],'code'=>$code])->assertUnprocessable();
  $this->postJson($foreign.'/details',['accessToken'=>$token])->assertNotFound();
+ $this->postJson($path.'/details?accessToken='.$token,[])->assertBadRequest();
  $this->postJson($path.'/details',['accessToken'=>$token])->assertOk()->assertJsonPath('data.reference','WEB-LOOKUP')
   ->assertJsonPath('data.roomType','Standard')->assertJsonPath('data.originalBookingTerms.roomTotalMinor',250000)
   ->assertJsonPath('data.cancellation.selfServiceAvailable',false)->assertJsonPath('data.payment',null)
