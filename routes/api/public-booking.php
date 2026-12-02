@@ -10,6 +10,12 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('hotels/{slug}')->where(['slug' => '[a-z0-9]+(?:-[a-z0-9]+)*'])->middleware('throttle:30,1,public-booking')->group(function (): void {
     Route::get('/', [PublicBookingCatalogController::class, 'profile']);
+    Route::prefix('analytics')->group(function (): void {
+        Route::post('/session', [\App\Http\Controllers\Api\OnlineBookingAnalyticsController::class, 'start'])->middleware('throttle:10,1,analytics-session');
+        Route::post('/event', [\App\Http\Controllers\Api\OnlineBookingAnalyticsController::class, 'event'])->middleware('throttle:20,1,analytics-event');
+        Route::post('/checkout', [\App\Http\Controllers\Api\OnlineBookingAnalyticsController::class, 'link'])->middleware('throttle:10,1,analytics-checkout');
+        Route::post('/forget', [\App\Http\Controllers\Api\OnlineBookingAnalyticsController::class, 'forget'])->middleware('throttle:5,1,analytics-forget');
+    });
     Route::get('/logo', [PublicBookingCatalogController::class, 'logo']);
     Route::get('/room-types', [PublicBookingCatalogController::class, 'rooms']);
     Route::get('/room-types/{type}/photos/{photo}', [PublicBookingCatalogController::class, 'photo'])->whereNumber('type')->where('photo', 'legacy|[0-9]+');

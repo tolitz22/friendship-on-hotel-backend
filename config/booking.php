@@ -9,6 +9,9 @@ return [
     // Explicit pilot gate, independent of the public read-only catalog.
     'public_holds_enabled' => env('BOOKING_PUBLIC_HOLDS_ENABLED', false),
     'public_reservations_enabled' => env('BOOKING_PUBLIC_RESERVATIONS_ENABLED', false),
+    // Consent-based analytics is independent of booking/payment activation.
+    'public_analytics_enabled' => env('BOOKING_PUBLIC_ANALYTICS_ENABLED', false),
+    'public_analytics_hotel_ids' => env('BOOKING_PUBLIC_ANALYTICS_HOTEL_IDS', ''),
     // Explicit hotelId:userId mapping for automatic confirmations. Never select an arbitrary staff account.
     // Confirmation delivery is independent of booking/payment activation.
     'guest_email_delivery_enabled' => env('BOOKING_GUEST_EMAIL_DELIVERY_ENABLED', false),

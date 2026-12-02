@@ -58,3 +58,8 @@ Artisan::command('pms:guest-booking-lookup-codes',function():void {
     $this->info('Guest lookup mail attempts: '.app(\App\Domain\Reservations\GuestBookingLookupService::class)->sweep());
 })->purpose('Deliver short-lived guest verification codes and prune expired challenges');
 \Illuminate\Support\Facades\Schedule::command('pms:guest-booking-lookup-codes')->everyMinute()->withoutOverlapping(5);
+
+Artisan::command('pms:online-analytics-prune', function (): void {
+    $this->info('Pruned analytics sessions: '.app(\App\Domain\Reservations\OnlineBookingAnalyticsService::class)->prune());
+})->purpose('Remove expired website analytics sessions and attribution links');
+\Illuminate\Support\Facades\Schedule::command('pms:online-analytics-prune')->dailyAt('03:40')->withoutOverlapping(10);
