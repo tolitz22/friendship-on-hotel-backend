@@ -105,6 +105,16 @@ final class GuestBookingLookupService {
   return DB::table('guest_booking_lookup_sessions')->where('hotel_id',$h->id)->where('token_hash',hash('sha256',$token))
     ->where('expires_at','>',now())->first();
  }
+ public function withBooking(string $slug,string $token,callable $action):array {
+  $h=$this->hotel($slug);
+  return DB::transaction(function()use($h,$token,$action){
+   $h=PlatformHotelAccess::lock((int)$h->id);abort_unless($this->enabled($h),404);
+   $s=$this->session($h,$token);abort_unless($s!==null,404);
+   $b=$this->bookings($h)->where('b.id',$s->reservation_record_id)->first();
+   abort_unless($this->recipientMatches($h,$b,$s->recipient_hash),404);
+   return $action($h,$b);
+  },3);
+ }
  public function details(string $slug,string $token):array {
   $h=$this->hotel($slug);
   return DB::transaction(function()use($h,$token){
@@ -130,7 +140,7 @@ final class GuestBookingLookupService {
     'payment'=>$payment,'originalBookingTerms'=>['currency'=>$quote['currency']??null,'roomTotalMinor'=>$quote['roomTotalMinor']??null,
       'advanceMinor'=>$quote['advanceMinor']??null,'securityDepositMinor'=>$quote['securityDepositMinor']??null,
       'freeCancelDays'=>$policy['freeCancelDays']??null,'lateCancelKind'=>$policy['lateCancelKind']??null,'lateCancelValue'=>$policy['lateCancelValue']??null],
-    'cancellation'=>['selfServiceAvailable'=>false,'contactHotel'=>true]];
+    'cancellation'=>app(GuestCancellationService::class)->preview($h,$b)];
   },3);
  }
  public function logout(string $slug,string $token):void {

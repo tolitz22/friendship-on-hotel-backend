@@ -21,5 +21,13 @@ final class GuestBookingLookupController {
  }
  private function token(Request $r):string{$this->requireJsonBody($r);return $r->validate(['accessToken'=>['required','string','regex:/^[a-f0-9]{64}$/D']])['accessToken'];}
  public function details(Request $r,string $slug,GuestBookingLookupService $s):JsonResponse{return $this->response($s->details($slug,$this->token($r)));}
+ public function cancellationPreview(Request $r,string $slug,GuestBookingLookupService $s):JsonResponse {
+  return $this->response($s->withBooking($slug,$this->token($r),fn($hotel,$booking)=>app(\App\Domain\Reservations\GuestCancellationService::class)->preview($hotel,$booking)));
+ }
+ public function cancel(Request $r,string $slug,GuestBookingLookupService $s):JsonResponse {
+  $token=$this->token($r);
+  $d=$r->validate(['previewVersion'=>['required','string','regex:/^[a-f0-9]{64}$/D'],'acceptCancellation'=>['required','accepted']]);
+  return $this->response($s->withBooking($slug,$token,fn($hotel,$booking)=>app(\App\Domain\Reservations\GuestCancellationService::class)->submit($hotel,$booking,$d['previewVersion'])));
+ }
  public function logout(Request $r,string $slug,GuestBookingLookupService $s):JsonResponse{$s->logout($slug,$this->token($r));return $this->response(['loggedOut'=>true]);}
 }

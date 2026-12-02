@@ -13,6 +13,7 @@ return [
     // Confirmation delivery is independent of booking/payment activation.
     'guest_email_delivery_enabled' => env('BOOKING_GUEST_EMAIL_DELIVERY_ENABLED', false),
     'guest_email_hotel_ids' => env('BOOKING_GUEST_EMAIL_HOTEL_IDS', ''),
+    'guest_cancellation_enabled' => env('BOOKING_GUEST_CANCELLATION_ENABLED', false),
     'guest_lookup_enabled' => env('BOOKING_GUEST_LOOKUP_ENABLED', false),
     'guest_lookup_hotel_ids' => env('BOOKING_GUEST_LOOKUP_HOTEL_IDS', ''),
     'public_actor_map' => env('BOOKING_PUBLIC_ACTOR_MAP', ''),
