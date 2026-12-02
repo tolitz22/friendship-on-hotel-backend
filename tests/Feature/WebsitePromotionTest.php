@@ -61,10 +61,19 @@ it('applies a website-only discount before tax and reserves capacity through con
     $token = $this->postJson($public.'/quotes', [...$input, 'websitePromoCode' => 'save10'])->assertOk()
         ->assertJsonPath('data.websitePromotion.discountMinor', 25000)->assertJsonPath('data.roomTotalMinor', 252000)
         ->assertJsonPath('data.securityDepositMinor', 50000)->json('data.quoteToken');
+    $calendarInput = ['from' => $arrival, 'to' => $arrival, 'roomTypeId' => $type->id,
+        'nights' => 1, 'adults' => 2, 'children' => 0, 'websitePromoCode' => 'SAVE10'];
+    $calendarUrl = $public.'/availability-calendar?'.http_build_query($calendarInput);
+    $this->getJson($calendarUrl)->assertOk()->assertJsonPath('data.days.0.regularStayTotalMinor', 280000)
+        ->assertJsonPath('data.days.0.promotionalStayTotalMinor', 252000)->assertJsonPath('data.days.0.promotionApplied', true);
+    $this->getJson($public.'/availability-calendar?'.http_build_query([...$calendarInput, 'websitePromoCode' => 'BADCODE']))
+        ->assertOk()->assertJsonPath('data.days.0.stayTotalMinor', 280000)->assertJsonPath('data.days.0.promotionApplied', false);
     $competing = $this->postJson($public.'/quotes', [...$input, 'websitePromoCode' => 'SAVE10'])->assertOk()->json('data.quoteToken');
     $secret = bin2hex(random_bytes(32));
     $hold = $this->postJson($public.'/booking-holds', ['quoteToken' => $token, 'checkoutSecret' => $secret])->assertCreated()->json('data.id');
     $this->postJson($public.'/booking-holds', ['quoteToken' => $token, 'checkoutSecret' => $secret])->assertOk();
+    $this->getJson($calendarUrl)->assertOk()->assertJsonPath('data.days.0.stayTotalMinor', 280000)
+        ->assertJsonPath('data.days.0.promotionApplied', false);
     $this->postJson($public.'/booking-holds', ['quoteToken' => $competing, 'checkoutSecret' => bin2hex(random_bytes(32))])->assertUnprocessable();
     $this->postJson($public.'/booking-holds/'.$hold.'/release', ['checkoutSecret' => $secret])->assertOk();
     $secret = bin2hex(random_bytes(32));
