@@ -80,7 +80,7 @@ final class GuestCancellationService {
   $action=$available?($auto?'cancel_now':'request_review'):'contact_hotel';
   $data=['selfServiceAvailable'=>$available,'contactHotel'=>!$available,'action'=>$action,
    'freeCancellationThrough'=>$terms['cutoff'],'withinFreeWindow'=>$terms['free'],'estimatedFeeMinor'=>$terms['fee'],
-   'currency'=>$terms['currency'],'feeFinal'=>false,'refundAutomatic'=>false,
+   'currency'=>$terms['currency'],'feeEstimateBasis'=>$terms['valid']?'original_gross_room_quote':null,'feeFinal'=>false,'refundAutomatic'=>false,
    'requestStatus'=>$existing?->status,'bookingStatus'=>$b->lifecycle_state];
   $data['previewVersion']=hash_hmac('sha256',json_encode([$h->id,$b->id,$b->check_in,$b->check_out,$terms['today'],$policy['revision'],$data],JSON_THROW_ON_ERROR),(string)config('app.key'));
   return $data;

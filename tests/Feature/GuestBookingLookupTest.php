@@ -18,7 +18,7 @@ it('requires original email proof, isolates properties, expires secrets and neve
  $start=now()->addDays(3)->toDateString();$end=now()->addDays(4)->toDateString();$hold=(string)Str::uuid();
  DB::table('online_booking_holds')->insert(['id'=>$hold,'hotel_id'=>$h->id,'room_type_id'=>$type->id,'check_in'=>$start,'check_out'=>$end,
  'status'=>'converted','expires_at'=>now()->addMinutes(15),'checkout_secret_hash'=>hash('sha256',$hold),'quote_token_hash'=>hash('sha256','quote'.$hold),
- 'quote_snapshot'=>json_encode(['quote'=>['currency'=>'PHP','roomTotalMinor'=>250000,'advanceMinor'=>0,'securityDepositMinor'=>50000,'ratePolicy'=>['freeCancelDays'=>1,'lateCancelKind'=>'none','lateCancelValue'=>0]]]),'created_at'=>now(),'updated_at'=>now()]);
+ 'quote_snapshot'=>json_encode(['quote'=>['currency'=>'PHP','roomTotalMinor'=>250000,'advanceMinor'=>0,'securityDepositMinor'=>50000,'paymentChoice'=>'hotel','checkIn'=>$start,'checkOut'=>$end,'nights'=>[['totalMinor'=>250000]],'ratePolicy'=>['freeCancelDays'=>1,'lateCancelKind'=>'none','lateCancelValue'=>0]]]),'created_at'=>now(),'updated_at'=>now()]);
  $b=DB::table('reservation_records')->insertGetId(['hotel_id'=>$h->id,'room_type_id'=>$type->id,'guest_id'=>$g->id,'reference'=>'WEB-LOOKUP',
  'booking_source'=>'website','lifecycle_state'=>'confirmed','check_in'=>$start,'check_out'=>$end,'created_at'=>now(),'updated_at'=>now()]);
  DB::table('online_booking_requests')->insert(['hold_id'=>$hold,'hotel_id'=>$h->id,'status'=>'confirmed','reservation_record_id'=>$b,
@@ -58,6 +58,37 @@ it('requires original email proof, isolates properties, expires secrets and neve
   ->assertJsonPath('data.roomType','Standard')->assertJsonPath('data.originalBookingTerms.roomTotalMinor',250000)
   ->assertJsonPath('data.cancellation.selfServiceAvailable',false)->assertJsonPath('data.payment',null)
   ->assertJsonMissingPath('data.guest')->assertJsonMissingPath('data.bookingId');
+ // A guest request is never a paid cancellation or an inventory release.
+ $admin=\App\Models\User::create(['name'=>'Cancellation QA admin','email'=>Str::uuid().'@example.test','password'=>'test-password']);
+ $h->memberships()->create(['user_id'=>$admin->id,'role'=>'admin','is_active'=>true]);
+ DB::table('online_booking_policy_versions')->insert(['hotel_id'=>$h->id,'revision'=>1,'settings'=>json_encode(['cancellationMode'=>'request']),
+  'created_by'=>$admin->id,'created_at'=>now(),'updated_at'=>now()]);
+ $this->postJson($path.'/cancellation-preview',['accessToken'=>$token])->assertOk()->assertJsonPath('data.selfServiceAvailable',false);
+ config(['booking.guest_cancellation_enabled'=>true]);
+ $preview=$this->postJson($path.'/cancellation-preview',['accessToken'=>$token])->assertOk()->assertJsonPath('data.action','request_review')
+  ->assertJsonPath('data.estimatedFeeMinor',0)->json('data');
+ $body=['accessToken'=>$token,'previewVersion'=>$preview['previewVersion'],'acceptCancellation'=>true];
+ $this->postJson($foreign.'/cancellation',$body)->assertNotFound();
+ $this->postJson($path.'/cancellation',[...$body,'acceptCancellation'=>false])->assertUnprocessable();
+ $this->postJson($path.'/cancellation',[...$body,'previewVersion'=>str_repeat('a',64)])->assertConflict();
+ // Changing the policy after the preview invalidates the old guest consent.
+ DB::table('online_booking_policy_versions')->insert(['hotel_id'=>$h->id,'revision'=>2,'settings'=>json_encode(['cancellationMode'=>'within_free_window']),
+  'created_by'=>$admin->id,'created_at'=>now(),'updated_at'=>now()]);
+ $this->postJson($path.'/cancellation',$body)->assertConflict();
+ $preview=$this->postJson($path.'/cancellation-preview',['accessToken'=>$token])->assertOk()->assertJsonPath('data.action','request_review')->json('data');
+ $body['previewVersion']=$preview['previewVersion'];
+ $this->postJson($path.'/cancellation',$body)->assertOk()->assertJsonPath('data.status','pending')->assertJsonPath('data.bookingStatus','confirmed');
+ $this->postJson($path.'/cancellation',$body)->assertOk()->assertJsonPath('data.status','pending');
+ expect(DB::table('guest_cancellation_requests')->count())->toBe(1);
+ expect(DB::table('reservation_records')->where('id',$b)->value('lifecycle_state'))->toBe('confirmed');
+ expect(DB::table('online_booking_holds')->where('id',$hold)->value('status'))->toBe('converted');
+ $this->postJson($path.'/details',['accessToken'=>$token])->assertOk()->assertJsonPath('data.cancellation.requestStatus','pending');
+ $staff=app(\App\Domain\Reservations\GuestCancellationService::class);
+ $id=$staff->index($h)['requests'][0]['id'];expect($staff->index($other)['requests'])->toBe([]);
+ expect(fn()=>$staff->resolve($h,$id,$admin->id,'completed','Synthetic booking still confirmed'))->toThrow(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+ expect($staff->resolve($h,$id,$admin->id,'declined','Synthetic decline after staff review')['status'])->toBe('declined');
+ $this->postJson($path.'/cancellation',$body)->assertOk()->assertJsonPath('data.status','declined');
+ expect(DB::table('financial_posting_journals')->count())->toBe(0);
  $g->update(['email'=>'changed@example.test']);
  $this->postJson($path.'/details',['accessToken'=>$token])->assertNotFound();
  $g->update(['email'=>'original@example.test']);
