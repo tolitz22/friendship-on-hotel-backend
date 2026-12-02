@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Route;
 Route::post('/inventory-blocks', [RoomInventoryController::class, 'block']);
 Route::post('/inventory-blocks/{block}/release', [RoomInventoryController::class, 'release'])->whereNumber('block');
 Route::post('/rate-plans', [ReservationFinanceController::class, 'createRate']);
+Route::patch('/rate-plans/{plan}/base-rate', [ReservationFinanceController::class, 'updateBaseRate'])->whereNumber('plan')->middleware('throttle:20,1');
 Route::get('/rate-plans/{plan}/booking-policies', [\App\Http\Controllers\Api\RateBookingPolicyController::class, 'index'])->whereNumber('plan');
 Route::post('/rate-plans/{plan}/booking-policies', [\App\Http\Controllers\Api\RateBookingPolicyController::class, 'store'])->whereNumber('plan')->middleware('throttle:10,1');
 Route::get('/rate-plans/{plan}/booking-policy-preview', [\App\Http\Controllers\Api\RateBookingPolicyController::class, 'preview'])->whereNumber('plan');

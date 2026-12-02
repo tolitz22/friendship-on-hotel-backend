@@ -162,3 +162,47 @@ it('keeps pre-Phase-24 unpriced idempotency hashes compatible', function (): voi
         ->assertJsonPath('data.id', $id)->assertJsonPath('data.idempotentReplay', true);
     expect(DB::table('reservation_records')->count())->toBe(1);
 });
+
+
+it('edits only the selected active base rate, preserves prior folios, and records an audit', function (): void {
+    [$hotel, $type, $guest] = phase24Hotel();
+    phase24Staff($hotel);
+    $rate = phase24Rate($this, $hotel, $type);
+    $base = '/api/v1/hotels/'.$hotel->id;
+    $path = $base.'/rate-plans/'.$rate.'/base-rate';
+    $id = $this->postJson($base.'/bookings', [
+        'idempotencyKey' => 'phase24-base-rate-change',
+        'guestId' => $guest->id, 'roomTypeId' => $type->id,
+        'ratePlanId' => $rate, 'checkIn' => '2026-12-10', 'checkOut' => '2026-12-12',
+    ])->assertCreated()->json('data.id');
+
+    $otherRate = $this->postJson($base.'/rate-plans', [
+        'roomTypeId' => $type->id, 'name' => 'Other rate', 'nightlyMinor' => 180000,
+    ])->assertCreated()->json('data.id');
+    $this->postJson($base.'/rate-plans/'.$rate.'/rules', [
+        'name' => 'Special price', 'kind' => 'seasonal', 'startsOn' => '2026-12-10',
+        'endsOn' => '2026-12-10', 'nightlyMinor' => 210000,
+    ])->assertCreated();
+
+    $payload = ['expectedNightlyMinor' => 250000, 'nightlyMinor' => 280000];
+    $this->patchJson($path, array_replace($payload, ['nightlyMinor' => -1]))->assertUnprocessable();
+    $this->patchJson($path, $payload)->assertOk()->assertJsonPath('data.nightlyMinor', 280000);
+    $this->patchJson($path, $payload)->assertStatus(409);
+    $this->getJson($base.'/room-quotes?roomTypeId='.$type->id.'&ratePlanId='.$rate.
+        '&checkIn=2026-12-10&checkOut=2026-12-12')
+        ->assertOk()->assertJsonPath('data.roomSubtotalMinor', 560000);
+    $this->getJson($base.'/bookings/'.$id.'/folio')->assertOk()->assertJsonPath('data.roomSubtotalMinor', 500000);
+    $this->getJson($base.'/rate-plans/'.$rate.'/seasonal-preview?roomTypeId='.$type->id.
+        '&checkIn=2026-12-10&checkOut=2026-12-12')
+        ->assertOk()->assertJsonPath('data.roomSubtotalMinor', 490000);
+    expect((int) DB::table('room_rate_plans')->where('id', $otherRate)->value('nightly_minor'))->toBe(180000);
+    $this->getJson($base.'/catalog-audit?subjectType=room_type&subjectId='.$type->id)->assertOk()
+        ->assertJsonPath('data.0.before.nightlyMinor', 250000)
+        ->assertJsonPath('data.0.after.nightlyMinor', 280000);
+
+    phase24Staff($hotel, 'front_desk', ['hotel:read', 'hotel:write']);
+    $this->patchJson($path, ['expectedNightlyMinor' => 280000, 'nightlyMinor' => 300000])->assertForbidden();
+    [$other] = phase24Hotel();
+    phase24Staff($other);
+    $this->patchJson('/api/v1/hotels/'.$other->id.'/rate-plans/'.$rate.'/base-rate', $payload)->assertNotFound();
+});

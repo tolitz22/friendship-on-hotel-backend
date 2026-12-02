@@ -76,6 +76,46 @@ final class ReservationFinanceController
         return response()->json(['data' => $result], 201);
     }
 
+    public function updateBaseRate(Request $request, Hotel $hotel, string $plan): JsonResponse
+    {
+        $input = $request->validate([
+            'nightlyMinor' => ['required', 'integer', 'min:0', 'max:100000000000'],
+            'expectedNightlyMinor' => ['required', 'integer', 'min:0', 'max:100000000000'],
+        ]);
+
+        $result = DB::transaction(function () use ($hotel, $request, $plan, $input): array {
+            app(\App\Domain\Reservations\ReadinessWriteGuard::class)->lockHotel($hotel);
+            $query = DB::table('room_rate_plans')->where('hotel_id', $hotel->id)->where('id', $plan);
+            $rate = (clone $query)->where('is_active', true)->first();
+            abort_unless($rate !== null, 404);
+            $hotel->roomTypes()->whereKey($rate->room_type_id)->lockForUpdate()->firstOrFail();
+            $rate = (clone $query)->where('is_active', true)->lockForUpdate()->first();
+            abort_unless($rate !== null, 404);
+
+            $before = (int) $rate->nightly_minor;
+            $after = (int) $input['nightlyMinor'];
+            abort_if($before !== (int) $input['expectedNightlyMinor'], 409, 'The base rate has changed. Reload the current rate and try again.');
+
+            if ($before !== $after) {
+                $query->update(['nightly_minor' => $after, 'updated_at' => now()]);
+                DB::table('catalog_audit_logs')->insert([
+                    'hotel_id' => $hotel->id,
+                    'actor_id' => $request->user()->id,
+                    'subject_type' => 'room_type',
+                    'subject_id' => $rate->room_type_id,
+                    'changes_before' => json_encode(['ratePlanId' => (string) $rate->id, 'currency' => $rate->currency, 'nightlyMinor' => $before], JSON_THROW_ON_ERROR),
+                    'changes_after' => json_encode(['ratePlanId' => (string) $rate->id, 'currency' => $rate->currency, 'nightlyMinor' => $after], JSON_THROW_ON_ERROR),
+                    'created_at' => now(),
+                ]);
+            }
+
+            return ['id' => (string) $rate->id, 'roomTypeId' => (string) $rate->room_type_id,
+                'name' => $rate->name, 'currency' => $rate->currency, 'nightlyMinor' => $after, 'active' => true];
+        }, 3);
+
+        return response()->json(['data' => $result]);
+    }
+
     public function quote(Request $request, Hotel $hotel, RoomRateQuoteService $quotes): JsonResponse
     {
         $input = $request->validate([
