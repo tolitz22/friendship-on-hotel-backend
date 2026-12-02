@@ -244,6 +244,54 @@ it('gates the public catalog and returns a scoped expiring tax-inclusive quote w
         expect((clone $lines)->where('account_code', 'cashier_cash')->exists())->toBeFalse();
     }
 
+    // OB-10.3: use the actual converted web reservation and its immutable tax-aware folio.
+    // Authorize guest access only in this isolated fixture. No real email or refund.
+    config(['booking.guest_lookup_enabled'=>true,'booking.guest_lookup_hotel_ids'=>(string)$hotel->id,
+        'booking.guest_cancellation_enabled'=>true]);
+    $cancellationSettings=[...\App\Domain\Reservations\OnlineBookingPolicyService::DEFAULTS,
+        'cancellationMode'=>'within_free_window'];
+    DB::table('online_booking_policy_versions')->insert(['hotel_id'=>$hotel->id,'revision'=>6,
+        'settings'=>json_encode($cancellationSettings),'created_by'=>$user->id,'created_at'=>now(),'updated_at'=>now()]);
+    $bookingId=(int)DB::table('online_booking_requests')->where('hold_id',$autoHold)->value('reservation_record_id');
+    $record=DB::table('reservation_records')->where('id',$bookingId)->first();
+    $stay=new \App\Domain\Reservations\StayPeriod($record->check_in,$record->check_out);
+    $inventory=app(\App\Domain\Reservations\RoomInventoryService::class);
+    $beforeCancel=$inventory->availability($hotel,(int)$record->room_type_id,$stay);
+    $lookup=app(\App\Domain\Reservations\GuestBookingLookupService::class);
+    $cancellations=app(\App\Domain\Reservations\GuestCancellationService::class);
+    $guestToken=bin2hex(random_bytes(32));
+    $contact=DB::table('guest_booking_lookup_contacts')->where('reservation_record_id',$bookingId)->first();
+    DB::table('guest_booking_lookup_sessions')->insert(['token_hash'=>hash('sha256',$guestToken),'hotel_id'=>$hotel->id,
+        'reservation_record_id'=>$bookingId,'recipient_hash'=>$contact->recipient_hash,'expires_at'=>now()->addMinutes(15),'created_at'=>now()]);
+    $slug=DB::table('hotel_public_profiles')->where('hotel_id',$hotel->id)->value('slug');
+    $cancelPreview=$lookup->withBooking($slug,$guestToken,fn($h,$b)=>$cancellations->preview($h,$b));
+    expect($cancelPreview['action'])->toBe('cancel_now');
+    expect($cancelPreview['estimatedFeeMinor'])->toBe(0);
+    $journalCount=DB::table('financial_posting_journals')->count();
+    $cancelled=$lookup->withBooking($slug,$guestToken,fn($h,$b)=>$cancellations->submit($h,$b,$cancelPreview['previewVersion']));
+    expect($cancelled['status'])->toBe('completed');
+    expect($cancelled['bookingStatus'])->toBe('cancelled');
+    expect($cancelled['refundIssued'])->toBeFalse();
+    $replay=$lookup->withBooking($slug,$guestToken,fn($h,$b)=>$cancellations->submit($h,$b,$cancelPreview['previewVersion']));
+    expect($replay)->toBe($cancelled);
+    $afterCancel=$inventory->availability($hotel,(int)$record->room_type_id,$stay);
+    foreach($beforeCancel['nights'] as $i=>$night){
+        expect($afterCancel['nights'][$i]['reserved'])->toBe($night['reserved']-1);
+        expect($afterCancel['nights'][$i]['remaining'])->toBe($night['remaining']+1);
+    }
+    $cancelFolio=app(\App\Domain\Reservations\FolioAccountingService::class)->summary($hotel,$bookingId);
+    expect($cancelFolio['netRecordedChargesMinor'])->toBe(0);
+    expect(DB::table('financial_posting_journals')->count())->toBe($journalCount);
+    expect(DB::table('guest_cancellation_requests')->where('reservation_record_id',$bookingId)->count())->toBe(1);
+    $paidTokenForLookup=bin2hex(random_bytes(32));
+    $paidContact=DB::table('guest_booking_lookup_contacts')->where('reservation_record_id',$live->reservation_record_id)->first();
+    DB::table('guest_booking_lookup_sessions')->insert(['token_hash'=>hash('sha256',$paidTokenForLookup),'hotel_id'=>$hotel->id,
+        'reservation_record_id'=>$live->reservation_record_id,'recipient_hash'=>$paidContact->recipient_hash,'expires_at'=>now()->addMinutes(15),'created_at'=>now()]);
+    $paidCancelPreview=$lookup->withBooking($slug,$paidTokenForLookup,fn($h,$b)=>$cancellations->preview($h,$b));
+    expect($paidCancelPreview['action'])->toBe('request_review');
+    expect(DB::table('reservation_records')->where('id',$live->reservation_record_id)->value('lifecycle_state'))->toBe('confirmed');
+    config(['booking.guest_cancellation_enabled'=>false,'booking.guest_lookup_enabled'=>false]);
+
     // OB-8B.5: provider data is mocked; no real payout or bank account is used.
     $payoutPath = '/api/v1/hotels/'.$hotel->id.'/online-booking-live-payouts';
     $bankHash = hash('sha256','bank_fixture:000123456789');
