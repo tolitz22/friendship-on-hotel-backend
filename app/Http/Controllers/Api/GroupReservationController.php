@@ -377,6 +377,28 @@ final class GroupReservationController
                     ->where('reservation_record_id', $booking)->value('group_reservation_id');
                 if ($prior === null) {
                     abort_unless(in_array($original->lifecycle_state, ['confirmed', 'checked_in'], true), 409, 'Only active bookings can add rooms.');
+                    if ($groupId !== null) {
+                        $differentState = DB::table('group_reservation_members as member')
+                            ->join('reservation_records as record', function ($join): void {
+                                $join->on('record.id', '=', 'member.reservation_record_id')
+                                    ->on('record.hotel_id', '=', 'member.hotel_id');
+                            })
+                            ->where('member.hotel_id', $hotel->id)
+                            ->where('member.group_reservation_id', $groupId)
+                            ->where(function ($query) use ($original): void {
+                                $query->whereNull('record.lifecycle_state')
+                                    ->orWhere('record.lifecycle_state', '!=', $original->lifecycle_state);
+                            })->exists();
+                        abort_if($differentState, 409, 'Resolve the linked booking status before adding another room.');
+                    }
+                    if ($original->lifecycle_state === 'checked_in') {
+                        app(\App\Http\Middleware\EnsureHotelPermission::class)->handle(
+                            $request, static fn () => response()->noContent(), 'booking.check_in'
+                        );
+                        abort_unless(isset($data['assignedRoomId']), 422, 'Assign a physical room when adding to a checked-in booking.');
+                        abort_unless($data['checkIn'] === now($hotel->timezone ?: 'Asia/Manila')->toDateString(), 422,
+                            'A room added to a checked-in booking must begin today.');
+                    }
                     abort_if($data['checkIn'] < now($hotel->timezone ?: 'Asia/Manila')->toDateString(), 422, 'An added room cannot begin in the past.');
                     abort_if($data['checkIn'] < $original->check_in || $data['checkOut'] > $original->check_out, 422, 'The additional room must be within the original stay dates.');
                     abort_if($groupId !== null && DB::table('group_reservation_members')->where('hotel_id', $hotel->id)->where('group_reservation_id', $groupId)->count() >= 10, 422, 'A group supports up to ten rooms.');
@@ -399,6 +421,14 @@ final class GroupReservationController
                 abort_unless($folio !== null && $folio->currency === $data['currency'], 422, 'The selected rate currency changed.');
                 $summary = app(\App\Domain\Reservations\FolioAccountingService::class)->summaryFor($folio);
                 abort_unless((int) $summary['netRecordedChargesMinor'] === (int) $data['expectedMinor'], 422, 'The price changed. Review the new quote before confirming.');
+                // Check in the new room before linking it. The existing lifecycle
+                // service validates readiness, inventory and physical occupancy.
+                // Any failure rolls back the child booking, folio and request key.
+                if ($original->lifecycle_state === 'checked_in') {
+                    app(\App\Domain\Reservations\ReservationStayLifecycleService::class)->transition(
+                        $hotel, (int) $request->user()->id, (int) $child['id'], 'check_in'
+                    );
+                }
                 if ($groupId === null) {
                     $name = trim($guest->first_name.' '.$guest->last_name);
                     $groupId = DB::table('group_reservations')->insertGetId([
