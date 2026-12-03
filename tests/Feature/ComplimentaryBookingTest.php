@@ -13,7 +13,7 @@ use Laravel\Sanctum\Sanctum;
 
 it('requires authorized complimentary creation and preserves ordinary priced bookings', function (): void {
     $this->travelTo(CarbonImmutable::parse('2026-12-01 09:00:00', 'Asia/Manila'));
-    config(['booking.complimentary_enabled' => false, 'booking.tax_charge_writes_enabled' => false]);
+    config(['booking.tax_charge_writes_enabled' => false]);
     $hotel = Hotel::create(['name' => 'Complimentary creation QA', 'timezone' => 'Asia/Manila', 'currency' => 'PHP']);
     $staff = function (string $role) use ($hotel): User {
         $user = User::create(['name' => $role, 'email' => uniqid('comp-', true).'@example.test', 'password' => 'SyntheticPassword123!']);
@@ -36,8 +36,6 @@ it('requires authorized complimentary creation and preserves ordinary priced boo
         'complimentary' => ['reason' => 'Owner guest'],
         'paymentPlan' => ['advanceMinor' => 0, 'advanceTiming' => 'check_in', 'securityMinor' => 100000]];
     $url = $base.'/bookings';
-    $this->postJson($url, $payload)->assertForbidden();
-    config(['booking.complimentary_enabled' => true]);
     Sanctum::actingAs($desk, $abilities);
     $this->postJson($url, $payload)->assertForbidden();
     Sanctum::actingAs($admin, $abilities);

@@ -3,8 +3,8 @@
 declare(strict_types=1);
 
 return [
-    // Complimentary accommodation is opt-in; keep disabled until regression acceptance.
-    'complimentary_enabled' => (bool) env('BOOKING_COMPLIMENTARY_ENABLED', false),
+    // Complimentary accommodation is a standard administrator-only booking option.
+    'complimentary_enabled' => true,
     // Read-only pilot; never enables booking creation or payment.
     'public_catalog_enabled' => env('BOOKING_PUBLIC_CATALOG_ENABLED', false),
     'public_catalog_hotel_ids' => env('BOOKING_PUBLIC_CATALOG_HOTEL_IDS', ''),

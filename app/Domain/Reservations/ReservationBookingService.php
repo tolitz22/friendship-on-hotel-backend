@@ -40,7 +40,7 @@ final class ReservationBookingService
     {
         $comp = $data['complimentary'] ?? null;
         if ($comp !== null) {
-            abort_unless($source !== 'website' && config('booking.complimentary_enabled', false), 403, 'Complimentary booking is not enabled.');
+            abort_unless($source !== 'website', 403, 'Complimentary booking is staff-only.');
             abort_unless(is_array($comp) && is_string($comp['reason'] ?? null)
                 && trim($comp['reason']) !== '' && mb_strlen($comp['reason']) <= 120
                 && (!isset($comp['remarks']) || (is_string($comp['remarks']) && mb_strlen($comp['remarks']) <= 1000)), 422, 'A valid complimentary reason is required.');

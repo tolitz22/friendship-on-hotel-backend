@@ -13,7 +13,7 @@ use Laravel\Sanctum\Sanctum;
 
 it('allows empty complimentary checkout but blocks unresolved charges and deposits', function (): void {
     $this->travelTo(CarbonImmutable::parse('2026-12-02 09:00:00', 'Asia/Manila'));
-    config(['booking.complimentary_enabled' => true, 'booking.tax_charge_writes_enabled' => false,
+    config(['booking.tax_charge_writes_enabled' => false,
         'financial_accounting.enable_live_folio_tax' => false,
         'financial_accounting.enable_verified_settlement' => true,
         'financial_accounting.simplified_cashier_mode' => true]);

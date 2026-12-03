@@ -13,7 +13,7 @@ use Laravel\Sanctum\Sanctum;
 
 it('protects complimentary additional rooms and extensions with authorization and reviewed pricing', function (): void {
     $this->travelTo(CarbonImmutable::parse('2026-12-02 09:00:00', 'Asia/Manila'));
-    config(['booking.complimentary_enabled' => true, 'booking.tax_charge_writes_enabled' => false,
+    config(['booking.tax_charge_writes_enabled' => false,
         'booking.dynamic_pricing_enabled' => false]);
     $hotel = Hotel::create(['name' => 'Complimentary extension QA', 'timezone' => 'Asia/Manila', 'currency' => 'PHP']);
     $staff = function (string $role) use ($hotel): User {
