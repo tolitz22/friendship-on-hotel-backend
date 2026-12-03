@@ -77,6 +77,13 @@ final class SimplifiedCashCheckoutPolicy
                 'changeGivenMinor' => (int) $row->change_given_minor,
                 'netReceiptMinor' => (int) $row->net_receipt_minor,
             ])->all();
+        $linkedIds = array_column($receipts, 'paymentId');
+        foreach ($statement['payments'] as $payment) {
+            if ($payment['status'] === 'voided' || in_array($payment['id'], $linkedIds, true)) continue;
+            $evidence = app(ConsolidatedCheckoutPolicy::class)->shiftlessEvidence($hotel, $bookingId, $payment);
+            abort_unless($evidence !== null, 409, 'Cash receipt evidence is missing.');
+            $receipts[] = $evidence;
+        }
         $snapshot = json_encode([
             'bookingId' => (string) $bookingId,
             'folioId' => (string) $folio->id,
@@ -194,6 +201,16 @@ final class SimplifiedCashCheckoutPolicy
                 ->first(['receipt.amount_minor', 'receipt.cash_tendered_minor',
                     'receipt.change_given_minor', 'receipt.net_receipt_minor',
                     'shift.status']);
+            if ($payment['verificationStatus'] === 'rejected') {
+                throw new HttpException(409, 'Rejected payment verification requires reconciliation.');
+            }
+            if ($receipt === null) {
+                $evidence = app(ConsolidatedCheckoutPolicy::class)->shiftlessEvidence($hotel, $bookingId, $payment);
+                if ($evidence !== null) {
+                    $sum += (int) $evidence['netReceiptMinor'];
+                    continue;
+                }
+            }
             if ($receipt === null || ! in_array($receipt->status, ['open', 'submitted', 'reconciled'], true)) {
                 throw new HttpException(409, 'Cash payment requires an active auditable cashier shift.');
             }
