@@ -82,7 +82,7 @@ it('accepts ordinary cash without manager payment approval and permits cash-only
         ->and(DB::table('folio_settlement_signoffs')->count())->toBe(0);
     $this->assertDatabaseHas('folio_payment_records', [
         'id' => $receipt['paymentId'], 'status' => 'staff_confirmed',
-        'reviewed_by' => null,
+        'reviewed_by' => $cashier->id,
     ]);
     app(SimplifiedCashCheckoutPolicy::class)->requireEligible($hotel, $booking);
     $checkout = app(ReservationStayLifecycleService::class)->transition(
@@ -140,6 +140,7 @@ it('refuses simplified checkout when guest payment is missing or a bank transfer
 it('blocks cash-only checkout when cash tender breakdown is missing or a correction exists', function (): void {
     config()->set('financial_accounting.simplified_cashier_mode', true);
     [$hotel, $booking, $folio, $cashier, $owner] = simplifiedCashFixture();
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $shifts = app(CashierShiftService::class);
     $open = $shifts->open($hotel, $cashier->id, 0);
     $receipt = $shifts->receive($hotel, $cashier->id, (int) $open['id'], $booking, [
@@ -186,6 +187,7 @@ it('blocks unsettled payment evidence when simplified mode is disabled', functio
     config()->set('financial_accounting.simplified_cashier_mode', false);
     config()->set('financial_accounting.enable_verified_settlement', true);
     [$hotel, $booking, $folio, $cashier] = simplifiedCashFixture();
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $shifts = app(CashierShiftService::class);
     $open = $shifts->open($hotel, $cashier->id, 0);
     $receipt = $shifts->receive($hotel, $cashier->id, (int) $open['id'], $booking, [
@@ -208,6 +210,7 @@ it('allows a fully reconciled bank-transfer folio to check out without a manager
     config()->set('financial_accounting.simplified_cashier_mode', false);
     config()->set('financial_accounting.enable_verified_settlement', true);
     [$hotel, $booking, $folio, $cashier, $owner] = simplifiedCashFixture();
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $reviewer = User::create([
         'name'=>'Independent reviewer',
         'email'=>'checkout-signature-reviewer@example.test',
@@ -252,6 +255,7 @@ it('allows a fully staff-confirmed bank payment to check out before final verifi
     config()->set('financial_accounting.enable_verified_settlement', true);
     config()->set('financial_accounting.enable_live_folio_tax', false);
     [$hotel, $booking, $folio, $cashier, $owner] = simplifiedCashFixture();
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $accounting = app(FolioAccountingService::class);
     $payment = $accounting->recordPayment($hotel, $booking, $cashier->id, [
         'requestKey'=>'operational-checkout-confirmed-bank',
@@ -320,6 +324,7 @@ it('preserves a previously signed strict bank settlement without manufacturing a
     config()->set('financial_accounting.simplified_cashier_mode', false);
     config()->set('financial_accounting.enable_verified_settlement', true);
     [$hotel, $booking, $folio, $cashier, $owner] = simplifiedCashFixture();
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $secondReviewer = User::create([
         'name' => 'Independent finance reviewer',
         'email' => 'cash-strict-reviewer@example.test',
