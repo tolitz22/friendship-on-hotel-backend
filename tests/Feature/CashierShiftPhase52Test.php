@@ -27,6 +27,7 @@ function cashier52User(Hotel $hotel, string $role): User
 function cashier52Hotel(): array
 {
     $hotel = Hotel::create(['name' => 'Phase52 Hotel', 'currency' => 'PHP']);
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Standard', 'max_occupancy' => 2]);
     Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'number' => 'P52-101']);
     $guest = $hotel->guests()->create(['first_name' => 'Cash', 'last_name' => 'Guest']);
