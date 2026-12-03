@@ -429,6 +429,35 @@ final class FolioSettlementService
         if ($pending > 0) $blockers[] = 'Unverified or rejected payment evidence remains.';
         if ($net !== $allocated) $blockers[] = 'Verified payment allocations do not equal recorded charges.';
         if ($allocated > $verified) $blockers[] = 'Allocated funds exceed verified payment evidence.';
+        // A deposit can be applied to charges or refunded, never both.
+        // Check per payment as well as the aggregate to detect inconsistent
+        // historical records without silently clamping an over-refund to zero.
+        if ($verifiedRefunds > $verified - $allocated) {
+            $blockers[] = 'Refunded and allocated funds exceed verified payment evidence.';
+        }
+        $dispositions = [];
+        foreach ($allocations as $allocation) {
+            $id = $allocation['paymentId'];
+            $dispositions[$id] = ($dispositions[$id] ?? 0) + $allocation['amountMinor'];
+        }
+        foreach ($refunds as $refund) {
+            if ($refund['status'] === 'approved' && $refund['evidenceStatus'] === 'verified') {
+                $id = $refund['paymentId'];
+                $dispositions[$id] = ($dispositions[$id] ?? 0) + $refund['amountMinor'];
+            }
+        }
+        $availableByPayment = [];
+        foreach ($payments as $payment) {
+            if ($payment['status'] === 'staff_confirmed' && $payment['verificationStatus'] === 'verified') {
+                $availableByPayment[$payment['id']] = $payment['amountMinor'];
+            }
+        }
+        foreach ($dispositions as $id => $disposed) {
+            if ($disposed > ($availableByPayment[$id] ?? 0)) {
+                $blockers[] = 'A payment has allocations or refunds exceeding its verified funds.';
+                break;
+            }
+        }
         if ($booking->lifecycle_state === 'no_show') {
             $blockers[] = 'No-show accounts use dedicated financial reconciliation, not guest checkout sign-off.';
         }
