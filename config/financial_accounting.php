@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    'consolidated_collection_enabled' => (bool) env('FINANCE_CONSOLIDATED_COLLECTION_ENABLED', false),
+    'consolidated_shiftless_cash_enabled' => (bool) env('FINANCE_CONSOLIDATED_SHIFTLESS_CASH_ENABLED', false),
     'enable_verified_tax_batches' => (bool) env('FINANCE_ENABLE_VERIFIED_TAX_BATCHES', false),
     // Explicit staff review only; no automatic scheduler posting.
     'enable_verified_tax_assessment' => (bool) env('FINANCE_ENABLE_VERIFIED_TAX_ASSESSMENT', false),
