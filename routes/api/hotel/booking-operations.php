@@ -50,3 +50,8 @@ Route::post('/bookings/{booking}/departure-follow-up', [FrontDeskReservationCont
     ->whereNumber('booking')->middleware('hotel.permission:booking.check_out');
 Route::post('/bookings/{booking}/check-out', [ReservationBookingController::class, 'checkOut'])
     ->whereNumber('booking')->middleware('hotel.permission:booking.check_out');
+
+Route::get('/bookings/{booking}/room-group', [GroupReservationController::class, 'bookingGroup'])
+    ->whereNumber('booking')->middleware('hotel.permission:reservation.read');
+Route::post('/bookings/{booking}/additional-rooms', [GroupReservationController::class, 'addBookingRoom'])
+    ->whereNumber('booking')->middleware('hotel.permission:booking.create')->middleware('throttle:10,1');
