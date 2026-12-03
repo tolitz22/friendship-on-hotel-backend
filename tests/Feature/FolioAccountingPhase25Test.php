@@ -277,3 +277,30 @@ it('allows an administrator to confirm their own routine bank receipt by default
         ->assertJsonPath('data.payments.0.reviewedBy', (string) $actor->id)
         ->assertJsonPath('data.summary.isSettled', false);
 });
+
+
+it('uses safe unpaid reversal for direct cancellation by front desk', function (): void {
+    $this->travelTo(new DateTimeImmutable('2026-11-20 10:00:00 Asia/Manila'));
+    [$hotel, $type, $guest, $actor, $booking] = phase25Fixture();
+    HotelMembership::query()->where('hotel_id', $hotel->id)->where('user_id', $actor->id)->update(['role' => 'front_desk']);
+    Sanctum::actingAs($actor, ['hotel:read', 'booking:write']);
+    $base = phase25Base($hotel, $booking);
+    $this->postJson($base.'/cancel-direct')->assertOk()->assertJsonPath('data.status', 'cancelled')
+        ->assertJsonPath('data.roomChargesReversedMinor', 500000)->assertJsonPath('data.refundIssued', false);
+    $this->postJson($base.'/cancel-direct')->assertOk()->assertJsonPath('data.alreadyCancelled', true);
+    expect(DB::table('folio_adjustments')->count())->toBe(1);
+});
+
+it('preserves payments and booking state when direct cancellation requires financial reconciliation', function (): void {
+    $this->travelTo(new DateTimeImmutable('2026-11-20 10:00:00 Asia/Manila'));
+    [$hotel, $type, $guest, $actor, $booking] = phase25Fixture();
+    $base = phase25Base($hotel, $booking);
+    $this->postJson($base.'/payment-records', [
+        'requestKey' => 'direct-cancellation-payment-001', 'method' => 'bank_transfer',
+        'reference' => 'DIRECT-CANCEL-001', 'amountMinor' => 100000,
+    ])->assertCreated();
+    $this->postJson($base.'/cancel-direct')->assertStatus(409);
+    expect(DB::table('folio_adjustments')->count())->toBe(0);
+    expect(DB::table('folio_payment_records')->count())->toBe(1);
+    expect(DB::table('reservation_records')->find($booking)->lifecycle_state)->toBe('confirmed');
+});
