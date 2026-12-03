@@ -77,6 +77,7 @@ final class ReservationRecordController
             'date_to' => ['sometimes', 'date_format:Y-m-d', ...($request->filled('date_from') ? ['after_or_equal:date_from'] : [])],
             'sort_by' => ['sometimes', 'in:created_at,updated_at,check_in,check_out'],
             'sort_dir' => ['sometimes', 'in:asc,desc'],
+            'grouped' => ['sometimes', 'boolean'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
             'booking_source' => ['sometimes', 'string', Rule::in(BookingSource::ALL)],
@@ -140,6 +141,17 @@ final class ReservationRecordController
             if ($from !== null) $query->where($field, '>=', $from);
             if ($to !== null) $query->where($field, '<=', $to);
         }
+        $grouped = $request->boolean('grouped');
+        if ($grouped) {
+            // Match individual stays first, then paginate one representative per group.
+            $matching = (clone $query)->select('reservation_records.id')->getQuery();
+            $representatives = DB::query()->fromSub($matching, 'matched')
+                ->leftJoin('group_reservation_members as gm', function ($join) use ($hotel) {
+                    $join->on('gm.reservation_record_id', '=', 'matched.id')->where('gm.hotel_id', $hotel->id);
+                })->selectRaw('MIN(matched.id) as id')
+                ->groupBy('gm.group_reservation_id')->groupByRaw('CASE WHEN gm.group_reservation_id IS NULL THEN matched.id ELSE NULL END');
+            $query = $hotel->reservationRecords()->with(['roomType:id,name', 'assignedRoom:id,number'])->whereIn('id', $representatives);
+        }
         $direction = $data['sort_dir'] ?? 'desc';
         $records = $query->orderBy($data['sort_by'] ?? 'created_at', $direction)->orderBy('id', $direction)->paginate($perPage);
         $guestNames = DB::table('guests')
@@ -151,8 +163,10 @@ final class ReservationRecordController
             ->whereIn('reservation_record_id', $records->getCollection()->pluck('id')->all())
             ->get()->keyBy('reservation_record_id');
 
+        $overview = $grouped ? $this->listOverview($request, $hotel, $records->getCollection()) : [];
         return response()->json([
             'data' => $records->getCollection()->map(fn ($record): array => [
+                ...($overview[$record->id] ?? []),
                 'id' => (string) $record->id,
                 'hotelId' => (string) $record->hotel_id,
                 'reference' => $record->reference,
@@ -194,4 +208,52 @@ final class ReservationRecordController
             ],
         ]);
     }
+
+    private function listOverview(Request $request, Hotel $hotel, \Illuminate\Support\Collection $records): array
+    {
+        $ids = $records->pluck('id')->all();
+        $links = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)->whereIn('reservation_record_id', $ids)->get()->keyBy('reservation_record_id');
+        $members = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)->whereIn('group_reservation_id', $links->pluck('group_reservation_id')->unique()->all())->orderBy('position')->get()->groupBy('group_reservation_id');
+        $allIds = collect($ids)->merge($members->flatten(1)->pluck('reservation_record_id'))->unique()->values()->all();
+        $stays = DB::table('reservation_records as b')->leftJoin('rooms as r', fn ($j) => $j->on('r.id', '=', 'b.assigned_room_id')->on('r.hotel_id', '=', 'b.hotel_id'))
+            ->where('b.hotel_id', $hotel->id)->whereIn('b.id', $allIds)->get(['b.id','b.guest_id','b.check_in','b.check_out','b.lifecycle_state','r.number'])->keyBy('id');
+        $membership = $request->user()?->memberships()->where('hotel_id', $hotel->id)->where('is_active', true)->first();
+        $finance = $membership !== null && in_array('finance.read', \App\Http\Middleware\EnsureHotelPermission::effectiveForMembership($membership), true);
+        $folios = $finance ? DB::table('reservation_folios')->where('hotel_id', $hotel->id)->whereIn('reservation_record_id', $allIds)->get() : collect();
+        $summaries = app(\App\Domain\Reservations\FolioAccountingService::class)->summariesForHotel((int) $hotel->id, $folios);
+        $folioByBooking = $folios->keyBy('reservation_record_id');
+        $result = [];
+        foreach ($records as $record) {
+            $groupId = $links->get($record->id)?->group_reservation_id;
+            $roomIds = $groupId === null ? [$record->id] : $members->get($groupId)->pluck('reservation_record_id')->all();
+            $rooms = collect($roomIds)->map(fn ($id) => $stays->get($id))->filter()->values();
+            $active = $rooms->reject(fn ($r) => in_array($r->lifecycle_state, ['cancelled','no_show'], true));
+            if ($active->isEmpty()) $active = $rooms;
+            $guestCount = $active->pluck('guest_id')->filter()->unique()->count();
+            $states = $rooms->pluck('lifecycle_state')->unique()->values();
+            $amounts = [];
+            $complete = $finance;
+            foreach ($rooms as $room) {
+                $folio = $folioByBooking->get($room->id);
+                $summary = $folio ? $summaries->get($folio->id) : null;
+                if ($summary === null) { $complete = false; continue; }
+                // Use the existing folio summary's provisional difference; never claim final settlement.
+                $currency = $summary['currency'];
+                $amounts[$currency] ??= ['currency'=>$currency,'totalMinor'=>0,'balanceMinor'=>0,'pendingMinor'=>0];
+                $amounts[$currency]['totalMinor'] += $summary['netRecordedChargesMinor'];
+                $amounts[$currency]['balanceMinor'] += $summary['provisionalDifferenceMinor'];
+                $amounts[$currency]['pendingMinor'] += $summary['pendingReviewPaymentsMinor'];
+            }
+            $result[$record->id] = ['listOverview' => [
+                'groupId' => $groupId === null ? null : (string) $groupId,
+                'rooms' => $active->map(fn ($r) => ['bookingId'=>(string)$r->id,'number'=>$r->number])->values(),
+                'registeredGuests' => $guestCount,
+                'checkIn' => (string)$active->min('check_in'), 'checkOut' => (string)$active->max('check_out'),
+                'mixedStatus' => $states->count() > 1,
+                'amounts' => $complete ? array_values($amounts) : null,
+            ]];
+        }
+        return $result;
+    }
+
 }
