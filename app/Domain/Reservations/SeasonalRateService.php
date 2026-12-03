@@ -80,6 +80,9 @@ final class SeasonalRateService
                 ->where('id', $plan->room_type_id)->lockForUpdate()->firstOrFail();
             $start = new \DateTimeImmutable($input['startsOn']);
             $end = new \DateTimeImmutable($input['endsOn']);
+            if ($input['startsOn'] < now($hotel->timezone ?: 'Asia/Manila')->toDateString()) {
+                throw ValidationException::withMessages(['startsOn' => ['Past dates are read-only. Select today or a future date.']]);
+            }
             if ($start > $end || $start->diff($end)->days >= 31) {
                 throw ValidationException::withMessages(['endsOn' => ['Select up to 31 consecutive nights.']]);
             }
