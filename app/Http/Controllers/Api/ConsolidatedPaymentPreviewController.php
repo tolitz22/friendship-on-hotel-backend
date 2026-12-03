@@ -96,6 +96,8 @@ final class ConsolidatedPaymentPreviewController
                 'requestedBookingId' => $booking, 'canCollect' => !$blockers, 'blockers' => $blockers,
                 'previewFingerprint' => !$blockers ? hash('sha256', json_encode($facts, JSON_THROW_ON_ERROR)) : null,
             ], 'meta' => ['readOnly' => true, 'postsTransactions' => false,
+                'collectionEnabled' => (bool) config('financial_accounting.consolidated_collection_enabled', false),
+                'shiftlessCashEnabled' => (bool) config('financial_accounting.consolidated_shiftless_cash_enabled', false),
                 'allocationOrder' => 'booking_room_position', 'independentVerificationClaimed' => false]];
         }, 3);
     }
