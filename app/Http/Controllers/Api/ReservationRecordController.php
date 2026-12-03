@@ -34,6 +34,9 @@ final class ReservationRecordController
             'hotelId' => (string) $record->hotel_id,
             'reference' => $record->reference,
             'bookingSource' => $record->booking_source,
+                'isComplimentary' => (bool) ($record->is_complimentary ?? false),
+                'complimentaryReason' => $record->complimentary_reason ?? null,
+                'complimentaryRoomValueMinor' => isset($record->complimentary_room_value_minor) ? (int) $record->complimentary_room_value_minor : null,
             'guestName' => $guest === null ? null : trim($guest->first_name.' '.$guest->last_name),
             'guestPhone' => $guest?->phone,
             'roomTypeName' => $record->roomType?->name,
@@ -171,6 +174,9 @@ final class ReservationRecordController
                 'hotelId' => (string) $record->hotel_id,
                 'reference' => $record->reference,
                 'bookingSource' => $record->booking_source,
+                'isComplimentary' => (bool) ($record->is_complimentary ?? false),
+                'complimentaryReason' => $record->complimentary_reason ?? null,
+                'complimentaryRoomValueMinor' => isset($record->complimentary_room_value_minor) ? (int) $record->complimentary_room_value_minor : null,
                 'guestName' => isset($guestNames[$record->guest_id])
                     ? trim($guestNames[$record->guest_id]->first_name.' '.$guestNames[$record->guest_id]->last_name)
                     : null,
