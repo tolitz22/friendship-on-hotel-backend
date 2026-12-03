@@ -55,3 +55,7 @@ Route::get('/bookings/{booking}/room-group', [GroupReservationController::class,
     ->whereNumber('booking')->middleware('hotel.permission:reservation.read');
 Route::post('/bookings/{booking}/additional-rooms', [GroupReservationController::class, 'addBookingRoom'])
     ->whereNumber('booking')->middleware('hotel.permission:booking.create')->middleware('throttle:10,1');
+
+// Routine cancellation uses the existing delegated booking-write permission.
+Route::post('/bookings/{booking}/cancel-direct', [ReservationBookingController::class, 'cancelDirect'])
+    ->whereNumber('booking')->middleware('hotel.permission:booking.create')->middleware('throttle:20,1');
