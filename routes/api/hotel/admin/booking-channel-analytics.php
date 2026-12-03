@@ -13,3 +13,6 @@ Route::get('/reports/booking-channel-analytics', BookingChannelAnalyticsControll
 
 Route::get('/reports/website-conversion', [\App\Http\Controllers\Api\OnlineBookingAnalyticsController::class, 'report'])
     ->middleware('throttle:30,1');
+
+Route::get('/reports/complimentary-authorizations', \App\Http\Controllers\Api\ComplimentaryAuthorizationController::class)
+    ->middleware('throttle:30,1');
