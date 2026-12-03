@@ -454,7 +454,7 @@ final class GroupReservationController
             ->get(['booking.id', 'booking.reference', 'booking.check_in', 'booking.check_out',
                 'booking.lifecycle_state', 'booking.assigned_room_id',
                 'type.name as type_name', 'room.number as room_number',
-                'guest.first_name', 'guest.last_name']);
+                'guest.id as guest_id', 'guest.first_name', 'guest.last_name', 'guest.nationality', 'booking.booking_source']);
 
         $actorName = DB::table('users')->where('id', $group->created_by)->value('name');
         $eventRows = DB::table('reservation_booking_events as event')
@@ -627,6 +627,9 @@ final class GroupReservationController
             'checkOut' => $members->max('check_out'),
             'rooms' => $members->map(fn (object $row): array => [
                 'bookingId' => (string) $row->id, 'reference' => $row->reference,
+                'guestId' => $row->guest_id === null ? null : (string) $row->guest_id,
+                'nationality' => $row->nationality,
+                'bookingSource' => $row->booking_source,
                 'guestName' => $row->first_name === null ? null
                     : trim($row->first_name.' '.$row->last_name),
                 'roomTypeName' => $row->type_name, 'roomNumber' => $row->room_number,
