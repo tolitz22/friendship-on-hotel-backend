@@ -49,3 +49,6 @@ Route::post('/cashier-shifts/{shift}/recount', [CashierShiftController::class, '
     ->whereNumber('shift')->middleware('hotel.permission:cashier.write')->middleware('throttle:20,1');
 Route::post('/cashier-shifts/{shift}/close', [CashierShiftController::class, 'close'])
     ->whereNumber('shift')->middleware('hotel.permission:cashier.write')->middleware('throttle:20,1');
+
+Route::post('/group-reservations/{group}/payment-receipts', \App\Http\Controllers\Api\GroupPaymentController::class)
+    ->whereNumber('group')->middleware('hotel.permission:cashier.write')->middleware('throttle:20,1');
