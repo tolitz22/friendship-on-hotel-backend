@@ -64,16 +64,36 @@ final class RoomCalendarController
         if (isset($input['search']) && trim($input['search']) !== '') {
             $rooms->where('rm.number', 'like', '%'.addcslashes(trim($input['search']), '%_\\').'%');
         }
+        // Flag legacy inconsistent groups without changing operational occupancy.
+        $mixedGroups = DB::table('group_reservation_members as member')
+            ->join('reservation_records as record', function ($join): void {
+                $join->on('record.id', '=', 'member.reservation_record_id')
+                    ->on('record.hotel_id', '=', 'member.hotel_id');
+            })
+            ->where('member.hotel_id', $hotel->id)
+            ->groupBy('member.group_reservation_id')
+            ->havingRaw("COUNT(DISTINCT COALESCE(record.lifecycle_state, 'unknown')) > 1")
+            ->pluck('member.group_reservation_id')->all();
+        $mixedBookingIds = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+            ->whereIn('group_reservation_id', $mixedGroups)->pluck('reservation_record_id')->all();
+
         // Match rooms before pagination, but keep all occupancy records for those
         // rooms so the display filter cannot weaken overlap or availability checks.
         if (isset($input['booking_status'])) {
             $matching = DB::table('reservation_records')
                 ->where('hotel_id', $hotel->id)
                 ->where('check_in', '<', $input['end'])->where('check_out', '>', $input['start']);
-            if ($input['booking_status'] === 'unknown') {
-                $matching->whereNull('lifecycle_state');
+            if ($input['booking_status'] === 'needs_review') {
+                $matching->whereIn('id', $mixedBookingIds)->where(function ($query): void {
+                    $query->whereNull('lifecycle_state')->orWhereNotIn('lifecycle_state', ['cancelled', 'no_show']);
+                });
             } else {
-                $matching->where('lifecycle_state', $input['booking_status']);
+                $matching->whereNotIn('id', $mixedBookingIds);
+                if ($input['booking_status'] === 'unknown') {
+                    $matching->whereNull('lifecycle_state');
+                } else {
+                    $matching->where('lifecycle_state', $input['booking_status']);
+                }
             }
             $matchingBookings = $matching->get(['id', 'assigned_room_id', 'check_in', 'check_out']);
             $matchingRoomIds = $this->bookingSegments($hotel, $matchingBookings, $input)
@@ -176,7 +196,8 @@ final class RoomCalendarController
                     'id' => (string) $r->id, 'reference' => $r->reference,
                     'roomId' => (string) $r->assigned_room_id,
                     'checkIn' => $r->check_in, 'checkOut' => $r->check_out,
-                    'status' => $r->lifecycle_state,
+                    'status' => in_array((string) $r->id, array_map('strval', $mixedBookingIds), true) ? 'needs_review' : $r->lifecycle_state,
+                    'roomStatus' => $r->lifecycle_state,
                     'groupId' => $r->group_id === null ? null : (string) $r->group_id,
                     'groupReference' => $r->group_reference,
                     'groupName' => $r->group_name,
