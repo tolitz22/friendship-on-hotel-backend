@@ -77,13 +77,25 @@ final class ConsolidatedBookingBillController
                 $rooms[] = array_replace($room, ['statement' => $statement, 'amounts' => $amounts]);
             }
 
+            $receipts = DB::table('consolidated_payment_receipts as p')
+                ->leftJoin('users as u', 'u.id', '=', 'p.actor_id')
+                ->where('p.hotel_id', $hotel->id)->whereIn('p.booking_id', $ids)
+                ->orderByDesc('p.id')->get(['p.*', 'u.name as actor_name'])
+                ->map(function ($row): array {
+                    $saved = json_decode($row->receipt_snapshot, true, 512, JSON_THROW_ON_ERROR);
+                    return ['receiptId' => (string) $row->id, 'reference' => $row->reference,
+                        'method' => $row->method, 'currency' => $row->currency,
+                        'amountMinor' => (int) $row->amount_minor, 'actorName' => $row->actor_name,
+                        'createdAt' => (string) $row->created_at,
+                        'roomPayments' => $saved['roomPayments']];
+                })->values();
             return response()->json(['data' => [
                 'hotelId' => (string) $hotel->id,
                 'bookingId' => (string) $primary->id,
                 'requestedBookingId' => (string) $booking,
                 'groupId' => $groupId === null ? null : (string) $groupId,
                 'reference' => $primary->reference, 'roomCount' => count($rooms),
-                'rooms' => $rooms, 'currencies' => array_values($totals),
+                'rooms' => $rooms, 'currencies' => array_values($totals), 'receipts' => $receipts,
                 'complete' => $complete, 'allFoliosSigned' => $complete && $allSigned,
                 'allFoliosFinanciallyClear' => $complete && $allClear,
             ], 'meta' => ['readOnly' => true, 'finalInvoice' => false,
