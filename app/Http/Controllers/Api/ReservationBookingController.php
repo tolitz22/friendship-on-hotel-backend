@@ -22,6 +22,7 @@ final class ReservationBookingController
             'bookingSource' => ['sometimes', 'required', 'string', Rule::in(BookingSource::STAFF)],
             'guestId' => ['required', 'integer', 'min:1'],
             'roomTypeId' => ['required', 'integer', 'min:1'],
+            'assignedRoomId' => ['sometimes', 'required', 'integer', 'min:1'],
             'ratePlanId' => ['sometimes', 'integer', 'min:1'],
             'taxReviewToken' => ['sometimes', 'string', 'regex:/^[a-f0-9]{64}$/'],
             'dynamicQuoteToken' => ['sometimes', 'string', 'regex:/^[a-f0-9]{64}$/'],
@@ -36,12 +37,18 @@ final class ReservationBookingController
         ])->validate();
 
         abort_if((isset($data['corporateCode']) || isset($data['promoCode'])) && ! isset($data['dynamicQuoteToken']), 422, 'Review a dynamic quote before using an eligibility code.');
-        $result = $bookings->create($hotel, (int) $request->user()->id, $data);
+        $create = function () use ($bookings, $hotel, $request, $data): JsonResponse {
+            $result = $bookings->create($hotel, (int) $request->user()->id, $data);
+            return response()->json(['data' => $result], $result['idempotentReplay'] ? 200 : 201);
+        };
 
-        return response()->json(
-            ['data' => $result],
-            $result['idempotentReplay'] ? 200 : 201
-        );
+        if (isset($data['assignedRoomId'])) {
+            return app(\App\Http\Middleware\EnsureHotelPermission::class)->handle(
+                $request, $create, 'booking.assign_room'
+            );
+        }
+
+        return $create();
     }
 
     public function checkIn(Request $request, Hotel $hotel, string $booking, ReservationStayLifecycleService $lifecycle): JsonResponse
