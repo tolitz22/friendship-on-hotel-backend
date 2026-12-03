@@ -21,6 +21,9 @@ final class ReservationBookingController
         $data = Validator::make($request->all(), [
             'idempotencyKey' => ['required', 'string', 'min:8', 'max:100'],
             'bookingSource' => ['sometimes', 'required', 'string', Rule::in(BookingSource::STAFF)],
+            'complimentary' => ['sometimes', 'required', 'array:reason,remarks'],
+            'complimentary.reason' => ['required_with:complimentary', 'string', 'max:120'],
+            'complimentary.remarks' => ['nullable', 'string', 'max:1000'],
             'guestId' => ['required', 'integer', 'min:1'],
             'roomTypeId' => ['required', 'integer', 'min:1'],
             'assignedRoomId' => ['sometimes', 'required', 'integer', 'min:1'],
