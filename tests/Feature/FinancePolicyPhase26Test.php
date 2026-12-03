@@ -13,6 +13,7 @@ use Laravel\Sanctum\Sanctum;
 function phase26Fixture(): array
 {
     $hotel = Hotel::create(['name' => 'Phase26 Property', 'currency' => 'PHP']);
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Standard', 'max_occupancy' => 2]);
     Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'number' => 'P26-1']);
     $guest = $hotel->guests()->create(['first_name' => 'Guest', 'last_name' => 'Phase26']);
