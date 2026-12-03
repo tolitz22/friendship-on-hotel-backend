@@ -121,6 +121,25 @@ final class SimplifiedCashCheckoutPolicy
             return;
         }
         $charges = (int) $statement['netRecordedChargesMinor'];
+        if ($charges === 0) {
+            $booking = DB::table('reservation_records')->where('hotel_id', $hotel->id)
+                ->where('id', $bookingId)->first();
+            if (!empty($booking->is_complimentary)
+                && !empty($booking->complimentary_authorized_by)
+                && !empty($booking->complimentary_authorized_at)
+                && trim((string) $booking->complimentary_reason) !== ''
+                && $statement['canSignOff']
+                && $statement['charges'] === []
+                && $statement['adjustments'] === []
+                && $statement['payments'] === []
+                && $statement['refunds'] === []
+                && $statement['allocations'] === []
+                && !config('financial_accounting.enable_live_folio_tax', false)) {
+                // A genuinely empty authorized complimentary folio needs no cash
+                // receipt or cashier shift. recordCheckout retains a zero-cash audit.
+                return;
+            }
+        }
         if ($charges <= 0) {
             throw new HttpException(409, 'Zero or negative guest charges require a reviewed complimentary-stay or credit policy.');
         }
