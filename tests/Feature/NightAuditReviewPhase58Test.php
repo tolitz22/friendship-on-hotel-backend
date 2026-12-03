@@ -14,6 +14,7 @@ use Laravel\Sanctum\Sanctum;
 function phase58Actors(): array
 {
     $hotel=Hotel::create(['name'=>'Phase58 Hotel','timezone'=>'Asia/Manila','currency'=>'PHP']);
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $manager=User::create(['name'=>'Audit manager','email'=>uniqid('phase58-',true).'@example.test',
         'password'=>'Password123456!']);
     $desk=User::create(['name'=>'Front desk clerk','email'=>uniqid('phase58-',true).'@example.test',
