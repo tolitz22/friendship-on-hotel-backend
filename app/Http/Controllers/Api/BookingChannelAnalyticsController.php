@@ -145,6 +145,43 @@ final class BookingChannelAnalyticsController
         }
         unset($source);
 
+        // Complimentary amounts are whole-booking waived values, not revenue.
+        // Use arrival cohorts for value and clipped stay dates for booked nights.
+        $comp = DB::table('reservation_records as r')
+            ->leftJoin('reservation_folios as f', function ($join): void {
+                $join->on('f.reservation_record_id', '=', 'r.id')->on('f.hotel_id', '=', 'r.hotel_id');
+            })->where('r.hotel_id', $hotel->id)->where('r.is_complimentary', true)
+            ->whereIn('r.lifecycle_state', ['confirmed', 'checked_in', 'checked_out'])
+            ->where('r.check_in', '<', $end->toDateString())->where('r.check_out', '>', $start->toDateString());
+        $complimentary = ['roomReservations' => 0, 'bookedRoomNights' => 0,
+            'checkedOutScheduledRoomNights' => 0, 'arrivalRoomReservations' => 0,
+            'arrivalCohortWaivedValueMinor' => 0, 'arrivalCohortMissingValueCount' => 0];
+        (clone $comp)->select('r.id', 'r.check_in', 'r.check_out', 'r.lifecycle_state',
+            'r.complimentary_room_value_minor', 'f.currency')
+            ->chunkById(250, function ($records) use (&$complimentary, $start, $end, $currency): void {
+                foreach ($records as $record) {
+                    $arrival = CarbonImmutable::parse($record->check_in, $start->timezone)->startOfDay();
+                    $departure = CarbonImmutable::parse($record->check_out, $start->timezone)->startOfDay();
+                    $nights = (int) max(0, $arrival->max($start)->diffInDays($departure->min($end), false));
+                    $complimentary['roomReservations']++;
+                    $complimentary['bookedRoomNights'] += $nights;
+                    if ($record->lifecycle_state === 'checked_out') {
+                        $complimentary['checkedOutScheduledRoomNights'] += $nights;
+                    }
+                    if ($arrival->gte($start) && $arrival->lt($end)) {
+                        $complimentary['arrivalRoomReservations']++;
+                        if ($record->currency !== $currency || $record->complimentary_room_value_minor === null) {
+                            $complimentary['arrivalCohortMissingValueCount']++;
+                        } else {
+                            $complimentary['arrivalCohortWaivedValueMinor'] += (int) $record->complimentary_room_value_minor;
+                        }
+                    }
+                }
+            }, 'r.id', 'id');
+        if ($complimentary['arrivalCohortMissingValueCount'] > 0) {
+            $complimentary['arrivalCohortWaivedValueMinor'] = null;
+        }
+
         // Checkout-start cohort, not unique website visitors. Public holds are
         // deduplicated by the existing checkout idempotency constraints.
         $holds = DB::table('online_booking_holds')->where('hotel_id', $hotel->id)
@@ -155,7 +192,7 @@ final class BookingChannelAnalyticsController
 
         return response()->json(['data' => [
             'hotelId' => (string) $hotel->id, 'from' => $input['from'], 'to' => $input['to'],
-            'currency' => $currency, 'channels' => array_values($rows), 'sources' => array_values($sources),
+            'currency' => $currency, 'complimentary' => $complimentary, 'channels' => array_values($rows), 'sources' => array_values($sources),
             'postedRoomRevenueMinor' => $totalRevenue,
             'unattributedRevenueMinor' => $revenueAvailable ? $unattributed : null,
             'website' => ['checkoutStarts' => $started, 'confirmedCheckouts' => $converted,
@@ -164,6 +201,8 @@ final class BookingChannelAnalyticsController
             'bookingDateBasis' => 'hotel_local_created_at_current_status',
             'revenueDateBasis' => 'posting_business_date_unreconciled',
             'bookingValueBasis' => 'effective_folio_charges_priced_confirmed_and_stayed_bookings',
+            'complimentaryNightBasis' => 'scheduled_stay_overlap_current_status_not_physical_occupancy',
+            'complimentaryValueBasis' => 'whole_stay_waived_value_arrival_cohort_not_earned_revenue',
             'conversionDateBasis' => 'hotel_local_hold_created_at_current_status',
         ]])->header('Cache-Control', 'private, no-store');
     }
