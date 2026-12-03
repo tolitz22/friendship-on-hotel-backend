@@ -155,8 +155,9 @@ it('holds and confirms all rooms atomically without accepting online money', fun
     $duplicatePayment=false;
     $paidTimes=[];
     $liveRefs=[];
+    $payoutReturned=false;$payoutMismatch=false;
     \Illuminate\Support\Facades\Http::preventStrayRequests();
-    \Illuminate\Support\Facades\Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$sessionNumber,&$refs,&$paidMode,&$wrongAmount,&$duplicatePayment,&$paidTimes,&$liveRefs) {
+    \Illuminate\Support\Facades\Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$sessionNumber,&$refs,&$paidMode,&$wrongAmount,&$duplicatePayment,&$paidTimes,&$liveRefs,&$payoutReturned,&$payoutMismatch) {
         if ($request->method()==='POST' && $request->url()==='https://api.paymongo.com/v2/checkout_sessions') {
             $attrs=$request->data()['data']['attributes'];
             expect($attrs['line_items'][0]['amount'])->toBe(308000);
@@ -164,6 +165,24 @@ it('holds and confirms all rooms atomically without accepting online money', fun
             $refs[$session]=$attrs['reference_number'];
             return \Illuminate\Support\Facades\Http::response(['data'=>['id'=>$session,'attributes'=>[
                 'livemode'=>false,'reference_number'=>$refs[$session],'checkout_url'=>'https://checkout.paymongo.com/'.$session,
+            ]]]);
+        }
+        if(str_contains($request->url(),'/v1/payouts/po_multifixture')){
+            $payoutId=str_contains($request->url(),'/po_multifixture2')?'po_multifixture2':'po_multifixture';
+            if(str_contains($request->url(),'/transactions')){
+                $rows=[];
+                foreach([1,2] as $n)$rows[]=['id'=>'pay_multilive'.$n,'type'=>'payment','attributes'=>[
+                    'balance_transaction_id'=>'bal_multifixture'.$n,'organization_id'=>'org_multifixture',
+                    'payout_id'=>$payoutId,'livemode'=>true,'currency'=>'PHP','amount'=>308000,'fee'=>$payoutMismatch?7600:7700,'net_amount'=>$payoutMismatch?300400:300300,
+                ]];
+                return \Illuminate\Support\Facades\Http::response(['data'=>$rows,'pagination'=>['next_cursor'=>null]]);
+            }
+            $status=$payoutReturned?'returned':'deposited';
+            return \Illuminate\Support\Facades\Http::response(['data'=>['id'=>$payoutId,'type'=>'payout','attributes'=>[
+                'organization'=>['id'=>'org_multifixture'],'currency'=>'PHP','status'=>$status,'bank_id'=>'bank_multi',
+                'bank_account_number'=>'000123456789','last_payout_transfer'=>['id'=>'transfer_multi_fixture','receiver_account_number'=>'000123456789','status'=>$status],
+                'amount'=>616000,'fee'=>$payoutMismatch?15200:15400,'net_amount'=>$payoutMismatch?600800:600600,'converted_net_amount'=>$payoutMismatch?600800:600600,
+                'status_updated_at'=>now()->timestamp,
             ]]]);
         }
         $session=basename($request->url());
@@ -352,7 +371,60 @@ it('holds and confirms all rooms atomically without accepting online money', fun
     expect($integrity->group($hotel,$groupId)['integrityValid'])->toBeTrue();
     expect($gateway->findings($hotel,$secondFolio))->toBe([]);
 
-
+    // OB-11.7E: bank payout covers two original consolidated receipts,
+    // not four rooms; return restores clearing without reversing deposits.
+    DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->update(['business_date'=>$day]);
+    $credentials=json_decode(config('online_payments.live_credentials'),true);
+    $credentials[(string)$hotel->id]['payoutOrganizationId']='org_multifixture';
+    $credentials[(string)$hotel->id]['payoutBankDestinationSha256']=hash('sha256','bank_multi:000123456789');
+    config(['online_payments.live_credentials'=>json_encode($credentials),'online_payments.live_payout_enabled'=>true,
+        'online_payments.live_payout_return_enabled'=>true,'online_payments.multi_room_payout_enabled'=>false]);
+    $payoutPath=$base.'/online-booking-live-payouts';
+    $bank=['providerPayoutId'=>'po_multifixture','bankNetMinor'=>600600,'bankDepositDate'=>$day,
+        'bankReference'=>'BANK-MULTI-001','statementReference'=>'STMT-MULTI-001','statementSha256'=>str_repeat('d',64)];
+    $this->postJson($payoutPath,$bank)->assertConflict();
+    config(['online_payments.multi_room_payout_enabled'=>true]);
+    $this->postJson($payoutPath,[...$bank,'bankNetMinor'=>600599])->assertUnprocessable();
+    $payoutMismatch=true;
+    $this->postJson($payoutPath,[...$bank,'bankNetMinor'=>600800])->assertConflict();
+    $payoutMismatch=false;
+    $payout=$this->postJson($payoutPath,$bank)->assertOk()->assertJsonPath('data.status','pending')
+        ->assertJsonPath('data.paymentCount',2)->assertJsonPath('data.multiRoomPaymentCount',2)
+        ->assertJsonPath('data.multiRoomNetMinor',600600)->json('data.id');
+    $this->postJson($payoutPath,$bank)->assertOk()->assertJsonPath('data.id',$payout);
+    $this->postJson($payoutPath,[...$bank,'providerPayoutId'=>'po_multifixture2','bankReference'=>'BANK-MULTI-002'])->assertConflict();
+    expect(DB::table('live_gateway_payout_multi_items')->count())->toBe(2);
+    expect(DB::table('gateway_payout_transaction_claims')->where('owner_id',$payout)->count())->toBe(2);
+    $review=['decision'=>'post','note'=>'Independently matched synthetic consolidated statement','bankEvidenceReviewed'=>true];
+    $this->postJson($payoutPath.'/'.$payout.'/review',$review)->assertForbidden();
+    Sanctum::actingAs($reviewer,['hotel:read','hotel:write']);
+    $journal=$this->postJson($payoutPath.'/'.$payout.'/review',$review)->assertOk()->assertJsonPath('data.status','posted')->json('data.journalId');
+    $this->postJson($payoutPath.'/'.$payout.'/review',$review)->assertOk()->assertJsonPath('data.journalId',$journal);
+    $this->getJson($payoutPath)->assertOk()->assertJsonPath('data.metrics.ledgerClearingMinor',0)->assertJsonPath('data.metrics.reconciled',true);
+    $payoutLines=DB::table('financial_posting_lines')->where('journal_id',$journal)->orderBy('line_number')->get();
+    expect($payoutLines->pluck('account_code')->all())->toBe(['hotel_bank','gateway_clearing']);
+    expect((int)$payoutLines[0]->debit_minor)->toBe(600600);
+    expect((int)$payoutLines[1]->credit_minor)->toBe(600600);
+    // Detect a changed payout item without silently reassigning a transaction.
+    DB::table('live_gateway_payout_multi_items')->where('checkout_id',$liveId)->update(['balance_transaction_id'=>'bal_corrupt']);
+    expect($closing->pendingReviewBlockers((int)$hotel->id))->toHaveKey('multi_room_payout_integrity');
+    $this->getJson($payoutPath)->assertOk()->assertJsonPath('data.metrics.reconciled',false);
+    DB::table('live_gateway_payout_multi_items')->where('checkout_id',$liveId)->update(['balance_transaction_id'=>'bal_multifixture1']);
+    $payoutReturned=true;
+    Sanctum::actingAs($user,['hotel:read','hotel:write']);
+    $return=['bankAmountMinor'=>600600,'bankReturnDate'=>$day,'bankReference'=>'RETURN-MULTI-001',
+        'statementReference'=>'RETURN-STMT-MULTI','statementSha256'=>str_repeat('e',64),'bankEvidenceReviewed'=>true];
+    $this->postJson($payoutPath.'/'.$payout.'/return',$return)->assertOk()->assertJsonPath('data.status','pending');
+    $returnReview=['note'=>'Independently reviewed synthetic bank return','bankEvidenceReviewed'=>true];
+    $this->postJson($payoutPath.'/'.$payout.'/return/review',$returnReview)->assertForbidden();
+    Sanctum::actingAs($reviewer,['hotel:read','hotel:write']);
+    $reversal=$this->postJson($payoutPath.'/'.$payout.'/return/review',$returnReview)->assertOk()->assertJsonPath('data.status','posted')->json('data.journalId');
+    $this->postJson($payoutPath.'/'.$payout.'/return/review',$returnReview)->assertOk()->assertJsonPath('data.journalId',$reversal);
+    $this->getJson($payoutPath)->assertOk()->assertJsonPath('data.metrics.ledgerClearingMinor',600600)
+        ->assertJsonPath('data.metrics.returnedPayoutMinor',600600)->assertJsonPath('data.metrics.reconciled',true);
+    expect($integrity->group($hotel,$groupId)['remainingDepositMinor'])->toBe(0);
+    expect(DB::table('multi_room_deposit_applications')->count())->toBe(2);
+    expect(DB::table('live_gateway_payout_multi_items')->count())->toBe(2);
 
 
 });

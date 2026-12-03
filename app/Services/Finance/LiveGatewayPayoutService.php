@@ -160,6 +160,10 @@ final class LiveGatewayPayoutService
             if($target==='posted'){
                 abort_if(\App\Domain\Reservations\LiveGatewayWebhookService::returnedPayout((int)$hotel->id,$row->provider_payout_id),409,'Returned payout requires reviewed reconciliation.');
                 abort_unless($e!==null&&hash_equals($row->provider_evidence_sha256,$e['provider_evidence_sha256']),409,'Provider payout changed. Reject and investigate.');
+                foreach(['provider_payout_id','merchant_id','organization_id','credential_fingerprint','bank_destination_sha256','provider_deposit_date'] as $field)
+                    abort_unless($row->{$field}===$e[$field],409,'Stored payout identity changed.');
+                foreach(['gross_minor','fee_minor','net_minor','refund_offset_minor'] as $field)
+                    abort_unless((int)$row->{$field}===$e[$field],409,'Stored payout amount changed.');
                 $clock=DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->lockForUpdate()->first();
                 abort_unless($clock!==null&&$clock->status==='open'&&$clock->business_date===$row->bank_deposit_date,409,'Bank deposit must match the open business date.');
                 $stored=$this->items($id);
@@ -207,12 +211,28 @@ final class LiveGatewayPayoutService
         $offsets=DB::table('live_gateway_payout_refunds')->where('payout_id',$row->id)->get();
         abort_unless((int)$offsets->sum('deduction_minor')===(int)$row->refund_offset_minor
             &&(int)$items->sum('net_minor')-(int)$row->refund_offset_minor===(int)$row->net_minor,409,'Payout refund offset total mismatch.');
+        $refundProofs=[];
         foreach($offsets as $s){
             $e=DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('id',$s->exception_id)->first();
             abort_unless($e!==null&&$e->kind==='refund'&&$e->status==='posted'&&$e->refund_journal_id!==null
                 &&$e->merchant_id===$row->merchant_id&&$e->organization_id===$row->organization_id&&$e->provider_payout_id===$row->provider_payout_id
                 &&$e->balance_transaction_id===$s->balance_transaction_id&&(int)$e->deduction_minor===(int)$s->deduction_minor
                 &&hash_equals($e->evidence_sha256,$s->evidence_sha256),409,'Payout refund linkage mismatch.');
+            GatewayPayoutTransactionClaim::verify($hotel,$s->balance_transaction_id,'refund',$row->id);
+            $refundProofs[$e->provider_resource_id]=['merchant_id'=>$e->merchant_id,'organization_id'=>$e->organization_id,'provider_payout_id'=>$e->provider_payout_id,
+                'provider_resource_id'=>$e->provider_resource_id,'balance_transaction_id'=>$e->balance_transaction_id,'provider_payment_id'=>$e->provider_payment_id,'kind'=>'refund',
+                'amount_minor'=>(int)$e->amount_minor,'fee_minor'=>(int)$e->fee_minor,'deduction_minor'=>(int)$e->deduction_minor,
+                'provider_transaction_at'=>\Carbon\CarbonImmutable::parse($e->provider_transaction_at,config('app.timezone','UTC'))->toDateTimeString(),'evidence_sha256'=>$e->evidence_sha256];
+        }
+        if($items->contains(fn($i)=>$i->checkout_id!==null)){
+            $data=['provider_payout_id'=>$row->provider_payout_id,'merchant_id'=>$row->merchant_id,'organization_id'=>$row->organization_id,
+                'credential_fingerprint'=>$row->credential_fingerprint,'bank_destination_sha256'=>$row->bank_destination_sha256,
+                'gross_minor'=>(int)$row->gross_minor,'fee_minor'=>(int)$row->fee_minor,'net_minor'=>(int)$row->net_minor,'provider_deposit_date'=>$row->provider_deposit_date];
+            $proofs=$items->map(fn($i)=>['provider_payment_id'=>$i->provider_payment_id,'balance_transaction_id'=>$i->balance_transaction_id,
+                'gross_minor'=>(int)$i->gross_minor,'fee_minor'=>(int)$i->fee_minor,'net_minor'=>(int)$i->net_minor])->all();
+            ksort($refundProofs,SORT_STRING);
+            $digest=hash('sha256',json_encode($refundProofs===[]?[$data,$proofs]:[$data,$proofs,array_values($refundProofs)],JSON_THROW_ON_ERROR));
+            abort_unless(hash_equals($row->provider_evidence_sha256,$digest)&&$row->reviewed_by!==null&&(int)$row->reviewed_by!==(int)$row->prepared_by,409,'Consolidated payout evidence or independent review mismatch.');
         }
         foreach ($items as $item) {
             GatewayPayoutTransactionClaim::verify($hotel,$item->balance_transaction_id,'payment',$row->id,$item->checkout_id!==null);
@@ -227,6 +247,15 @@ final class LiveGatewayPayoutService
                 && $r->provider_payment_id===$item->provider_payment_id && (int)$r->gross_minor===(int)$item->gross_minor
                 && (int)$r->fee_minor===(int)$item->fee_minor && (int)$r->net_minor===(int)$item->net_minor,409,'Payout receipt linkage mismatch.');
         }
+    }
+    public function hasMultiRoomIntegrityIssue(Hotel $hotel): bool
+    {
+        if(!Schema::hasTable('live_gateway_payout_multi_items'))return false;
+        foreach($this->query($hotel)->where('status','posted')->whereExists(fn($q)=>$q->selectRaw('1')->from('live_gateway_payout_multi_items as m')->whereColumn('m.payout_id','live_gateway_payouts.id'))->get() as $row){
+            try{$this->verifyPosted($hotel,$row,app(LiveGatewayPayoutReturnService::class)->verifiedReversal($hotel,$row));}
+            catch(\Throwable){return true;}
+        }
+        return false;
     }
     public function integrity(Hotel $hotel): array
     {

@@ -38,6 +38,7 @@ final class FinancialBusinessDayCloseService
             $multi=app(MultiRoomDepositIntegrity::class)->report(\App\Models\Hotel::findOrFail($hotelId));
             if ($multi['issues']!==[]) $blockers['multi_room_gateway_integrity']='Repair consolidated receipt and room deposit integrity before closing.';
             if ($multi['pending']>0||$multi['unapplied']>0) $blockers['multi_room_gateway_recovery']='Resolve unapplied or unconverted consolidated payments before closing.';
+            if(app(LiveGatewayPayoutService::class)->hasMultiRoomIntegrityIssue(\App\Models\Hotel::findOrFail($hotelId))) $blockers['multi_room_payout_integrity']='Repair consolidated payout evidence and bank journal integrity before closing.';
         }
 
         if (Schema::hasTable('live_gateway_payouts') && DB::table('live_gateway_payouts')
