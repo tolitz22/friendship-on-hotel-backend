@@ -396,13 +396,16 @@ final class CashierShiftService
             // In simplified cashier mode, registering an actual cash tender
             // in the employee's own open shift replaces routine manager
             // confirmation. This is NOT independent verification or settlement.
-            $autoConfirmed = config('financial_accounting.simplified_cashier_mode', false)
-                && $hasTender && $record->status === 'pending_review';
+            $autoConfirmed = $record->status === 'pending_review'
+                && ((config('financial_accounting.simplified_cashier_mode', false) && $hasTender)
+                    || (in_array($lifecycle, ['confirmed', 'checked_in'], true)
+                        && !PaymentReviewPolicy::requiresIndependentReview($hotel, $bookingId)));
             if ($autoConfirmed) {
                 DB::table('folio_payment_records')->where('hotel_id', $hotel->id)
                     ->where('id', $record->id)->update([
                         'status' => 'staff_confirmed',
-                        'review_note' => 'Cash receipt captured in the owning cashier shift under simplified cash policy; independent shift reconciliation pending.',
+                        'reviewed_by' => $actor,
+                        'review_note' => 'Cash receipt attested by owning cashier; independent shift reconciliation remains separate.',
                         'updated_at' => now(),
                     ]);
             }
