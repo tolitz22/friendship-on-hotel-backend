@@ -369,11 +369,18 @@ final class FolioAccountingService
                     throw new HttpException(422, 'Explain why the guest made a second payment (at least 12 characters).');
                 }
             }
+            // Recording a received bank transfer is the authorized staff attestation.
+            // Independent settlement evidence and exceptional workflows remain separate.
+            $autoConfirm = $input['method'] === 'bank_transfer'
+                && !PaymentReviewPolicy::requiresIndependentReview($hotel, $bookingId);
+            $status = $autoConfirm ? 'staff_confirmed' : 'pending_review';
             $id = DB::table('folio_payment_records')->insertGetId([
                 'hotel_id' => $hotel->id, 'folio_id' => $folio->id,
                 'request_key' => $input['requestKey'], 'payload_sha256' => $fingerprint,
                 'method' => $input['method'], 'reference' => $reference,
-                'amount_minor' => $input['amountMinor'], 'status' => 'pending_review',
+                'amount_minor' => $input['amountMinor'], 'status' => $status,
+                'reviewed_by' => $autoConfirm ? $actor : null,
+                'review_note' => $autoConfirm ? 'Receipt attested by recording staff; not independent bank verification.' : null,
                 'recorded_by' => $actor, 'created_at' => now(), 'updated_at' => now(),
             ]);
             if ($matching !== null) {
@@ -385,7 +392,7 @@ final class FolioAccountingService
                     'created_at' => now(),
                 ]);
             }
-            return ['id' => (string) $id, 'status' => 'pending_review', 'replayed' => false];
+            return ['id' => (string) $id, 'status' => $status, 'replayed' => false];
         }, 3);
     }
 
