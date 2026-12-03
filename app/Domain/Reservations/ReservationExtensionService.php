@@ -18,6 +18,8 @@ final class ReservationExtensionService
         return DB::transaction(function () use ($hotel, $actor, $bookingId, $input): array {
             app(ReadinessWriteGuard::class)->lockHotel($hotel);
             $booking = $hotel->reservationRecords()->whereKey($bookingId)->lockForUpdate()->firstOrFail();
+            abort_if((bool) ($booking->is_complimentary ?? false), 409,
+                'Complimentary stay extensions require a reviewed waiver and are not yet enabled.');
             $today = now($hotel->timezone ?: 'Asia/Manila')->toDateString();
             $departure = $booking->check_out->toDateString();
             if ($booking->lifecycle_state !== 'checked_in' || $booking->assigned_room_id === null) {
