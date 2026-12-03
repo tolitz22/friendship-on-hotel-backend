@@ -95,6 +95,16 @@ final class ReservationBookingController
             abort_unless($records->every(fn ($row) => in_array($row->lifecycle_state, [$expected, $next], true)), 409,
                 'All linked rooms must be eligible for this booking action.');
             abort_unless($records->contains(fn ($row) => $row->lifecycle_state === $expected), 409, 'The booking is already in the requested state.');
+            if ($operation === 'check_out') {
+                // Preflight every room before any lifecycle, keycard or turnover mutation.
+                foreach ($records as $row) {
+                    try {
+                        app(\App\Domain\Reservations\ConsolidatedCheckoutPolicy::class)->requirePaid($hotel, (int) $row->id);
+                    } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+                        abort($exception->getStatusCode(), $row->reference.': '.$exception->getMessage());
+                    }
+                }
+            }
             $selected = null;
             $results = [];
             foreach ($records as $row) {
