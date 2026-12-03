@@ -18,15 +18,42 @@ final class LiveGatewayPayoutService
     {
         return array_map(fn($l)=>['account_code'=>$l['accountCode'],'debit_minor'=>$l['debitMinor'],'credit_minor'=>$l['creditMinor']],GatewayAccountingPlan::payout($net));
     }
+    private function items(string $id): \Illuminate\Support\Collection
+    {
+        $single=DB::table('live_gateway_payout_items')->where('payout_id',$id)->get()->map(fn($r)=>(object)[...(array)$r,'checkout_id'=>null]);
+        $multi=DB::table('live_gateway_payout_multi_items')->where('payout_id',$id)->get()->map(fn($r)=>(object)[...(array)$r,'hold_id'=>null]);
+        return $single->concat($multi)->sortBy('provider_payment_id',SORT_STRING)->values();
+    }
+
+    private function multiReceipt(Hotel $hotel,object $r,array $item,string $merchant): object
+    {
+        abort_unless($r->merchant_id===$merchant&&in_array($r->status,['converted','unapplied_posted'],true)
+            &&$r->provider_payment_id===$item['provider_payment_id']
+            &&(int)$r->gross_minor===$item['gross_minor']&&(int)$r->fee_minor===$item['fee_minor']
+            &&(int)$r->net_minor===$item['net_minor'],409,'Consolidated payout receipt mismatch.');
+        $integrity=app(MultiRoomDepositIntegrity::class);
+        $integrity->validate($hotel,$r);
+        $integrity->assertNoRefundOrDispute($hotel,$r->provider_payment_id);
+        abort_if(DB::table('multi_room_live_allocations as a')->join('folio_refund_requests as f','f.payment_record_id','=','a.folio_payment_record_id')
+            ->where('a.checkout_id',$r->checkout_id)->exists(),409,'Consolidated refund history requires dedicated reconciliation.');
+        return (object)[...(array)$r,'hold_id'=>null];
+    }
+
     private function receipt(Hotel $hotel,array $item,string $merchant): object
     {
         $r=DB::table('online_booking_live_receipts')->where('hotel_id',$hotel->id)->where('provider_payment_id',$item['provider_payment_id'])->lockForUpdate()->first();
-        abort_unless($r!==null&&$r->merchant_id===$merchant&&in_array($r->status,['converted','unapplied_posted','refunded'],true)&&$r->mode==='live'
+        if($r===null){
+            abort_unless(config('online_payments.multi_room_payout_enabled',false),409,'Multi-room payout reconciliation is disabled.');
+            $multi=DB::table('multi_room_live_receipts')->where('hotel_id',$hotel->id)->where('provider_payment_id',$item['provider_payment_id'])->lockForUpdate()->first();
+            abort_unless($multi!==null,409,'Payout contains unknown payment.');
+            return $this->multiReceipt($hotel,$multi,$item,$merchant);
+        }
+        abort_unless($r->merchant_id===$merchant&&in_array($r->status,['converted','unapplied_posted','refunded'],true)&&$r->mode==='live'
             && (int)$r->gross_minor===$item['gross_minor']&&(int)$r->fee_minor===$item['fee_minor']&&(int)$r->net_minor===$item['net_minor'],409,'Payout includes unknown, unapplied or mismatched receipt.');
         LiveBookingRefundService::assertNoUnresolved($hotel,$r->provider_payment_id);
         if($r->status!=='converted'){
             app(LiveGatewayRefundPostingService::class)->verifiedUnconvertedReceipt($hotel,$r);
-            return $r;
+            return (object)[...(array)$r,'checkout_id'=>null];
         }
         $p=DB::table('folio_payment_records')->where('hotel_id',$hotel->id)->where('id',$r->folio_payment_record_id)->first();
         $f=DB::table('reservation_folios')->where('hotel_id',$hotel->id)->where('reservation_record_id',$r->reservation_record_id)->first();
@@ -35,7 +62,7 @@ final class LiveGatewayPayoutService
         app(LiveBookingRefundService::class)->verifiedPrincipal($hotel,$r,$f,$p);
         abort_if(DB::table('folio_refund_requests as r')->where('r.hotel_id',$hotel->id)->where('r.payment_record_id',$p->id)
             ->whereNotExists(fn($q)=>$q->selectRaw('1')->from('live_booking_refund_links as l')->whereColumn('l.refund_request_id','r.id')->whereColumn('l.hotel_id','r.hotel_id'))->exists(),409,'Unlinked refund history requires reconciliation.');
-        return $r;
+        return (object)[...(array)$r,'checkout_id'=>null];
     }
     private function offset(Hotel $hotel,array $proof,string $payoutId,array $batchPayments):object {
         abort_unless(config('online_payments.live_mixed_payout_enabled',false),409,'Mixed payout reconciliation is disabled.');
@@ -76,19 +103,28 @@ final class LiveGatewayPayoutService
                 return $this->present($existing);
             }
             abort_if(DB::table('live_gateway_payouts')->where('provider_payout_id',$e['provider_payout_id'])->exists()
-                || $this->query($hotel)->where('bank_reference',trim($input['bankReference']))->exists(),409,'Payout or bank reference already used.');
-            $id=(string)Str::uuid();$items=[];
+                || $this->query($hotel)->where('bank_reference',trim($input['bankReference']))->exists()
+                || DB::table('live_gateway_payout_returns')->where('hotel_id',$hotel->id)->where('bank_reference',trim($input['bankReference']))->exists(),409,'Payout or bank reference already used.');
+            $id=(string)Str::uuid();$items=[];$multiItems=[];
             foreach($e['items'] as $item){
                 $receipt=$this->receipt($hotel,$item,$e['merchant_id']);
-                abort_if(DB::table('live_gateway_payout_items')->where('hold_id',$receipt->hold_id)
-                    ->orWhere('balance_transaction_id',$item['balance_transaction_id'])->exists()||DB::table('live_gateway_payout_refunds')->where('balance_transaction_id',$item['balance_transaction_id'])->exists(),409,'Receipt already assigned to payout.');
-                $items[]=['payout_id'=>$id,'hold_id'=>$receipt->hold_id,...$item];
+                GatewayPayoutTransactionClaim::claim($hotel,$item['balance_transaction_id'],'payment',$id);
+                abort_if(DB::table('live_gateway_payout_items')->where('provider_payment_id',$item['provider_payment_id'])->exists()
+                    ||DB::table('live_gateway_payout_multi_items')->where('provider_payment_id',$item['provider_payment_id'])->exists(),409,'Receipt already assigned to payout.');
+                if($receipt->checkout_id!==null){
+                    abort_if(DB::table('live_gateway_payout_multi_items')->where('checkout_id',$receipt->checkout_id)->exists(),409,'Consolidated receipt already assigned.');
+                    $multiItems[]=['payout_id'=>$id,'checkout_id'=>$receipt->checkout_id,...$item];
+                }else{
+                    abort_if(DB::table('live_gateway_payout_items')->where('hold_id',$receipt->hold_id)->exists(),409,'Receipt already assigned.');
+                    $items[]=['payout_id'=>$id,'hold_id'=>$receipt->hold_id,...$item];
+                }
             }
             $offsets=[];
             foreach($e['refunds'] as $proof){
                 $exception=$this->offset($hotel,$proof,$e['provider_payout_id'],array_column($e['items'],'provider_payment_id'));
                 abort_if(DB::table('live_gateway_payout_refunds')->where('exception_id',$exception->id)->orWhere('balance_transaction_id',$exception->balance_transaction_id)->exists()
                     ||DB::table('live_gateway_payout_items')->where('balance_transaction_id',$exception->balance_transaction_id)->exists(),409,'Refund offset already assigned.');
+                GatewayPayoutTransactionClaim::claim($hotel,$exception->balance_transaction_id,'refund',$id);
                 $offsets[]=['payout_id'=>$id,'exception_id'=>$exception->id,'balance_transaction_id'=>$exception->balance_transaction_id,
                     'deduction_minor'=>(int)$exception->deduction_minor,'evidence_sha256'=>$exception->evidence_sha256];
             }
@@ -97,7 +133,8 @@ final class LiveGatewayPayoutService
                 'bank_deposit_date'=>$input['bankDepositDate'],'bank_reference'=>trim($input['bankReference']),
                 'statement_reference'=>trim($input['statementReference']),'statement_sha256'=>$input['statementSha256'],
                 'status'=>'pending','prepared_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
-            DB::table('live_gateway_payout_items')->insert($items);
+            if($items!==[])DB::table('live_gateway_payout_items')->insert($items);
+            if($multiItems!==[])DB::table('live_gateway_payout_multi_items')->insert($multiItems);
             if($offsets!==[])DB::table('live_gateway_payout_refunds')->insert($offsets);
             return $this->present($this->query($hotel)->where('id',$id)->firstOrFail());
         },3);
@@ -125,12 +162,13 @@ final class LiveGatewayPayoutService
                 abort_unless($e!==null&&hash_equals($row->provider_evidence_sha256,$e['provider_evidence_sha256']),409,'Provider payout changed. Reject and investigate.');
                 $clock=DB::table('financial_business_clocks')->where('hotel_id',$hotel->id)->lockForUpdate()->first();
                 abort_unless($clock!==null&&$clock->status==='open'&&$clock->business_date===$row->bank_deposit_date,409,'Bank deposit must match the open business date.');
-                $stored=DB::table('live_gateway_payout_items')->where('payout_id',$id)->orderBy('provider_payment_id')->get();
+                $stored=$this->items($id);
                 abort_unless($stored->count()===count($e['items']),409,'Payout items changed.');
                 foreach($e['items'] as $i=>$item){
                     $r=$this->receipt($hotel,$item,$row->merchant_id);
                     $s=$stored[$i];
-                    abort_unless($s->hold_id===$r->hold_id&&$s->provider_payment_id===$item['provider_payment_id']
+                    GatewayPayoutTransactionClaim::verify($hotel,$s->balance_transaction_id,'payment',$id,$s->checkout_id!==null);
+                    abort_unless($s->hold_id===$r->hold_id&&$s->checkout_id===$r->checkout_id&&$s->provider_payment_id===$item['provider_payment_id']
                         &&$s->balance_transaction_id===$item['balance_transaction_id']&&(int)$s->gross_minor===$item['gross_minor']
                         &&(int)$s->fee_minor===$item['fee_minor']&&(int)$s->net_minor===$item['net_minor'],409,'Payout item evidence changed.');
                 }
@@ -139,6 +177,7 @@ final class LiveGatewayPayoutService
                 foreach($e['refunds'] as $proof){
                     $exception=$this->offset($hotel,$proof,$row->provider_payout_id,array_column($e['items'],'provider_payment_id'));
                     $s=$offsets->get($exception->id);
+                    GatewayPayoutTransactionClaim::verify($hotel,$exception->balance_transaction_id,'refund',$id);
                     abort_unless($s!==null&&$s->balance_transaction_id===$exception->balance_transaction_id
                         &&(int)$s->deduction_minor===(int)$exception->deduction_minor&&hash_equals($s->evidence_sha256,$exception->evidence_sha256),409,'Refund offset evidence changed.');
                 }
@@ -161,11 +200,13 @@ final class LiveGatewayPayoutService
         $actual=DB::table('financial_posting_lines')->where('journal_id',$row->journal_id)->orderBy('line_number')->get()
             ->map(fn($l)=>['account_code'=>$l->account_code,'debit_minor'=>(int)$l->debit_minor,'credit_minor'=>(int)$l->credit_minor])->all();
         abort_unless($actual===$this->lines((int)$row->net_minor),409,'Payout journal amount mismatch.');
-        $items=DB::table('live_gateway_payout_items')->where('payout_id',$row->id);
-        foreach(['gross_minor','fee_minor'] as $field)abort_unless((int)(clone $items)->sum($field)===(int)$row->{$field},409,'Payout item total mismatch.');
+        $items=$this->items($row->id);
+        abort_unless($items->isNotEmpty()&&$items->pluck('provider_payment_id')->unique()->count()===$items->count()
+            &&$items->pluck('balance_transaction_id')->unique()->count()===$items->count(),409,'Duplicate or missing payout item.');
+        foreach(['gross_minor','fee_minor'] as $field)abort_unless((int)$items->sum($field)===(int)$row->{$field},409,'Payout item total mismatch.');
         $offsets=DB::table('live_gateway_payout_refunds')->where('payout_id',$row->id)->get();
         abort_unless((int)$offsets->sum('deduction_minor')===(int)$row->refund_offset_minor
-            &&(int)(clone $items)->sum('net_minor')-(int)$row->refund_offset_minor===(int)$row->net_minor,409,'Payout refund offset total mismatch.');
+            &&(int)$items->sum('net_minor')-(int)$row->refund_offset_minor===(int)$row->net_minor,409,'Payout refund offset total mismatch.');
         foreach($offsets as $s){
             $e=DB::table('live_gateway_exceptions')->where('hotel_id',$hotel->id)->where('id',$s->exception_id)->first();
             abort_unless($e!==null&&$e->kind==='refund'&&$e->status==='posted'&&$e->refund_journal_id!==null
@@ -173,7 +214,14 @@ final class LiveGatewayPayoutService
                 &&$e->balance_transaction_id===$s->balance_transaction_id&&(int)$e->deduction_minor===(int)$s->deduction_minor
                 &&hash_equals($e->evidence_sha256,$s->evidence_sha256),409,'Payout refund linkage mismatch.');
         }
-        foreach ($items->get() as $item) {
+        foreach ($items as $item) {
+            GatewayPayoutTransactionClaim::verify($hotel,$item->balance_transaction_id,'payment',$row->id,$item->checkout_id!==null);
+            if($item->checkout_id!==null){
+                $receipt=DB::table('multi_room_live_receipts')->where('hotel_id',$hotel->id)->where('checkout_id',$item->checkout_id)->first();
+                abort_unless($receipt!==null,409,'Consolidated receipt missing.');
+                $this->multiReceipt($hotel,$receipt,['provider_payment_id'=>$item->provider_payment_id,'gross_minor'=>(int)$item->gross_minor,'fee_minor'=>(int)$item->fee_minor,'net_minor'=>(int)$item->net_minor],$row->merchant_id);
+                continue;
+            }
             $r=DB::table('online_booking_live_receipts')->where('hotel_id',$hotel->id)->where('hold_id',$item->hold_id)->first();
             abort_unless($r!==null && $r->mode==='live' && in_array($r->status,['converted','unapplied_posted','refunded'],true) && $r->merchant_id===$row->merchant_id
                 && $r->provider_payment_id===$item->provider_payment_id && (int)$r->gross_minor===(int)$item->gross_minor
@@ -214,6 +262,7 @@ final class LiveGatewayPayoutService
     {
         return ['hotelId'=>(string)$hotel->id,'enabled'=>(bool)config('online_payments.live_payout_enabled',false),
             'mixedPayoutEnabled'=>(bool)config('online_payments.live_mixed_payout_enabled',false),
+            'multiRoomPayoutEnabled'=>(bool)config('online_payments.multi_room_payout_enabled',false),
             'returnEnabled'=>app(LiveGatewayPayoutReturnService::class)->enabled(),
             'payouts'=>$this->query($hotel)->orderByDesc('created_at')->limit(100)->get()->map(fn($r)=>$this->present($r))->all(),
             ...$this->integrity($hotel)];
@@ -226,6 +275,6 @@ final class LiveGatewayPayoutService
             'bankReference'=>$r->bank_reference,'statementReference'=>$r->statement_reference,'statementSha256'=>$r->statement_sha256,
             'preparedBy'=>(string)$r->prepared_by,'reviewedBy'=>$r->reviewed_by===null?null:(string)$r->reviewed_by,'reviewNote'=>$r->review_note,
             'returnRecord'=>app(LiveGatewayPayoutReturnService::class)->presentFor($r),
-            'returnNotified'=>\App\Domain\Reservations\LiveGatewayWebhookService::returnedPayout((int)$r->hotel_id,$r->provider_payout_id),'journalId'=>$r->journal_id===null?null:(string)$r->journal_id,'paymentCount'=>DB::table('live_gateway_payout_items')->where('payout_id',$r->id)->count()];
+            'returnNotified'=>\App\Domain\Reservations\LiveGatewayWebhookService::returnedPayout((int)$r->hotel_id,$r->provider_payout_id),'journalId'=>$r->journal_id===null?null:(string)$r->journal_id,'paymentCount'=>$this->items($r->id)->count(),'multiRoomPaymentCount'=>DB::table('live_gateway_payout_multi_items')->where('payout_id',$r->id)->count(),'multiRoomNetMinor'=>(int)DB::table('live_gateway_payout_multi_items')->where('payout_id',$r->id)->sum('net_minor')];
     }
 }

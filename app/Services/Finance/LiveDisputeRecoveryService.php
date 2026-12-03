@@ -81,6 +81,7 @@ final class LiveDisputeRecoveryService {
             abort_if(DB::table('live_gateway_payouts')->where('hotel_id',$hotel->id)->where('bank_reference',$fields['bank_reference'])->exists()
                 ||DB::table('live_gateway_payout_returns')->where('hotel_id',$hotel->id)->where('bank_reference',$fields['bank_reference'])->exists()
                 ||DB::table('live_dispute_recoveries')->where('hotel_id',$hotel->id)->where(fn($q)=>$q->where('bank_reference',$fields['bank_reference'])->orWhere('decision_reference',$fields['decision_reference']))->exists(),409,'Bank or decision reference reused.');
+            GatewayPayoutTransactionClaim::claim($hotel,$proof['balance_transaction_id'],'recovery',$id);
             DB::table('live_dispute_recoveries')->insert(['exception_id'=>$id,'hotel_id'=>$hotel->id,...$fields,'status'=>'pending','prepared_by'=>$actor,'created_at'=>now(),'updated_at'=>now()]);
             return $this->present(DB::table('live_dispute_recoveries')->where('exception_id',$id)->firstOrFail());
         },3);
