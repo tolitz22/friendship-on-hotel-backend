@@ -482,7 +482,7 @@ final class GroupReservationController
             ->where('gm.hotel_id', $hotelId)->where('gm.group_reservation_id', $groupId)
             ->orderBy('gm.position')
             ->get(['booking.id', 'booking.reference', 'booking.check_in', 'booking.check_out',
-                'booking.lifecycle_state', 'booking.assigned_room_id',
+                'booking.lifecycle_state', 'booking.assigned_room_id', 'booking.is_complimentary',
                 'type.name as type_name', 'room.number as room_number',
                 'guest.id as guest_id', 'guest.first_name', 'guest.last_name', 'guest.nationality', 'booking.booking_source']);
 
@@ -660,6 +660,7 @@ final class GroupReservationController
                 'guestId' => $row->guest_id === null ? null : (string) $row->guest_id,
                 'nationality' => $row->nationality,
                 'bookingSource' => $row->booking_source,
+                 'isComplimentary' => (bool) $row->is_complimentary,
                 'guestName' => $row->first_name === null ? null
                     : trim($row->first_name.' '.$row->last_name),
                 'roomTypeName' => $row->type_name, 'roomNumber' => $row->room_number,
