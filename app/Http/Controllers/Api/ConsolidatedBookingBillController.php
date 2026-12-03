@@ -77,6 +77,15 @@ final class ConsolidatedBookingBillController
                 $rooms[] = array_replace($room, ['statement' => $statement, 'amounts' => $amounts]);
             }
 
+            $checkout = app(\App\Domain\Reservations\ConsolidatedCheckoutPolicy::class);
+            $checkoutRooms = [];
+            foreach ($rooms as $room) {
+                $readiness = $room['statement'] === null
+                    ? ['eligible' => false, 'reason' => 'Room folio unavailable.']
+                    : $checkout->readiness($hotel, (int) $room['bookingId']);
+                $checkoutRooms[] = ['bookingId' => $room['bookingId'], 'reference' => $room['reference'],
+                    'financiallyEligible' => $readiness['eligible'], 'reason' => $readiness['reason']];
+            }
             $receipts = DB::table('consolidated_payment_receipts as p')
                 ->leftJoin('users as u', 'u.id', '=', 'p.actor_id')
                 ->where('p.hotel_id', $hotel->id)->whereIn('p.booking_id', $ids)
@@ -96,6 +105,7 @@ final class ConsolidatedBookingBillController
                 'groupId' => $groupId === null ? null : (string) $groupId,
                 'reference' => $primary->reference, 'roomCount' => count($rooms),
                 'rooms' => $rooms, 'currencies' => array_values($totals), 'receipts' => $receipts,
+                'checkout' => ['financiallyEligible' => $complete && collect($checkoutRooms)->every(fn ($r) => $r['financiallyEligible']), 'rooms' => $checkoutRooms],
                 'complete' => $complete, 'allFoliosSigned' => $complete && $allSigned,
                 'allFoliosFinanciallyClear' => $complete && $allClear,
             ], 'meta' => ['readOnly' => true, 'finalInvoice' => false,
