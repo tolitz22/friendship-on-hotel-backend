@@ -113,6 +113,9 @@ final class ReservationStayLifecycleService
             }
 
             if ($operation === 'check_out'
+                && app(ConsolidatedCheckoutPolicy::class)->hasConsolidatedCollection($hotel, $bookingId)) {
+                app(ConsolidatedCheckoutPolicy::class)->recordOperationalCheckout($hotel, $bookingId, $actor);
+            } elseif ($operation === 'check_out'
                 && app(SimplifiedCashCheckoutPolicy::class)->enabled()) {
                 // Ordinary cash-only checkout is operational, not the final
                 // independent cashier reconciliation or financial sign-off.
