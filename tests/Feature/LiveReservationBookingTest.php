@@ -297,3 +297,40 @@ it('rejects website and arbitrary sources on the staff booking API', function ()
     }
     expect(DB::table('reservation_records')->where('hotel_id', $hotel->id)->count())->toBe(0);
 });
+
+
+it('optionally assigns a physical room atomically and rejects overlapping room sales', function (): void {
+    [$hotel, $type, $guest] = bookingTestHotel(3);
+    bookingAdmin($hotel);
+    $path = '/api/v1/hotels/'.$hotel->id;
+    $room = DB::table('rooms')->where('hotel_id', $hotel->id)->orderBy('id')->first();
+    $payload = bookingPayload($type, $guest) + ['assignedRoomId' => $room->id];
+    $choices = $path.'/booking-room-choices?'.http_build_query([
+        'roomTypeId' => $type->id, 'checkIn' => $payload['checkIn'], 'checkOut' => $payload['checkOut'],
+    ]);
+    $this->getJson($choices)->assertOk()->assertJsonPath('data.0.status', 'available');
+    $id = $this->postJson($path.'/bookings', $payload)->assertCreated()
+        ->assertJsonPath('data.assignedRoomId', (string) $room->id)->json('data.id');
+    $this->postJson($path.'/bookings', $payload)->assertOk()->assertJsonPath('data.id', $id);
+    $this->getJson($choices)->assertOk()->assertJsonPath('data.0.status', 'unavailable');
+    $this->postJson($path.'/bookings', bookingPayload($type, $guest, 'request-0002') + ['assignedRoomId' => $room->id])
+        ->assertUnprocessable();
+    expect(DB::table('reservation_records')->where('hotel_id', $hotel->id)->count())->toBe(1);
+    expect(DB::table('reservation_booking_requests')->where('hotel_id', $hotel->id)->count())->toBe(1);
+    $this->postJson($path.'/bookings', bookingPayload($type, $guest, 'request-0002'))
+        ->assertCreated()->assertJsonPath('data.assignedRoomId', null);
+    $this->postJson($path.'/bookings', array_replace(bookingPayload($type, $guest, 'request-0003'), [
+        'checkIn' => $payload['checkOut'], 'checkOut' => '2026-12-04', 'assignedRoomId' => $room->id,
+    ]))->assertCreated()->assertJsonPath('data.assignedRoomId', (string) $room->id);
+});
+
+it('does not allow room assignment when the booking creator lacks that delegated permission', function (): void {
+    [$hotel, $type, $guest] = bookingTestHotel(2);
+    bookingAdmin($hotel, 'front_desk', ['hotel:read', 'booking:write']);
+    HotelMembership::query()->where('hotel_id', $hotel->id)->firstOrFail()
+        ->update(['permission_overrides' => ['booking.create']]);
+    $path = '/api/v1/hotels/'.$hotel->id;
+    $room = DB::table('rooms')->where('hotel_id', $hotel->id)->value('id');
+    $this->postJson($path.'/bookings', bookingPayload($type, $guest) + ['assignedRoomId' => $room])->assertForbidden();
+    $this->postJson($path.'/bookings', bookingPayload($type, $guest))->assertCreated()->assertJsonPath('data.assignedRoomId', null);
+});
