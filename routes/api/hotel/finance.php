@@ -29,3 +29,6 @@ Route::get('/finance/charge-policy-drafts', [FinancePolicyController::class, 'po
 Route::get('/bookings/{booking}/finance-event-reviews', [FinanceEventReviewController::class, 'index'])->whereNumber('booking')->middleware('hotel.permission:finance.read');
 Route::get('/bookings/{booking}/charge-preview', [FinancePolicyController::class, 'preview'])->whereNumber('booking')->middleware('hotel.permission:finance.read');
 Route::get('/bookings/{booking}/refund-requests', [FinancePolicyController::class, 'refunds'])->whereNumber('booking')->middleware('hotel.permission:finance.read');
+
+Route::get('/bookings/{booking}/consolidated-bill', \App\Http\Controllers\Api\ConsolidatedBookingBillController::class)
+    ->whereNumber('booking')->middleware('hotel.permission:finance.read')->middleware('throttle:30,1');
