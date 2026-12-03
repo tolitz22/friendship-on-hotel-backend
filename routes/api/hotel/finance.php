@@ -32,3 +32,8 @@ Route::get('/bookings/{booking}/refund-requests', [FinancePolicyController::clas
 
 Route::get('/bookings/{booking}/consolidated-bill', \App\Http\Controllers\Api\ConsolidatedBookingBillController::class)
     ->whereNumber('booking')->middleware('hotel.permission:finance.read')->middleware('throttle:30,1');
+
+Route::post('/bookings/{booking}/consolidated-payment-preview', \App\Http\Controllers\Api\ConsolidatedPaymentPreviewController::class)
+    ->whereNumber('booking')->middleware(['hotel.permission:finance.read', 'hotel.permission:cashier.write', 'throttle:30,1']);
+Route::post('/bookings/{booking}/consolidated-payments', \App\Http\Controllers\Api\ConsolidatedPaymentController::class)
+    ->whereNumber('booking')->middleware(['hotel.permission:finance.read', 'hotel.permission:cashier.write', 'throttle:20,1']);
