@@ -18,6 +18,7 @@ afterEach(function (): void {
 it('accepts a persisted synthetic guest-to-checkout stay with payment review, audit and turnover', function (): void {
     Carbon::setTestNow(Carbon::parse('2026-11-17 12:00:00', 'Asia/Manila'));
     $hotel = Hotel::create(['name' => 'E2E Fictional Hotel', 'timezone' => 'Asia/Manila', 'currency' => 'PHP']);
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Standard', 'max_occupancy' => 2]);
     $room = Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'number' => 'E2E-101']);
     $admin = User::create(['name' => 'Acceptance Admin', 'email' => 'phase43-admin@example.test', 'password' => 'unused-test-password']);
