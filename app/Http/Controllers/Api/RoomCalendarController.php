@@ -127,7 +127,7 @@ final class RoomCalendarController
             ->where('rr.check_out', '>', $input['start'])
             ->where(function ($q): void {
                 $q->whereNull('rr.lifecycle_state')
-                    ->orWhereNotIn('rr.lifecycle_state', ['cancelled', 'no_show']);
+                    ->orWhereNotIn('rr.lifecycle_state', 'rr.is_complimentary', ['cancelled', 'no_show']);
             })
             ->orderBy('rr.check_in')->get([
                 'rr.id', 'rr.reference', 'rr.assigned_room_id', 'rr.check_in', 'rr.check_out', 'rr.lifecycle_state',
@@ -176,7 +176,7 @@ final class RoomCalendarController
         $unassignedGroupRows = $unassignedGroupQuery->orderBy('b.check_in')
             ->orderBy('b.id')->limit(50)->get([
                 'b.id', 'b.reference', 'b.check_in', 'b.check_out',
-                'b.lifecycle_state', 'grp.id as group_id', 'grp.reference as group_reference',
+                'b.lifecycle_state', 'b.is_complimentary', 'grp.id as group_id', 'grp.reference as group_reference',
                 'grp.name as group_name', 'g.first_name', 'g.last_name',
             ]);
 
@@ -198,6 +198,7 @@ final class RoomCalendarController
                     'checkIn' => $r->check_in, 'checkOut' => $r->check_out,
                     'status' => in_array((string) $r->id, array_map('strval', $mixedBookingIds), true) ? 'needs_review' : $r->lifecycle_state,
                     'roomStatus' => $r->lifecycle_state,
+                    'isComplimentary' => (bool) $r->is_complimentary,
                     'groupId' => $r->group_id === null ? null : (string) $r->group_id,
                     'groupReference' => $r->group_reference,
                     'groupName' => $r->group_name,
@@ -218,6 +219,7 @@ final class RoomCalendarController
                         : trim($row->first_name.' '.($row->last_name ?? '')),
                     'checkIn' => $row->check_in, 'checkOut' => $row->check_out,
                     'status' => $row->lifecycle_state,
+                    'isComplimentary' => (bool) $row->is_complimentary,
                 ])->values(),
                 'unassignedGroupTotal' => $unassignedGroupTotal,
                 'unassignedGroupTruncated' => $unassignedGroupTotal > 50,
