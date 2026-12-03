@@ -404,6 +404,10 @@ final class GroupReservationController
                     abort_if($groupId !== null && DB::table('group_reservation_members')->where('hotel_id', $hotel->id)->where('group_reservation_id', $groupId)->count() >= 10, 422, 'A group supports up to ten rooms.');
                     abort_if(config('booking.dynamic_pricing_enabled', false) && !isset($data['dynamicQuoteToken']), 422, 'Review current dynamic pricing first.');
                 }
+                $comp = (bool) ($original->is_complimentary ?? false);
+                if ($comp) {
+                    abort_unless((int) $data['expectedMinor'] === 0, 422, 'Review the complimentary room waiver before adding a room.');
+                }
                 $guest = DB::table('guests')->where('hotel_id', $hotel->id)->where('id', $original->guest_id)->first();
                 abort_unless($guest !== null, 404);
                 $child = $bookings->create($hotel, (int) $request->user()->id, [
@@ -411,6 +415,7 @@ final class GroupReservationController
                     'roomTypeId' => (int) $data['roomTypeId'], 'ratePlanId' => (int) $data['ratePlanId'],
                     'checkIn' => $data['checkIn'], 'checkOut' => $data['checkOut'],
                     ...array_intersect_key($data, array_flip(['assignedRoomId', 'taxReviewToken', 'dynamicQuoteToken'])),
+                    ...($comp ? ['complimentary' => ['reason' => $original->complimentary_reason, 'remarks' => $original->complimentary_remarks]] : []),
                 ]);
                 if ($child['idempotentReplay']) {
                     abort_unless($groupId !== null && DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
