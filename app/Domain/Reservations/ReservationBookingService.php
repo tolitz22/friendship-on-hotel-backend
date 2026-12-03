@@ -183,6 +183,7 @@ final class ReservationBookingService
                     'complimentary_authorized_by' => $actorId,
                     'complimentary_authorized_at' => now(),
                     'complimentary_room_value_minor' => (int) $quote['roomSubtotalMinor'],
+                    'complimentary_rate_plan_id' => (int) $data['ratePlanId'],
                 ]),
                 ...($paymentPlan === null ? [] : ['payment_plan' => json_encode($paymentPlan, JSON_THROW_ON_ERROR)]),
                 'created_at' => now(),
