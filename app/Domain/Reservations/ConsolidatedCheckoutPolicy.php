@@ -31,12 +31,67 @@ final class ConsolidatedCheckoutPolicy
         if ($statement['canSignOff']) return;
         abort_if(PaymentReviewPolicy::requiresIndependentReview($hotel, $bookingId), 409, 'This booking requires reviewed financial settlement.');
         abort_if($statement['refunds'] !== [], 409, 'Resolve refund obligations before checkout.');
+        abort_if(config('financial_accounting.enable_live_folio_tax', false), 409, 'Live tax accounts require reviewed settlement.');
+        foreach ($statement['payments'] as $payment) {
+            if ($payment['status'] === 'voided') continue;
+            abort_unless(in_array($payment['method'], ['cash', 'bank_transfer'], true), 409, 'Gateway receipts require reviewed settlement.');
+            if ($payment['method'] !== 'cash') continue;
+            $drawer = DB::table('cashier_shift_receipts as r')
+                ->join('cashier_shifts as s', fn ($j) => $j->on('s.id', '=', 'r.shift_id')->on('s.hotel_id', '=', 'r.hotel_id'))
+                ->where('r.hotel_id', $hotel->id)->where('r.reservation_record_id', $bookingId)
+                ->where('r.payment_id', $payment['id'])->first(['r.*', 's.status as shift_status']);
+            if ($drawer === null) {
+                abort_unless($this->shiftlessEvidence($hotel, $bookingId, $payment) !== null, 409, 'Cash receipt evidence is missing.');
+            } else {
+                abort_unless(in_array($drawer->shift_status, ['open', 'submitted', 'reconciled'], true)
+                    && (int) $drawer->amount_minor === $payment['amountMinor'], 409, 'Cash drawer receipt needs reconciliation.');
+            }
+        }
         $blockers = array_values(array_diff($statement['blockers'], [
             'Unverified or rejected payment evidence remains.',
             'Verified payment allocations do not equal recorded charges.',
             'Unallocated verified deposit remains; apply it or review a documented refund.',
         ]));
         if ($blockers !== []) throw new HttpException(409, $blockers[0]);
+    }
+
+    public function readiness(Hotel $hotel, int $bookingId): array
+    {
+        try {
+            $this->requirePaid($hotel, $bookingId);
+            return ['eligible' => true, 'reason' => null];
+        } catch (HttpException $exception) {
+            return ['eligible' => false, 'reason' => $exception->getMessage()];
+        }
+    }
+
+    public function hasConsolidatedCollection(Hotel $hotel, int $bookingId): bool
+    {
+        if (!Schema::hasTable('consolidated_payment_receipts')) return false;
+        $group = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+            ->where('reservation_record_id', $bookingId)->value('group_reservation_id');
+        $ids = $group === null ? [$bookingId] : DB::table('group_reservation_members')
+            ->where('hotel_id', $hotel->id)->where('group_reservation_id', $group)->pluck('reservation_record_id')->all();
+        return DB::table('consolidated_payment_receipts')->where('hotel_id', $hotel->id)
+            ->whereIn('booking_id', $ids)->exists();
+    }
+
+    /** Keep operational evidence separate from immutable financial sign-off. */
+    public function recordOperationalCheckout(Hotel $hotel, int $bookingId, int $actor): void
+    {
+        $this->requirePaid($hotel, $bookingId);
+        $statement = app(FolioSettlementService::class)->statement($hotel, $bookingId);
+        $snapshot = json_encode([
+            'bookingId' => (string) $bookingId, 'folioId' => $statement['folioId'],
+            'currency' => $statement['currency'], 'netRecordedChargesMinor' => $statement['netRecordedChargesMinor'],
+            'payments' => $statement['payments'], 'allocations' => $statement['allocations'],
+            'refunds' => $statement['refunds'], 'signed' => $statement['signed'],
+        ], JSON_THROW_ON_ERROR);
+        DB::table('consolidated_checkout_audits')->insert([
+            'hotel_id' => $hotel->id, 'reservation_record_id' => $bookingId,
+            'performed_by' => $actor, 'snapshot' => $snapshot, 'snapshot_sha256' => hash('sha256', $snapshot),
+            'created_at' => now(),
+        ]);
     }
 
     /**
@@ -46,8 +101,12 @@ final class ConsolidatedCheckoutPolicy
     public function shiftlessEvidence(Hotel $hotel, int $bookingId, array $payment): ?array
     {
         if (!Schema::hasTable('consolidated_payment_receipts')) return null;
+        $group = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+            ->where('reservation_record_id', $bookingId)->value('group_reservation_id');
+        $ids = $group === null ? [$bookingId] : DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+            ->where('group_reservation_id', $group)->pluck('reservation_record_id')->all();
         $rows = DB::table('consolidated_payment_receipts')->where('hotel_id', $hotel->id)
-            ->where('method', 'cash')->orderBy('id')->cursor();
+            ->whereIn('booking_id', $ids)->where('method', 'cash')->orderBy('id')->get();
         foreach ($rows as $row) {
             $receipt = json_decode($row->receipt_snapshot, true);
             if (!is_array($receipt) || ($receipt['cashCustody'] ?? null) !== 'staff_attested_no_drawer'
