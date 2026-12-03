@@ -72,6 +72,32 @@ final class ReservationBookingController
         return response()->json(['data' => $bookings->cancel($hotel, (int) $request->user()->id, (int) $booking, true)]);
     }
 
+    /**
+     * Routine staff cancellation. No approval request is created.
+     * The existing financial reversal guard remains the authority for priced stays.
+     */
+    public function cancelDirect(Request $request, Hotel $hotel, string $booking, ReservationBookingService $bookings): JsonResponse
+    {
+        $result = \Illuminate\Support\Facades\DB::transaction(function () use ($request, $hotel, $booking, $bookings): array {
+            app(\App\Domain\Reservations\ReadinessWriteGuard::class)->lockHotel($hotel);
+            $record = \Illuminate\Support\Facades\DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $booking)->first();
+            abort_unless($record !== null, 404);
+            // An identical retry after a successful cancellation has no side effects.
+            if ($record->lifecycle_state === 'cancelled') {
+                return ['id' => (string) $record->id, 'status' => 'cancelled', 'alreadyCancelled' => true];
+            }
+            abort_unless($record->lifecycle_state === 'confirmed', 409, 'Only confirmed bookings can be cancelled.');
+            $actor = (int) $request->user()->id;
+            $priced = \Illuminate\Support\Facades\DB::table('reservation_folios')->where('hotel_id', $hotel->id)->where('reservation_record_id', $booking)->exists();
+            if ($priced) {
+                return app(\App\Domain\Reservations\FolioAccountingService::class)->cancelUnpaidPriced($hotel, (int) $booking, $actor);
+            }
+            return $bookings->cancel($hotel, $actor, (int) $booking);
+        }, 3);
+
+        return response()->json(['data' => $result]);
+    }
+
     public function cancel(Request $request, Hotel $hotel, string $booking, ReservationBookingService $bookings): JsonResponse
     {
         $result = $bookings->cancel($hotel, (int) $request->user()->id, (int) $booking);
