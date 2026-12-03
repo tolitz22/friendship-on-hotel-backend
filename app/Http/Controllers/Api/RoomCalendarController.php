@@ -127,10 +127,10 @@ final class RoomCalendarController
             ->where('rr.check_out', '>', $input['start'])
             ->where(function ($q): void {
                 $q->whereNull('rr.lifecycle_state')
-                    ->orWhereNotIn('rr.lifecycle_state', 'rr.is_complimentary', ['cancelled', 'no_show']);
+                    ->orWhereNotIn('rr.lifecycle_state', ['cancelled', 'no_show']);
             })
             ->orderBy('rr.check_in')->get([
-                'rr.id', 'rr.reference', 'rr.assigned_room_id', 'rr.check_in', 'rr.check_out', 'rr.lifecycle_state',
+                'rr.id', 'rr.reference', 'rr.assigned_room_id', 'rr.check_in', 'rr.check_out', 'rr.lifecycle_state', 'rr.is_complimentary',
                 'guest.first_name as guest_first_name', 'guest.last_name as guest_last_name',
                 'grp.id as group_id', 'grp.reference as group_reference', 'grp.name as group_name',
             ]) : collect();
