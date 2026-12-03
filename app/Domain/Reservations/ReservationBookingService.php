@@ -38,6 +38,16 @@ final class ReservationBookingService
 
     private function createInternal(Hotel $hotel, int $actorId, array $data, string $source): array
     {
+        $comp = $data['complimentary'] ?? null;
+        if ($comp !== null) {
+            abort_unless($source !== 'website' && config('booking.complimentary_enabled', false), 403, 'Complimentary booking is not enabled.');
+            abort_unless(is_array($comp) && is_string($comp['reason'] ?? null)
+                && trim($comp['reason']) !== '' && mb_strlen($comp['reason']) <= 120
+                && (!isset($comp['remarks']) || (is_string($comp['remarks']) && mb_strlen($comp['remarks']) <= 1000)), 422, 'A valid complimentary reason is required.');
+            abort_unless(isset($data['ratePlanId']), 422, 'Select a rate plan to record the waived room value.');
+            abort_if((int) ($data['paymentPlan']['advanceMinor'] ?? 0) !== 0, 422, 'Complimentary stays cannot require an advance accommodation payment.');
+            abort_if(isset($data['corporateCode']) || isset($data['promoCode']), 422, 'Complimentary stays cannot combine eligibility discounts.');
+        }
         $period = new StayPeriod($data['checkIn'], $data['checkOut']);
         if ($period->nights() < (int) config('booking.minimum_nights', 1)
             || $period->nights() > (int) config('booking.maximum_nights', 31)) {
@@ -82,10 +92,21 @@ final class ReservationBookingService
         if (isset($data['assignedRoomId'])) {
             $fingerprintFields['assignedRoomId'] = (int) $data['assignedRoomId'];
         }
+        if ($comp !== null) {
+            $fingerprintFields['complimentary'] = ['reason' => trim($comp['reason']), 'remarks' => $comp['remarks'] ?? null];
+        }
         $fingerprint = hash('sha256', json_encode($fingerprintFields, JSON_THROW_ON_ERROR));
 
-        return DB::transaction(function () use ($hotel, $actorId, $data, $period, $fingerprint, $paymentPlan, $source): array {
+        return DB::transaction(function () use ($hotel, $actorId, $data, $period, $fingerprint, $paymentPlan, $source, $comp): array {
             \App\Services\PlatformHotelAccess::requireNewBooking(\App\Services\PlatformHotelAccess::lock((int) $hotel->id));
+            if ($comp !== null) {
+                abort_unless(DB::table('hotel_memberships')->where('hotel_id', $hotel->id)
+                    ->where('user_id', $actorId)->where('role', 'admin')->where('is_active', true)->exists()
+                    && DB::table('users')->where('id', $actorId)->where('is_active', true)->exists(), 403, 'Only an active hotel administrator can authorize complimentary accommodation.');
+                // Do not activate the pilot where gross tax posting is required.
+                abort_if(app(BookingTaxChargeActivation::class)->requested((int) $hotel->id), 409,
+                    'Complimentary accommodation with live tax posting requires accounting support.');
+            }
             // Lock a stable parent row, not a possibly empty set of reservation rows.
             $type = DB::table('room_types')->where('hotel_id', $hotel->id)
                 ->where('id', $data['roomTypeId'])->lockForUpdate()->first();
@@ -155,6 +176,14 @@ final class ReservationBookingService
                 'check_out' => $period->departure,
                 'lifecycle_state' => 'confirmed',
                 'booking_source' => $source,
+                ...($comp === null ? [] : [
+                    'is_complimentary' => true,
+                    'complimentary_reason' => trim($comp['reason']),
+                    'complimentary_remarks' => $comp['remarks'] ?? null,
+                    'complimentary_authorized_by' => $actorId,
+                    'complimentary_authorized_at' => now(),
+                    'complimentary_room_value_minor' => (int) $quote['roomSubtotalMinor'],
+                ]),
                 ...($paymentPlan === null ? [] : ['payment_plan' => json_encode($paymentPlan, JSON_THROW_ON_ERROR)]),
                 'created_at' => now(),
                 'updated_at' => now(),
@@ -177,7 +206,7 @@ final class ReservationBookingService
                     'created_by' => $actorId,
                     'created_at' => now(), 'updated_at' => now(),
                 ]);
-                foreach ($quote['nights'] as $index => $night) {
+                foreach ($comp === null ? $quote['nights'] : [] as $index => $night) {
                     $taxNight = $taxCharge['plan']['roomNightCharges'][$index] ?? null;
                     abort_if($taxNight !== null && $taxNight['date'] !== $night, 422, 'Tax charge date does not match the booked night.');
                     $entryId = DB::table('folio_entries')->insertGetId([
@@ -196,7 +225,7 @@ final class ReservationBookingService
                 }
             }
 
-            if ($quote !== null) {
+            if ($quote !== null && $comp === null) {
                 app(BookingTaxSnapshotService::class)->capture((int) $hotel->id, (int) $id, $actorId, $quote, $taxCharge['preview'] ?? null, $taxCharge !== null);
             }
 
@@ -209,7 +238,7 @@ final class ReservationBookingService
                 ]);
             }
 
-            $this->audit($hotel->id, $id, $actorId, 'created', null, 'confirmed');
+            $this->audit($hotel->id, $id, $actorId, 'created', null, 'confirmed', $comp === null ? null : 'Complimentary accommodation authorized: '.trim($comp['reason']));
 
             // The property and room type are already locked. Reuse the audited
             // assignment writer inside this transaction; a failed assignment
@@ -323,6 +352,11 @@ final class ReservationBookingService
             'checkOut' => $row->check_out,
             'status' => $row->lifecycle_state,
             'idempotentReplay' => $replayed,
+            'isComplimentary' => (bool) ($row->is_complimentary ?? false),
+            ...(!empty($row->is_complimentary) ? [
+                'complimentaryReason' => $row->complimentary_reason,
+                'complimentaryRoomValueMinor' => (int) $row->complimentary_room_value_minor,
+            ] : []),
             ...($row->payment_plan === null ? [] : ['paymentPlan' => json_decode($row->payment_plan, true, 512, JSON_THROW_ON_ERROR)]),
         ];
     }
