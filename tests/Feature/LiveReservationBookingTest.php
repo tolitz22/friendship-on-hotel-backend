@@ -334,3 +334,32 @@ it('does not allow room assignment when the booking creator lacks that delegated
     $this->postJson($path.'/bookings', bookingPayload($type, $guest) + ['assignedRoomId' => $room])->assertForbidden();
     $this->postJson($path.'/bookings', bookingPayload($type, $guest))->assertCreated()->assertJsonPath('data.assignedRoomId', null);
 });
+
+
+it('adds a priced room to an existing booking atomically without changing the original folio', function (): void {
+    config(['booking.dynamic_pricing_enabled' => false]);
+    [$hotel, $type, $guest] = bookingTestHotel(3);
+    bookingAdmin($hotel);
+    $rate = DB::table('room_rate_plans')->insertGetId([
+        'hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'created_by' => auth()->id(),
+        'name' => 'Additional room rate', 'nightly_minor' => 250000, 'currency' => 'PHP',
+    ]);
+    $today = now('Asia/Manila')->toImmutable()->startOfDay();
+    $path = '/api/v1/hotels/'.$hotel->id.'/bookings';
+    $dates = ['checkIn' => $today->toDateString(), 'checkOut' => $today->addDay()->toDateString()];
+    $original = $this->postJson($path, array_replace(bookingPayload($type, $guest), $dates, ['ratePlanId' => $rate]))
+        ->assertCreated()->json('data.id');
+    $this->getJson($path.'/'.$original.'/room-group')->assertOk()->assertJsonPath('data', null);
+    $folio = DB::table('reservation_folios')->where('hotel_id', $hotel->id)->where('reservation_record_id', $original)->first();
+    $before = app(\App\Domain\Reservations\FolioAccountingService::class)->summaryFor($folio);
+    $payload = $dates + ['idempotencyKey' => 'additional-room-1', 'roomTypeId' => $type->id,
+        'ratePlanId' => $rate, 'expectedMinor' => 250000, 'currency' => 'PHP'];
+    $endpoint = $path.'/'.$original.'/additional-rooms';
+    $this->postJson($endpoint, array_replace($payload, ['expectedMinor' => 1]))->assertUnprocessable();
+    expect(DB::table('reservation_records')->where('hotel_id', $hotel->id)->count())->toBe(1);
+    $group = $this->postJson($endpoint, $payload)->assertCreated()->assertJsonPath('data.roomCount', 2)->json('data.id');
+    $this->postJson($endpoint, $payload)->assertOk()->assertJsonPath('data.id', $group)->assertJsonPath('data.roomCount', 2);
+    $this->getJson($path.'/'.$original.'/room-group')->assertOk()->assertJsonPath('data.id', $group);
+    expect(DB::table('reservation_records')->where('hotel_id', $hotel->id)->count())->toBe(2);
+    expect(app(\App\Domain\Reservations\FolioAccountingService::class)->summaryFor($folio))->toEqual($before);
+});
