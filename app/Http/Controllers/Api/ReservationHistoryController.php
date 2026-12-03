@@ -20,18 +20,37 @@ final class ReservationHistoryController
         abort_unless(DB::table('reservation_records')
             ->where('hotel_id', $hotel->id)->where('id', $booking)->exists(), 404);
 
+        $groupId = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+            ->where('reservation_record_id', $booking)->value('group_reservation_id');
+        $ids = $groupId === null ? [$booking] : DB::table('group_reservation_members')
+            ->where('hotel_id', $hotel->id)->where('group_reservation_id', $groupId)
+            ->pluck('reservation_record_id')->all();
+
         $page = DB::table('reservation_booking_events')
+            ->join('reservation_records as b', function ($join): void {
+                $join->on('b.id', '=', 'reservation_booking_events.reservation_record_id')
+                    ->on('b.hotel_id', '=', 'reservation_booking_events.hotel_id');
+            })
+            ->leftJoin('rooms as r', function ($join): void {
+                $join->on('r.id', '=', 'b.assigned_room_id')->on('r.hotel_id', '=', 'b.hotel_id');
+            })
+            ->leftJoin('room_types as rt', function ($join): void {
+                $join->on('rt.id', '=', 'b.room_type_id')->on('rt.hotel_id', '=', 'b.hotel_id');
+            })
             ->leftJoin('users as audit_actor','audit_actor.id','=','reservation_booking_events.actor_id')
             ->where('reservation_booking_events.hotel_id', $hotel->id)
-            ->where('reservation_booking_events.reservation_record_id', $booking)
+            ->whereIn('reservation_booking_events.reservation_record_id', $ids)
             ->orderByDesc('reservation_booking_events.id')
-            ->paginate((int) ($input['per_page'] ?? 20), ['reservation_booking_events.*','audit_actor.name as actor_name']);
+            ->paginate((int) ($input['per_page'] ?? 20), ['reservation_booking_events.*','audit_actor.name as actor_name','b.reference as booking_reference','r.number as current_room_number','rt.name as room_type_name']);
 
         return response()->json([
             'data' => $page->getCollection()->map(fn (object $event): array => [
                 'id' => (string) $event->id,
                 'reservationId' => (string) $event->reservation_record_id,
                 'eventType' => $event->event_type,
+                'bookingReference' => $event->booking_reference,
+                'currentRoomNumber' => $event->current_room_number,
+                'roomTypeName' => $event->room_type_name,
                 'oldState' => $event->old_state,
                 'newState' => $event->new_state,
                 'actorId' => (string) $event->actor_id,
@@ -50,6 +69,7 @@ final class ReservationHistoryController
                 'totalPages' => $page->lastPage(),
                 'hotelId' => (string) $hotel->id,
                 'reservationId' => (string) $booking,
+                'groupId' => $groupId === null ? null : (string) $groupId,
             ],
         ]);
     }
