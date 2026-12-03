@@ -133,6 +133,7 @@ it('records pending bank evidence and requires independent staff review when ena
 
 it('rejects payment evidence and excludes rejected amounts from provisional totals', function (): void {
     [$hotel, $type, $guest, $actor, $booking] = phase25Fixture();
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $base = phase25Base($hotel, $booking);
     // Phase 52 cash custody: a separate front-desk cashier first records
     // the receipt in an open shift. The manager independently rejects it.
@@ -260,19 +261,19 @@ it('refuses priced cancellation on manually adjusted folios', function (): void 
     expect(DB::table('reservation_records')->find($booking)->lifecycle_state)->toBe('confirmed');
 });
 
-it('allows an administrator to confirm their own routine bank receipt by default', function (): void {
+it('automatically attests a routine bank receipt without claiming independent verification', function (): void {
     [$hotel, $type, $guest, $actor, $booking] = phase25Fixture();
     $base = phase25Base($hotel, $booking);
     $id = $this->postJson($base.'/payment-records', [
         'requestKey' => 'routine-bank-payment-0001',
         'method' => 'bank_transfer', 'reference' => 'ROUTINE-BANK-001',
         'amountMinor' => 150000,
-    ])->assertCreated()->assertJsonPath('data.status', 'pending_review')->json('data.id');
+    ])->assertCreated()->assertJsonPath('data.status', 'staff_confirmed')->json('data.id');
     $this->getJson($base.'/folio-ledger')->assertOk()
         ->assertJsonPath('data.requiresIndependentPaymentReview', false);
     $this->postJson($base.'/payment-records/'.$id.'/review', [
         'decision' => 'confirm', 'note' => 'Matched actual bank statement credit',
-    ])->assertOk()->assertJsonPath('data.status', 'staff_confirmed');
+    ])->assertConflict();
     $this->getJson($base.'/folio-ledger')->assertOk()
         ->assertJsonPath('data.payments.0.reviewedBy', (string) $actor->id)
         ->assertJsonPath('data.summary.isSettled', false);
