@@ -29,6 +29,7 @@ final class ReservationBookingService
     public function createFromWebsite(Hotel $hotel, int $actorId, array $data): array
     {
         abort_unless(DB::transactionLevel() > 0 && config('booking.public_reservations_enabled', false), 409, 'Website conversion is disabled.');
+        abort_if(isset($data['assignedRoomId']), 422, 'Physical room assignment is staff-only.');
         abort_unless(isset($data['dynamicQuoteToken'], $data['taxReviewToken'], $data['ratePlanId'], $data['paymentPlan']), 422, 'Reviewed website pricing is required.');
         abort_if(isset($data['websitePromoCode']) && !isset($data['websitePromotionHold']), 422, 'A reserved promotion claim is required.');
         $data['bookingSource'] = 'website';
@@ -77,6 +78,9 @@ final class ReservationBookingService
         // Omitted source preserves legacy idempotency fingerprints.
         if (isset($data['bookingSource'])) {
             $fingerprintFields['bookingSource'] = $source;
+        }
+        if (isset($data['assignedRoomId'])) {
+            $fingerprintFields['assignedRoomId'] = (int) $data['assignedRoomId'];
         }
         $fingerprint = hash('sha256', json_encode($fingerprintFields, JSON_THROW_ON_ERROR));
 
@@ -206,6 +210,20 @@ final class ReservationBookingService
             }
 
             $this->audit($hotel->id, $id, $actorId, 'created', null, 'confirmed');
+
+            // The property and room type are already locked. Reuse the audited
+            // assignment writer inside this transaction; a failed assignment
+            // rolls back the booking, folio, snapshots and idempotency record.
+            if (isset($data['assignedRoomId'])) {
+                try {
+                    app(RoomInventoryService::class)->assign($hotel, $actorId, (int) $id, (int) $data['assignedRoomId']);
+                } catch (HttpException $exception) {
+                    if (in_array($exception->getStatusCode(), [404, 409], true)) {
+                        throw new HttpException(422, 'The selected room is no longer available for this stay. Choose another room or assign later.');
+                    }
+                    throw $exception;
+                }
+            }
 
             return $this->present($hotel->id, $id, false);
         }, 3);
