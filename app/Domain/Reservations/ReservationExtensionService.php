@@ -18,8 +18,15 @@ final class ReservationExtensionService
         return DB::transaction(function () use ($hotel, $actor, $bookingId, $input): array {
             app(ReadinessWriteGuard::class)->lockHotel($hotel);
             $booking = $hotel->reservationRecords()->whereKey($bookingId)->lockForUpdate()->firstOrFail();
-            abort_if((bool) ($booking->is_complimentary ?? false), 409,
-                'Complimentary stay extensions require a reviewed waiver and are not yet enabled.');
+            $comp = (bool) ($booking->is_complimentary ?? false);
+            if ($comp) {
+                abort_unless(config('booking.complimentary_enabled', false), 403, 'Complimentary booking is not enabled.');
+                abort_unless(DB::table('hotel_memberships')->where('hotel_id', $hotel->id)
+                    ->where('user_id', $actor)->where('role', 'admin')->where('is_active', true)->exists(), 403,
+                    'Only an active hotel administrator can authorize additional complimentary nights.');
+                abort_if(app(BookingTaxChargeActivation::class)->requested((int) $hotel->id), 409,
+                    'Complimentary extensions with live tax posting require accounting support.');
+            }
             $today = now($hotel->timezone ?: 'Asia/Manila')->toDateString();
             $departure = $booking->check_out->toDateString();
             if ($booking->lifecycle_state !== 'checked_in' || $booking->assigned_room_id === null) {
@@ -68,7 +75,7 @@ final class ReservationExtensionService
                 throw new HttpException(409, 'The current room has a booking conflict or maintenance block on an added night.');
             }
 
-            $rateId = ActiveFolioEntryScope::apply(DB::table('folio_entries'))->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)
+            $rateId = $comp ? $booking->complimentary_rate_plan_id : ActiveFolioEntryScope::apply(DB::table('folio_entries'))->where('hotel_id', $hotel->id)->where('folio_id', $folio->id)
                 ->where('entry_type', 'room_night')->where('stay_date', '<', $departure)
                 ->orderByDesc('stay_date')->value('rate_plan_id');
             if ($rateId === null) {
@@ -110,26 +117,28 @@ final class ReservationExtensionService
                 $taxState = $activation->describe((int) $hotel->id, $rate, $preview);
                 abort_unless($taxState['writesEnabled'], 409, 'Tax charging is not ready for every added night.');
             }
+            $waivedValue = $comp ? (int) $rate['roomSubtotalMinor'] : 0;
+            $compToken = $comp ? hash('sha256', json_encode([(int) $hotel->id, $bookingId, $departure, $stay->departure, (int) $rateId, $rate['currency'], $waivedValue, $rate['nightlyRates'] ?? $rate['nightlyMinor']], JSON_THROW_ON_ERROR)) : null;
             $result = [
                 'previousCheckOut' => $departure, 'checkOut' => $stay->departure,
-                'nights' => count($rate['nights']), 'nightlyMinor' => $rate['nightlyMinor'],
-                'subtotalMinor' => $taxState['plan']['grossMinor'] ?? $rate['roomSubtotalMinor'], 'currency' => $rate['currency'],
+                'nights' => count($rate['nights']), 'nightlyMinor' => $comp ? 0 : $rate['nightlyMinor'],
+                'subtotalMinor' => $comp ? 0 : ($taxState['plan']['grossMinor'] ?? $rate['roomSubtotalMinor']), 'currency' => $rate['currency'],
                 ...($taxState === null ? [] : ['taxChargePlan' => $taxState]),
                 'saved' => isset($input['expectedNightlyMinor']) || isset($input['expectedQuoteToken']),
-                ...($dynamic ? ['quoteToken' => $rate['quoteToken'], 'nightlyRates' => $rate['nightlyRates']] : []),
+                ...($comp ? ['isComplimentary' => true, 'waivedRoomValueMinor' => $waivedValue, 'quoteToken' => $compToken] : ($dynamic ? ['quoteToken' => $rate['quoteToken'], 'nightlyRates' => $rate['nightlyRates']] : [])),
             ];
             if (! $result['saved']) {
                 return $result;
             }
-            if ($dynamic ? ! hash_equals($rate['quoteToken'], $input['expectedQuoteToken'] ?? '')
-                : (! isset($input['expectedNightlyMinor']) || (int) $input['expectedNightlyMinor'] !== $rate['nightlyMinor'])) {
+            if ($comp ? !hash_equals($compToken, $input['expectedQuoteToken'] ?? '') : ($dynamic ? ! hash_equals($rate['quoteToken'], $input['expectedQuoteToken'] ?? '')
+                : (! isset($input['expectedNightlyMinor']) || (int) $input['expectedNightlyMinor'] !== $rate['nightlyMinor']))) {
                 throw new HttpException(409, 'The room rate changed. Check availability and review the new amount.');
             }
 
             $taxCharge = $activation->reviewedPlan((int) $hotel->id, $rate, $input['taxReviewToken'] ?? null);
             abort_if(($taxCharge !== null) !== $taxRequired, 409, 'Tax activation changed. Review the extension again.');
             $timestamps = ['created_at' => now(), 'updated_at' => now()];
-            foreach ($rate['nights'] as $index => $night) {
+            foreach ($comp ? [] : $rate['nights'] as $index => $night) {
                 $taxNight = $taxCharge['plan']['roomNightCharges'][$index] ?? null;
                 abort_if($taxNight !== null && $taxNight['date'] !== $night, 422, 'Tax charge date does not match extension night.');
                 $entryId = DB::table('folio_entries')->insertGetId([
@@ -142,7 +151,13 @@ final class ReservationExtensionService
                     $activation->record((int) $hotel->id, $bookingId, (int) $folio->id, (int) $entryId, $taxNight, $input['taxReviewToken']);
                 }
             }
-            $hotel->reservationRecords()->whereKey($bookingId)->update(['check_out' => $stay->departure]);
+            $updates = ['check_out' => $stay->departure];
+            if ($comp) {
+                $originalValue = (int) $booking->complimentary_room_value_minor;
+                abort_if($originalValue > PHP_INT_MAX - $waivedValue, 422, 'Complimentary value exceeds supported limits.');
+                $updates['complimentary_room_value_minor'] = $originalValue + $waivedValue;
+            }
+            $hotel->reservationRecords()->whereKey($bookingId)->update($updates);
             DB::table('reservation_date_amendments')->insert([
                 ...$timestamps, 'hotel_id' => $hotel->id, 'reservation_record_id' => $bookingId,
                 'actor_id' => $actor, 'old_check_in' => $booking->check_in->toDateString(),
@@ -153,7 +168,7 @@ final class ReservationExtensionService
                 ...$timestamps, 'hotel_id' => $hotel->id, 'reservation_record_id' => $bookingId,
                 'actor_id' => $actor, 'event_type' => 'stay_extended', 'old_state' => 'checked_in',
                 'new_state' => 'checked_in', 'note' => 'Departure changed from '.$departure.' to '.$stay->departure.'.'
-                    .($dynamic ? ' Reviewed extension quote: '.$rate['quoteToken'] : ''),
+                    .($comp ? ' Complimentary waiver authorized: '.$waivedValue.' minor units. Reviewed quote: '.$compToken : ($dynamic ? ' Reviewed extension quote: '.$rate['quoteToken'] : '')),
             ]);
 
             return $result;
