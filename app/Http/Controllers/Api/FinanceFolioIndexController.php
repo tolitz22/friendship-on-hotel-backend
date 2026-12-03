@@ -25,6 +25,7 @@ final class FinanceFolioIndexController
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:50'],
             'search' => ['sometimes', 'string', 'max:120'],
             'grouped' => ['sometimes', 'boolean'],
+            'receipt_eligible' => ['sometimes', 'boolean'],
         ]);
         $page = (int) ($input['page'] ?? 1);
         $perPage = (int) ($input['per_page'] ?? 20);
@@ -54,6 +55,44 @@ final class FinanceFolioIndexController
             });
         }
         $grouped = $request->boolean('grouped');
+        if ($request->boolean('receipt_eligible') && ! $grouped) {
+            // Match the routine receipt form, not the historical billing directory.
+            $query->whereIn('b.lifecycle_state', ['confirmed', 'checked_in'])
+                ->where('f.currency', 'PHP');
+            if (Schema::hasTable('folio_settlement_signoffs')) {
+                $query->whereNotExists(function ($signed): void {
+                    $signed->selectRaw('1')->from('folio_settlement_signoffs as s')
+                        ->whereColumn('s.hotel_id', 'f.hotel_id')->whereColumn('s.folio_id', 'f.id');
+                });
+            }
+            // Evaluate balances before pagination so paid bookings never consume
+            // a page. Use the same charge reader and gross receipt/refund basis
+            // as the settlement statement shown by the transaction modal.
+            $eligibleIds = [];
+            (clone $query)->select(['f.id', 'f.hotel_id', 'f.currency', 'b.id as reservation_record_id'])
+                ->orderBy('f.id')->chunk(100, function ($folios) use ($hotel, $accounting, &$eligibleIds): void {
+                    $ids = $folios->pluck('id')->all();
+                    $summaries = $accounting->summariesForHotel($hotel->id, $folios);
+                    $recorded = DB::table('folio_payment_records')->where('hotel_id', $hotel->id)
+                        ->whereIn('folio_id', $ids)->whereIn('status', ['staff_confirmed', 'pending_review'])
+                        ->groupBy('folio_id')->selectRaw('folio_id, SUM(amount_minor) as amount')
+                        ->pluck('amount', 'folio_id');
+                    $returned = DB::table('folio_refund_requests as r')
+                        ->join('folio_refund_disbursement_evidence as d', function ($join): void {
+                            $join->on('d.refund_request_id', '=', 'r.id')->on('d.hotel_id', '=', 'r.hotel_id');
+                        })->where('r.hotel_id', $hotel->id)->whereIn('r.folio_id', $ids)
+                        ->where('r.status', 'approved')->where('d.status', 'verified')
+                        ->groupBy('r.folio_id')->selectRaw('r.folio_id, SUM(r.amount_minor) as amount')
+                        ->pluck('amount', 'folio_id');
+                    foreach ($folios as $folio) {
+                        if ($summaries->get($folio->id)['netRecordedChargesMinor']
+                            - (int) $recorded->get($folio->id, 0) + (int) $returned->get($folio->id, 0) > 0) {
+                            $eligibleIds[] = (int) $folio->id;
+                        }
+                    }
+                });
+            $query->whereIntegerInRaw('f.id', $eligibleIds);
+        }
         $accounts = collect();
         if ($grouped) {
             // Search individual folios, then resolve the canonical booking before pagination.
