@@ -18,6 +18,7 @@ uses(RefreshDatabase::class);
 function paymentControlFixture(): array
 {
     $hotel = Hotel::create(['name' => 'Payment Safeguards', 'timezone' => 'Asia/Manila']);
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Standard', 'max_occupancy' => 2]);
     $recorder = User::create(['name' => 'Cashier', 'email' => 'void-cashier@example.test',
         'password' => 'not-a-secret', 'is_active' => true]);
