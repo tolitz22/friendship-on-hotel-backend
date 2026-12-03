@@ -33,6 +33,7 @@ final class FinanceFolioIndexTest extends TestCase
             $t->id(); $t->unsignedBigInteger('hotel_id'); $t->unsignedBigInteger('guest_id')->nullable();
             $t->string('reference');
             $t->date('check_in'); $t->date('check_out'); $t->string('lifecycle_state');
+            $t->boolean('is_complimentary')->default(false);
         });
         Schema::create('reservation_folios', function (Blueprint $t): void {
             $t->id(); $t->unsignedBigInteger('hotel_id'); $t->unsignedBigInteger('reservation_record_id');
