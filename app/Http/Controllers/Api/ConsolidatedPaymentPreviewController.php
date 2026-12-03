@@ -18,7 +18,13 @@ final class ConsolidatedPaymentPreviewController
             'amountMinor' => ['required', 'integer', 'min:1', 'max:100000000000'],
             'currency' => ['required', 'string', 'regex:/^[A-Z]{3}$/'],
         ]);
-        return DB::transaction(function () use ($hotel, $booking, $accounting, $input): JsonResponse {
+        return response()->json($this->plan($hotel, $booking, $accounting, $input))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function plan(Hotel $hotel, string $booking, FolioAccountingService $accounting, array $input): array
+    {
+        return DB::transaction(function () use ($hotel, $booking, $accounting, $input): array {
             DB::table('hotels')->where('id', $hotel->id)->lockForUpdate()->firstOrFail();
             abort_unless(DB::table('reservation_records')->where('hotel_id', $hotel->id)
                 ->where('id', $booking)->exists(), 404);
@@ -86,12 +92,11 @@ final class ConsolidatedPaymentPreviewController
             $facts = ['hotelId' => (string) $hotel->id, 'bookingId' => (string) $ids[0],
                 'groupId' => $group === null ? null : (string) $group, 'currency' => $input['currency'],
                 'amountMinor' => $amount, 'outstandingMinor' => $available, 'rooms' => $rooms];
-            return response()->json(['data' => $facts + [
+            return ['data' => $facts + [
                 'requestedBookingId' => $booking, 'canCollect' => !$blockers, 'blockers' => $blockers,
                 'previewFingerprint' => !$blockers ? hash('sha256', json_encode($facts, JSON_THROW_ON_ERROR)) : null,
             ], 'meta' => ['readOnly' => true, 'postsTransactions' => false,
-                'allocationOrder' => 'booking_room_position', 'independentVerificationClaimed' => false]])
-                ->header('Cache-Control', 'private, no-store');
+                'allocationOrder' => 'booking_room_position', 'independentVerificationClaimed' => false]];
         }, 3);
     }
 }
