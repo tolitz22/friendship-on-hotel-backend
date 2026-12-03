@@ -93,6 +93,25 @@ final class ReservationStayLifecycleService
                 }
             }
 
+            if ($operation === 'check_out' && !empty($record->is_complimentary)) {
+                // Complimentary accommodation does not waive incidental charges
+                // or release the hotel from its obligation to return deposits.
+                $statement = app(FolioSettlementService::class)->statement($hotel, $bookingId);
+                if (!$statement['canSignOff']
+                    || ($statement['signed'] && !$statement['signedSnapshotIntegrity'])) {
+                    throw new HttpException(409, $statement['blockers'][0]
+                        ?? 'Resolve complimentary booking financial obligations before checkout.');
+                }
+                $hasFinancialActivity = $statement['charges'] !== []
+                    || $statement['adjustments'] !== []
+                    || $statement['allocations'] !== []
+                    || $statement['refunds'] !== []
+                    || $statement['payments'] !== [];
+                if ($hasFinancialActivity && !$statement['signed']) {
+                    throw new HttpException(409, 'Complete reviewed settlement for complimentary bookings with payments, deposits or incidental charges before checkout.');
+                }
+            }
+
             if ($operation === 'check_out'
                 && app(SimplifiedCashCheckoutPolicy::class)->enabled()) {
                 // Ordinary cash-only checkout is operational, not the final
