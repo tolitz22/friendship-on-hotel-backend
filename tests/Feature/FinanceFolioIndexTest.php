@@ -143,6 +143,38 @@ final class FinanceFolioIndexTest extends TestCase
         self::assertSame('11', $this->index(1, ['search' => '11'])['data'][0]['bookingId']);
     }
 
+    public function test_receipt_filter_excludes_closed_paid_signed_and_other_hotel_folios_before_pagination(): void
+    {
+        foreach ([10 => 'confirmed', 11 => 'checked_in', 12 => 'checked_out',
+            13 => 'cancelled', 14 => 'no_show', 15 => 'confirmed', 16 => 'confirmed',
+            17 => 'confirmed', 18 => 'confirmed', 19 => 'confirmed'] as $id => $state) {
+            $this->seedFolio(1, $id, $id + 100, 'RECEIPT-'.$id);
+            DB::table('reservation_records')->where('id', $id)->update(['lifecycle_state' => $state]);
+            DB::table('folio_entries')->insert([
+                'hotel_id' => 1, 'folio_id' => $id + 100, 'amount_minor' => $id === 19 ? 0 : 10000,
+            ]);
+        }
+        $this->seedFolio(2, 20, 120, 'RECEIPT-20');
+        DB::table('folio_entries')->insert(['hotel_id' => 2, 'folio_id' => 120, 'amount_minor' => 10000]);
+        DB::table('folio_payment_records')->insert([
+            ['hotel_id' => 1, 'folio_id' => 115, 'status' => 'staff_confirmed', 'amount_minor' => 10000],
+            ['hotel_id' => 1, 'folio_id' => 116, 'status' => 'pending_review', 'amount_minor' => 10000],
+            ['hotel_id' => 1, 'folio_id' => 111, 'status' => 'staff_confirmed', 'amount_minor' => 2000],
+        ]);
+        DB::table('folio_settlement_signoffs')->insert(['hotel_id' => 1, 'folio_id' => 117]);
+        DB::table('reservation_folios')->where('id', 118)->update(['currency' => 'USD']);
+
+        $params = ['receipt_eligible' => 1, 'per_page' => 1];
+        $first = $this->index(1, $params);
+        self::assertSame(2, $first['meta']['total']);
+        self::assertSame(2, $first['meta']['totalPages']);
+        self::assertSame('11', $first['data'][0]['bookingId']);
+        self::assertSame('10', $this->index(1, $params + ['page' => 2])['data'][0]['bookingId']);
+        self::assertSame([], $this->index(1, $params + ['search' => 'RECEIPT-12'])['data']);
+        self::assertSame('10', $this->index(1, $params + ['search' => 'RECEIPT-10'])['data'][0]['bookingId']);
+        self::assertSame(10, $this->index(1)['meta']['total']);
+    }
+
     public function test_missing_optional_signoff_history_does_not_break_billing_directory(): void
     {
         $this->seedFolio(1, 10, 100, 'ONE-010');
