@@ -257,7 +257,10 @@ it('carries a paid stay, future reservation and drawer variances through seven c
                 $this->patchJson($base.'/bookings/'.$booking.'/assign-room', ['roomId' => $groupRooms[$position]])->assertOk();
             }
             $this->postJson($base.'/bookings/'.$groupBookings[0].'/check-in')->assertOk();
-            $this->getJson($groups.'?status=partially_checked_in')->assertOk()->assertJsonPath('data.0.id', $group);
+            $this->getJson($groups.'?status=fully_checked_in')->assertOk()->assertJsonPath('data.0.id', $group);
+            foreach ($groupBookings as $booking) {
+                $this->assertDatabaseHas('reservation_records', ['id' => $booking, 'lifecycle_state' => 'checked_in']);
+            }
 
             $earlyGuest = $this->postJson($base.'/guests', ['firstName' => 'Synthetic', 'lastName' => 'Early Guest'])
                 ->assertCreated()->json('data.id');
@@ -284,7 +287,7 @@ it('carries a paid stay, future reservation and drawer variances through seven c
             $this->postJson($earlyStay.'/check-in')->assertOk()->assertJsonPath('data.status', 'checked_in');
         }
         if ($offset === 3) {
-            $this->postJson($base.'/bookings/'.$groupBookings[1].'/check-in')->assertOk();
+            $this->postJson($base.'/bookings/'.$groupBookings[1].'/check-in')->assertConflict();
             $this->getJson($base.'/group-reservations?status=fully_checked_in')->assertOk()->assertJsonPath('data.0.id', $group);
             $credit = ['requestKey' => 'qa-seven-day-goodwill-credit', 'kind' => 'credit',
                 'amountMinor' => 10000, 'reason' => 'Manager-approved synthetic goodwill discount.'];
@@ -530,12 +533,21 @@ it('carries a paid stay, future reservation and drawer variances through seven c
                     'reference' => 'QA-GROUP-CASH-'.$position,
                     'amountMinor' => 448000, 'cashTenderedMinor' => 448000, 'changeGivenMinor' => 0,
                 ])->assertCreated();
-                $this->postJson($child.'/check-out')->assertOk()->assertJsonPath('data.status', 'checked_out');
-                $this->getJson($child.'/turnover')->assertOk()->assertJsonPath('data.task.roomId', $groupRooms[$position]);
-                $status = $position === 0 ? 'partially_checked_out' : 'checked_out';
-                $this->getJson($base.'/group-reservations?status='.$status)->assertOk()->assertJsonPath('data.0.id', $group);
                 $expectedCash += 448000;
+                if ($position === 0) {
+                    $this->postJson($child.'/check-out')->assertConflict();
+                    foreach ($groupBookings as $member) {
+                        $this->assertDatabaseHas('reservation_records', ['id' => $member, 'lifecycle_state' => 'checked_in']);
+                        $this->assertDatabaseMissing('reservation_turnover_links', ['reservation_record_id' => $member]);
+                    }
+                }
             }
+            $this->postJson($base.'/bookings/'.$groupBookings[0].'/check-out')->assertOk()->assertJsonPath('data.status', 'checked_out');
+            foreach ($groupBookings as $position => $booking) {
+                $this->assertDatabaseHas('reservation_records', ['id' => $booking, 'lifecycle_state' => 'checked_out']);
+                $this->getJson($base.'/bookings/'.$booking.'/turnover')->assertOk()->assertJsonPath('data.task.roomId', $groupRooms[$position]);
+            }
+            $this->getJson($base.'/group-reservations?status=checked_out')->assertOk()->assertJsonPath('data.0.id', $group);
         }
         $count = $expectedCash + $variance;
         $this->postJson($shift.'/close', ['countedCashMinor' => $count])
