@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Domain\Reservations\FolioAccountingService;
+use App\Domain\Reservations\CashierShiftService;
 use App\Models\Hotel;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,17 +19,28 @@ final class ConsolidatedPaymentController
         abort_unless(config('financial_accounting.consolidated_collection_enabled', false), 403, 'Consolidated collection is not enabled.');
         $input = $request->validate([
             'requestKey' => ['required', 'string', 'min:8', 'max:100'],
-            'method' => ['required', 'in:bank_transfer'],
+            'method' => ['required', 'in:bank_transfer,cash'],
+            'shiftId' => ['required_if:method,cash', 'prohibited_unless:method,cash', 'integer', 'min:1'],
+            'cashTenderedMinor' => ['sometimes', 'prohibited_unless:method,cash', 'required_with:changeGivenMinor', 'integer', 'min:1', 'max:100000000000'],
+            'changeGivenMinor' => ['sometimes', 'prohibited_unless:method,cash', 'required_with:cashTenderedMinor', 'integer', 'min:0', 'max:100000000000'],
             'reference' => ['required', 'string', 'min:3', 'max:120', 'regex:/\\S/u'],
             'amountMinor' => ['required', 'integer', 'min:1', 'max:100000000000'],
             'currency' => ['required', 'string', 'regex:/^[A-Z]{3}$/'],
             'previewFingerprint' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/'],
         ]);
+        $hasTender = isset($input['cashTenderedMinor']);
+        abort_if($hasTender !== isset($input['changeGivenMinor']), 422, 'Enter both tender and change or neither.');
+        if ($hasTender) {
+            abort_unless((int) $input['cashTenderedMinor'] - (int) $input['changeGivenMinor'] === (int) $input['amountMinor'], 422, 'Tender minus change must equal the payment.');
+        }
         $actor = (int) $request->user()->id;
         $reference = trim($input['reference']);
         $fingerprint = hash('sha256', json_encode([
             $booking, $actor, $input['method'], $reference, (int) $input['amountMinor'],
             $input['currency'], $input['previewFingerprint'],
+            isset($input['shiftId']) ? (int) $input['shiftId'] : null,
+            isset($input['cashTenderedMinor']) ? (int) $input['cashTenderedMinor'] : null,
+            isset($input['changeGivenMinor']) ? (int) $input['changeGivenMinor'] : null,
         ], JSON_THROW_ON_ERROR));
 
         return DB::transaction(function () use ($hotel, $booking, $accounting, $planner, $input, $actor, $reference, $fingerprint): JsonResponse {
@@ -52,6 +64,12 @@ final class ConsolidatedPaymentController
             $plan = $planner->plan($hotel, $booking, $accounting, $input)['data'];
             abort_unless($plan['canCollect'] && $plan['previewFingerprint'] !== null
                 && hash_equals($plan['previewFingerprint'], $input['previewFingerprint']), 409, 'Allocation changed. Review the current bill before recording payment.');
+            if ($input['method'] === 'cash') {
+                $shift = DB::table('cashier_shifts')->where('hotel_id', $hotel->id)
+                    ->where('id', (int) $input['shiftId'])->lockForUpdate()->first();
+                abort_unless($shift && (int) $shift->cashier_id === $actor && $shift->status === 'open', 403, 'Use your own open cashier shift.');
+                abort_unless($shift->currency === $input['currency'], 409, 'Cashier shift currency does not match the bill.');
+            }
             $parts = [];
             $posted = 0;
             foreach ($plan['rooms'] as $room) {
@@ -59,11 +77,23 @@ final class ConsolidatedPaymentController
                 if ($amount === 0) continue;
                 $childKey = 'cb-'.hash('sha256', $input['requestKey'].':'.$room['bookingId']);
                 $childReference = 'CB-'.hash('sha256', $reference.':'.$room['bookingId']);
-                // These references are internal identifiers, not separate bank transfers.
-                $result = $accounting->recordPayment($hotel, (int) $room['bookingId'], $actor, [
-                    'requestKey' => $childKey, 'method' => $input['method'],
-                    'reference' => $childReference, 'amountMinor' => $amount,
-                ]);
+                // Internal identifiers represent portions of one physical collection.
+                $payload = ['requestKey' => $childKey, 'method' => $input['method'],
+                    'reference' => $childReference, 'amountMinor' => $amount];
+                if ($input['method'] === 'cash') {
+                    // Attribute the entire physical change to the first portion only.
+                    // Across drawer receipts, tender and change sum to the actual collection.
+                    if (isset($input['cashTenderedMinor'])) {
+                        $change = $posted === 0 ? (int) $input['changeGivenMinor'] : 0;
+                        $payload['cashTenderedMinor'] = $amount + $change;
+                        $payload['changeGivenMinor'] = $change;
+                    }
+                    $result = app(CashierShiftService::class)->receive($hotel, $actor,
+                        (int) $input['shiftId'], (int) $room['bookingId'], $payload);
+                    $result['id'] = $result['paymentId'];
+                } else {
+                    $result = $accounting->recordPayment($hotel, (int) $room['bookingId'], $actor, $payload);
+                }
                 abort_if($result['replayed'], 409, 'Unexpected existing room payment. Reconciliation required.');
                 $parts[] = ['bookingId' => $room['bookingId'], 'folioId' => $room['folioId'],
                     'paymentId' => $result['id'], 'amountMinor' => $amount, 'status' => $result['status'],
@@ -80,7 +110,10 @@ final class ConsolidatedPaymentController
             $receipt = ['receiptId' => (string) $receiptId, 'hotelId' => (string) $hotel->id,
                 'bookingId' => $plan['bookingId'], 'reference' => $reference, 'method' => $input['method'],
                 'currency' => $input['currency'], 'amountMinor' => $posted, 'roomPayments' => $parts,
-                'independentVerificationClaimed' => false];
+                'independentVerificationClaimed' => false,
+                'shiftId' => isset($input['shiftId']) ? (string) $input['shiftId'] : null,
+                'cashTenderedMinor' => isset($input['cashTenderedMinor']) ? (int) $input['cashTenderedMinor'] : null,
+                'changeGivenMinor' => isset($input['changeGivenMinor']) ? (int) $input['changeGivenMinor'] : null];
             DB::table('consolidated_payment_receipts')->where('hotel_id', $hotel->id)->where('id', $receiptId)
                 ->update(['receipt_snapshot' => json_encode($receipt, JSON_THROW_ON_ERROR)]);
             return response()->json(['data' => $receipt + ['replayed' => false]], 201);
