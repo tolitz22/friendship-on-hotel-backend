@@ -362,4 +362,11 @@ it('adds a priced room to an existing booking atomically without changing the or
     $this->getJson($path.'/'.$original.'/room-group')->assertOk()->assertJsonPath('data.id', $group);
     expect(DB::table('reservation_records')->where('hotel_id', $hotel->id)->count())->toBe(2);
     expect(app(\App\Domain\Reservations\FolioAccountingService::class)->summaryFor($folio))->toEqual($before);
+    $this->getJson('/api/v1/hotels/'.$hotel->id.'/reservation-records?grouped=1&per_page=1')
+        ->assertOk()->assertJsonPath('meta.total', 1)
+        ->assertJsonCount(2, 'data.0.listOverview.rooms')
+        ->assertJsonPath('data.0.listOverview.registeredGuests', 1)
+        ->assertJsonPath('data.0.listOverview.amounts.0.totalMinor', 500000);
+    $this->getJson('/api/v1/hotels/'.$hotel->id.'/reservation-records?per_page=1')
+        ->assertOk()->assertJsonPath('meta.total', 2);
 });
