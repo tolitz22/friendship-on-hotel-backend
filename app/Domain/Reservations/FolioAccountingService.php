@@ -354,6 +354,10 @@ final class FolioAccountingService
                 }
                 return ['id' => (string) $previous->id, 'status' => $previous->status, 'replayed' => true];
             }
+            if (Schema::hasTable('consolidated_payment_receipts') && DB::table('consolidated_payment_receipts')
+                ->where('hotel_id', $hotel->id)->where('method', $input['method'])->where('reference', $reference)->exists()) {
+                throw new HttpException(409, 'Payment reference already recorded as a consolidated receipt.');
+            }
             if (Schema::hasTable('group_payment_receipts') && DB::table('group_payment_receipts')->where('hotel_id', $hotel->id)
                 ->where('method', $input['method'])->where('reference', $reference)->exists()) {
                 throw new HttpException(409, 'Payment reference already recorded as a group receipt.');
