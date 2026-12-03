@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
 it('applies bulk overrides atomically and rejects stale or unconfirmed replacements', function (): void {
-    $hotel = Hotel::create(['name' => 'Bulk Rate Test']);
+    $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-04 10:00:00', 'Asia/Manila'));
+    $hotel = Hotel::create(['name' => 'Bulk Rate Test', 'timezone' => 'Asia/Manila']);
     $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Standard', 'max_occupancy' => 2]);
     $user = User::create(['name' => 'Rate Admin', 'email' => 'bulk-'.uniqid().'@example.test', 'password' => 'TestPassword123!']);
     HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $user->id, 'role' => 'admin', 'is_active' => true]);
@@ -20,6 +21,8 @@ it('applies bulk overrides atomically and rejects stale or unconfirmed replaceme
     $base = '/api/v1/hotels/'.$hotel->id.'/rate-plans/'.$plan;
     $payload = ['name' => 'Peak dates', 'startsOn' => '2026-12-24', 'endsOn' => '2026-12-26',
         'nightlyMinor' => 300000, 'replaceExisting' => false, 'expectedRuleIds' => []];
+    $this->postJson($base.'/bulk-overrides', array_replace($payload, ['startsOn' => '2026-12-03', 'endsOn' => '2026-12-04']))->assertUnprocessable()->assertJsonValidationErrors('startsOn');
+    expect(DB::table('room_rate_rules')->count())->toBe(0);
     $ids = $this->postJson($base.'/bulk-overrides', $payload)->assertCreated()
         ->assertJsonPath('data.nightsUpdated', 3)->assertJsonPath('data.appliedToBookings', false)->json('data.ruleIds');
     $this->postJson($base.'/bulk-overrides', $payload)->assertStatus(409);
