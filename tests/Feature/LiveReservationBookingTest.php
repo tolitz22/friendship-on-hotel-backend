@@ -370,3 +370,25 @@ it('adds a priced room to an existing booking atomically without changing the or
     $this->getJson('/api/v1/hotels/'.$hotel->id.'/reservation-records?per_page=1')
         ->assertOk()->assertJsonPath('meta.total', 2);
 });
+
+
+it('allows delegated front desk staff to cancel directly without manager approval', function (): void {
+    [$hotel, $type, $guest] = bookingTestHotel();
+    bookingAdmin($hotel, 'front_desk', ['hotel:read', 'booking:write']);
+    $path = '/api/v1/hotels/'.$hotel->id.'/bookings';
+    $id = $this->postJson($path, bookingPayload($type, $guest))->assertCreated()->json('data.id');
+    $this->postJson($path.'/'.$id.'/cancel-direct')->assertOk()->assertJsonPath('data.status', 'cancelled');
+    $this->postJson($path.'/'.$id.'/cancel-direct')->assertOk()->assertJsonPath('data.alreadyCancelled', true);
+    expect(DB::table('reservation_booking_events')->where('hotel_id', $hotel->id)->where('new_state', 'cancelled')->count())->toBe(1);
+    $this->postJson($path, bookingPayload($type, $guest, 'request-0002'))->assertCreated();
+});
+
+it('does not allow a read-only token to cancel directly', function (): void {
+    [$hotel, $type, $guest] = bookingTestHotel();
+    bookingAdmin($hotel);
+    $path = '/api/v1/hotels/'.$hotel->id.'/bookings';
+    $id = $this->postJson($path, bookingPayload($type, $guest))->assertCreated()->json('data.id');
+    bookingAdmin($hotel, 'front_desk', ['hotel:read']);
+    $this->postJson($path.'/'.$id.'/cancel-direct')->assertForbidden();
+    expect(DB::table('reservation_records')->where('id', $id)->value('lifecycle_state'))->toBe('confirmed');
+});
