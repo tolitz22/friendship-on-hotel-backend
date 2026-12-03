@@ -143,6 +143,34 @@ final class RoomInventoryController
         )]);
     }
 
+    public function bookingRoomChoices(Request $request, Hotel $hotel, RoomInventoryService $inventory): JsonResponse
+    {
+        $data = $request->validate([
+            'roomTypeId' => ['required', 'integer', 'min:1'],
+            'checkIn' => ['required', 'date_format:Y-m-d'],
+            'checkOut' => ['required', 'date_format:Y-m-d', 'after:checkIn'],
+        ]);
+        $stay = $inventory->stay($data['checkIn'], $data['checkOut']);
+        $typeId = (int) $data['roomTypeId'];
+        abort_unless(DB::table('room_types')->where('hotel_id', $hotel->id)->where('id', $typeId)->exists(), 404);
+        $rooms = DB::table('rooms')->where('hotel_id', $hotel->id)->where('room_type_id', $typeId)
+            ->orderBy('floor_number')->orderBy('number')->orderBy('id')->get(['id', 'number', 'floor_number']);
+        $blocked = DB::table('room_inventory_blocks')->where('hotel_id', $hotel->id)->where('room_type_id', $typeId)
+            ->where('is_active', true)->where('check_in', '<', $stay->departure)->where('check_out', '>', $stay->arrival)
+            ->pluck('room_id')->map(fn ($id) => (string) $id)->all();
+        $occupied = DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('room_type_id', $typeId)
+            ->whereNotNull('assigned_room_id')->where('check_in', '<', $stay->departure)->where('check_out', '>', $stay->arrival)
+            ->where(fn ($query) => $query->whereNull('lifecycle_state')->orWhereNotIn('lifecycle_state', config('booking.released_states', ['cancelled', 'checked_out', 'no_show'])))
+            ->pluck('assigned_room_id')->map(fn ($id) => (string) $id)->all();
+        return response()->json(['data' => $rooms->map(function ($room) use ($blocked, $occupied): array {
+            $id = (string) $room->id;
+            $reason = in_array($id, $blocked, true) ? 'maintenance_block' : (in_array($id, $occupied, true) ? 'reservation_conflict' : null);
+            return ['id' => $id, 'number' => $room->number, 'floor' => $room->floor_number === null ? null : (int) $room->floor_number,
+                'status' => $reason === null ? 'available' : 'unavailable', 'reason' => $reason];
+        })->values(), 'meta' => ['hotelId' => (string) $hotel->id, 'roomTypeId' => (string) $typeId,
+            'checkIn' => $stay->arrival, 'checkOut' => $stay->departure, 'advisoryOnly' => true]]);
+    }
+
     public function assignmentOptions(Request $request, Hotel $hotel, string $booking, RoomInventoryService $inventory): JsonResponse
     {
         $input = $request->validate([
