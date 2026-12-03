@@ -21,3 +21,5 @@ Route::post('/bookings/{booking}/payment-records', [FolioAccountingController::c
 Route::post('/bookings/{booking}/payment-records/{payment}/review', [FolioAccountingController::class, 'reviewPayment'])->whereNumber('booking')->whereNumber('payment');
 Route::post('/bookings/{booking}/payment-records/{payment}/void', [FolioAccountingController::class, 'voidPayment'])
     ->whereNumber('booking')->whereNumber('payment')->middleware('throttle:10,1');
+
+Route::get('/transactions', \App\Http\Controllers\Api\TransactionIndexController::class);
