@@ -343,6 +343,90 @@ final class GroupReservationController
         return response()->json(['data' => $result], $result['idempotentReplay'] ? 200 : 201);
     }
 
+    public function bookingGroup(Hotel $hotel, string $booking): JsonResponse
+    {
+        abort_unless(DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $booking)->exists(), 404);
+        $groupId = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+            ->where('reservation_record_id', $booking)->value('group_reservation_id');
+        return response()->json(['data' => $groupId === null ? null : $this->present((int) $hotel->id, (int) $groupId, false)]);
+    }
+
+    public function addBookingRoom(Request $request, Hotel $hotel, string $booking, ReservationBookingService $bookings): JsonResponse
+    {
+        $data = $request->validate([
+            'idempotencyKey' => ['required', 'string', 'min:8', 'max:100'],
+            'roomTypeId' => ['required', 'integer', 'min:1'],
+            'ratePlanId' => ['required', 'integer', 'min:1'],
+            'assignedRoomId' => ['sometimes', 'integer', 'min:1'],
+            'checkIn' => ['required', 'date_format:Y-m-d'],
+            'checkOut' => ['required', 'date_format:Y-m-d', 'after:checkIn'],
+            'expectedMinor' => ['required', 'integer', 'min:0', 'max:100000000000'],
+            'currency' => ['required', 'in:PHP'],
+            'taxReviewToken' => ['sometimes', 'required', 'regex:/^[a-f0-9]{64}$/D'],
+            'dynamicQuoteToken' => ['sometimes', 'required', 'regex:/^[a-f0-9]{64}$/D'],
+        ]);
+        $write = function () use ($request, $hotel, $booking, $bookings, $data): JsonResponse {
+            $result = DB::transaction(function () use ($request, $hotel, $booking, $bookings, $data): array {
+                \App\Services\PlatformHotelAccess::requireNewBooking(\App\Services\PlatformHotelAccess::lock((int) $hotel->id));
+                DB::table('hotels')->where('id', $hotel->id)->lockForUpdate()->firstOrFail();
+                $original = DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $booking)->lockForUpdate()->first();
+                abort_unless($original !== null, 404);
+                $key = 'add-room-'.hash('sha256', $booking.'|'.$data['idempotencyKey']);
+                $prior = DB::table('reservation_booking_requests')->where('hotel_id', $hotel->id)->where('idempotency_key', $key)->first();
+                $groupId = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+                    ->where('reservation_record_id', $booking)->value('group_reservation_id');
+                if ($prior === null) {
+                    abort_unless(in_array($original->lifecycle_state, ['confirmed', 'checked_in'], true), 409, 'Only active bookings can add rooms.');
+                    abort_if($data['checkIn'] < now($hotel->timezone ?: 'Asia/Manila')->toDateString(), 422, 'An added room cannot begin in the past.');
+                    abort_if($data['checkIn'] < $original->check_in || $data['checkOut'] > $original->check_out, 422, 'The additional room must be within the original stay dates.');
+                    abort_if($groupId !== null && DB::table('group_reservation_members')->where('hotel_id', $hotel->id)->where('group_reservation_id', $groupId)->count() >= 10, 422, 'A group supports up to ten rooms.');
+                    abort_if(config('booking.dynamic_pricing_enabled', false) && !isset($data['dynamicQuoteToken']), 422, 'Review current dynamic pricing first.');
+                }
+                $guest = DB::table('guests')->where('hotel_id', $hotel->id)->where('id', $original->guest_id)->first();
+                abort_unless($guest !== null, 404);
+                $child = $bookings->create($hotel, (int) $request->user()->id, [
+                    'idempotencyKey' => $key, 'guestId' => (int) $guest->id,
+                    'roomTypeId' => (int) $data['roomTypeId'], 'ratePlanId' => (int) $data['ratePlanId'],
+                    'checkIn' => $data['checkIn'], 'checkOut' => $data['checkOut'],
+                    ...array_intersect_key($data, array_flip(['assignedRoomId', 'taxReviewToken', 'dynamicQuoteToken'])),
+                ]);
+                if ($child['idempotentReplay']) {
+                    abort_unless($groupId !== null && DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+                        ->where('group_reservation_id', $groupId)->where('reservation_record_id', $child['id'])->exists(), 409, 'Original room request must be reconciled.');
+                    return $this->present((int) $hotel->id, (int) $groupId, true);
+                }
+                $folio = DB::table('reservation_folios')->where('hotel_id', $hotel->id)->where('reservation_record_id', $child['id'])->first();
+                abort_unless($folio !== null && $folio->currency === $data['currency'], 422, 'The selected rate currency changed.');
+                $summary = app(\App\Domain\Reservations\FolioAccountingService::class)->summaryFor($folio);
+                abort_unless((int) $summary['netRecordedChargesMinor'] === (int) $data['expectedMinor'], 422, 'The price changed. Review the new quote before confirming.');
+                if ($groupId === null) {
+                    $name = trim($guest->first_name.' '.$guest->last_name);
+                    $groupId = DB::table('group_reservations')->insertGetId([
+                        'hotel_id' => $hotel->id, 'reference' => 'GRP-'.Str::upper(Str::random(14)),
+                        'name' => mb_substr(($name ?: 'Guest').' · '.$original->reference, 0, 120),
+                        'contact_name' => mb_substr($name, 0, 120), 'idempotency_key' => 'room-group-'.hash('sha256', (string) $booking),
+                        'payload_sha256' => hash('sha256', 'room-group-'.$booking),
+                        'created_by' => $request->user()->id, 'created_at' => now(), 'updated_at' => now(),
+                    ]);
+                    DB::table('group_reservation_members')->insert([
+                        'hotel_id' => $hotel->id, 'group_reservation_id' => $groupId, 'reservation_record_id' => $booking,
+                        'position' => 1, 'created_at' => now(), 'updated_at' => now(),
+                    ]);
+                }
+                $position = (int) DB::table('group_reservation_members')->where('hotel_id', $hotel->id)->where('group_reservation_id', $groupId)->max('position') + 1;
+                DB::table('group_reservation_members')->insert([
+                    'hotel_id' => $hotel->id, 'group_reservation_id' => $groupId, 'reservation_record_id' => $child['id'],
+                    'position' => $position, 'created_at' => now(), 'updated_at' => now(),
+                ]);
+                return $this->present((int) $hotel->id, (int) $groupId, false);
+            }, 3);
+            return response()->json(['data' => $result], $result['idempotentReplay'] ? 200 : 201);
+        };
+        return isset($data['assignedRoomId'])
+            ? app(\App\Http\Middleware\EnsureHotelPermission::class)->handle($request, $write, 'booking.assign_room')
+            : $write();
+    }
+
     private function present(int $hotelId, int $groupId, bool $replayed): array
     {
         $group = DB::table('group_reservations')->where('hotel_id', $hotelId)
