@@ -34,6 +34,8 @@ Route::post('/group-reservations', [GroupReservationController::class, 'store'])
     ->middleware('hotel.permission:booking.create')->middleware('throttle:10,1');
 Route::post('/bookings', [ReservationBookingController::class, 'store'])
     ->middleware('hotel.permission:booking.create');
+Route::get('/booking-room-choices', [RoomInventoryController::class, 'bookingRoomChoices'])
+    ->middleware('hotel.permission:booking.assign_room');
 Route::get('/bookings/{booking}/room-choices', [RoomInventoryController::class, 'assignmentOptions'])
     ->whereNumber('booking')->middleware('hotel.permission:booking.assign_room');
 Route::post('/bookings/{booking}/transfer-room', [RoomInventoryController::class, 'transfer'])
