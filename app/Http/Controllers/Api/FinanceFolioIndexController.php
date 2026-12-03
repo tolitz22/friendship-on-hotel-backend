@@ -24,6 +24,7 @@ final class FinanceFolioIndexController
             'page' => ['sometimes', 'integer', 'min:1', 'max:100000'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:50'],
             'search' => ['sometimes', 'string', 'max:120'],
+            'grouped' => ['sometimes', 'boolean'],
         ]);
         $page = (int) ($input['page'] ?? 1);
         $perPage = (int) ($input['per_page'] ?? 20);
@@ -52,11 +53,39 @@ final class FinanceFolioIndexController
                 }
             });
         }
-        $total = (clone $query)->count();
-        $rows = $query->orderByDesc('b.id')->forPage($page, $perPage)
-            ->get(['f.id as folio_id', 'f.currency', 'b.id as booking_id',
-                'b.reference', 'b.check_in', 'b.check_out', 'b.lifecycle_state',
-                'g.first_name as guest_first_name', 'g.last_name as guest_last_name']);
+        $grouped = $request->boolean('grouped');
+        $accounts = collect();
+        if ($grouped) {
+            // Search individual folios, then resolve the canonical booking before pagination.
+            $matched = $query->leftJoin('group_reservation_members as gm', function ($join): void {
+                $join->on('gm.reservation_record_id', '=', 'b.id')->on('gm.hotel_id', '=', 'b.hotel_id');
+            })->leftJoin('group_reservation_members as first_member', function ($join): void {
+                $join->on('first_member.group_reservation_id', '=', 'gm.group_reservation_id')
+                    ->on('first_member.hotel_id', '=', 'gm.hotel_id')->where('first_member.position', 1);
+            })->selectRaw('COALESCE(first_member.reservation_record_id, b.id) as account_id')->distinct();
+            $total = DB::query()->fromSub(clone $matched, 'accounts')->count();
+            $accounts = DB::query()->fromSub($matched, 'accounts')->orderByDesc('account_id')
+                ->forPage($page, $perPage)->pluck('account_id');
+            $links = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+                ->whereIn('reservation_record_id', $accounts)->get()->keyBy('reservation_record_id');
+            $members = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+                ->whereIn('group_reservation_id', $links->pluck('group_reservation_id')->unique()->all())
+                ->get()->groupBy('group_reservation_id');
+            $ids = $accounts->merge($members->flatten(1)->pluck('reservation_record_id'))->unique()->values();
+            $rows = DB::table('reservation_records as b')
+                ->leftJoin('reservation_folios as f', fn ($j) => $j->on('f.reservation_record_id', '=', 'b.id')->on('f.hotel_id', '=', 'b.hotel_id'))
+                ->leftJoin('guests as g', fn ($j) => $j->on('g.id', '=', 'b.guest_id')->on('g.hotel_id', '=', 'b.hotel_id'))
+                ->where('b.hotel_id', $hotel->id)->whereIn('b.id', $ids)
+                ->get(['f.id as folio_id', 'f.currency', 'b.id as booking_id',
+                    'b.reference', 'b.check_in', 'b.check_out', 'b.lifecycle_state', 'b.is_complimentary',
+                    'g.first_name as guest_first_name', 'g.last_name as guest_last_name']);
+        } else {
+            $total = (clone $query)->count();
+            $rows = $query->orderByDesc('b.id')->forPage($page, $perPage)
+                ->get(['f.id as folio_id', 'f.currency', 'b.id as booking_id',
+                    'b.reference', 'b.check_in', 'b.check_out', 'b.lifecycle_state', 'b.is_complimentary',
+                    'g.first_name as guest_first_name', 'g.last_name as guest_last_name']);
+        }
         // The signed-folio table is introduced by the settlement migration.
         // Older installations can still view charges, but we must not pretend
         // a settlement status has been verified when its records are missing.
@@ -86,11 +115,11 @@ final class FinanceFolioIndexController
                 ->distinct()->pluck('folio_id')->flip()
             : collect();
 
-        $summaries = $accounting->summariesForHotel($hotel->id, $rows->map(fn (object $row): object => (object) [
+        $summaries = $accounting->summariesForHotel($hotel->id, $rows->filter(fn ($row) => $row->folio_id !== null)->map(fn (object $row): object => (object) [
             'id' => $row->folio_id, 'hotel_id' => $hotel->id,
             'currency' => $row->currency, 'reservation_record_id' => $row->booking_id,
         ]));
-        $data = $rows->map(function (object $row) use (
+        $data = $rows->filter(fn ($row) => $row->folio_id !== null)->map(function (object $row) use (
             $summaries, $signedFolioIds, $signoffAvailable, $reviewStatusAvailable, $rejectedEvidence, $refunds
         ): array {
             $summary = $summaries->get($row->folio_id);
@@ -119,10 +148,44 @@ final class FinanceFolioIndexController
             ];
         })->values();
 
+        if ($grouped) {
+            $byBooking = $data->keyBy('bookingId');
+            $records = $rows->keyBy('booking_id');
+            $data = $accounts->map(function ($id) use ($links, $members, $records, $byBooking): array {
+                $primary = $records->get($id);
+                $group = $links->get($id)?->group_reservation_id;
+                $memberIds = $group === null ? [$id] : $members->get($group)->pluck('reservation_record_id')->all();
+                $stays = collect($memberIds)->map(fn ($member) => $records->get($member))->filter();
+                $priced = collect($memberIds)->map(fn ($member) => $byBooking->get((string) $member))->filter();
+                $complete = $priced->count() === count($memberIds);
+                $currencies = $priced->groupBy('currency')->map(fn ($items, $currency) => [
+                    'currency' => $currency,
+                    'netRecordedChargesMinor' => $items->sum('netRecordedChargesMinor'),
+                    'staffConfirmedPaymentsMinor' => $items->sum('staffConfirmedPaymentsMinor'),
+                    'pendingReviewPaymentsMinor' => $items->sum('pendingReviewPaymentsMinor'),
+                    'outstandingMinor' => $items->sum(fn ($item) => max(0, $item['netRecordedChargesMinor'] - $item['staffConfirmedPaymentsMinor'])),
+                ])->values();
+                $states = $stays->pluck('lifecycle_state')->unique()->values();
+                return [
+                    'bookingId' => (string) $id, 'reference' => $primary->reference,
+                    'guestName' => $primary->guest_first_name === null ? null : trim($primary->guest_first_name.' '.$primary->guest_last_name),
+                    'groupId' => $group === null ? null : (string) $group,
+                    'roomCount' => count($memberIds), 'complete' => $complete,
+                    'checkIn' => (string) $stays->min('check_in'), 'checkOut' => (string) $stays->max('check_out'),
+                    'status' => $states->count() === 1 ? (string) $states->first() : 'requires_review',
+                    'currencies' => $currencies,
+                    'signed' => $complete && $priced->every(fn ($item) => $item['signed'] === true),
+                    'guestBillSettled' => $complete && $priced->every(fn ($item) => $item['guestBillSettled'] === true),
+                    'provisionalOnly' => true,
+                ];
+            })->values();
+        }
+
         return response()->json([
             'data' => $data,
             'meta' => [
                 'page' => $page, 'perPage' => $perPage, 'total' => $total,
+                ...($grouped ? ['grouped' => true, 'hotelId' => (string) $hotel->id] : []),
                 'totalPages' => (int) ceil($total / $perPage),
                 'amountsProvisional' => true,
                 'paymentEvidenceNotIndependentlyVerified' => true,
