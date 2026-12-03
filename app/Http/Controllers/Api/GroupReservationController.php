@@ -453,6 +453,14 @@ final class GroupReservationController
                     'hotel_id' => $hotel->id, 'group_reservation_id' => $groupId, 'reservation_record_id' => $child['id'],
                     'position' => $position, 'created_at' => now(), 'updated_at' => now(),
                 ]);
+                DB::table('reservation_booking_events')->insert([
+                    'hotel_id' => $hotel->id, 'reservation_record_id' => (int) $child['id'],
+                    'actor_id' => $request->user()->id, 'event_type' => 'additional_room_added',
+                    'old_state' => $original->lifecycle_state, 'new_state' => $original->lifecycle_state,
+                    'note' => 'Additional room linked to booking '.$original->reference
+                        .' ('.$data['checkIn'].' to '.$data['checkOut'].').',
+                    'created_at' => now(), 'updated_at' => now(),
+                ]);
                 return $this->present((int) $hotel->id, (int) $groupId, false);
             }, 3);
             return response()->json(['data' => $result], $result['idempotentReplay'] ? 200 : 201);
