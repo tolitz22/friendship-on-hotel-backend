@@ -18,6 +18,7 @@ it('allows empty complimentary checkout but blocks unresolved charges and deposi
         'financial_accounting.enable_verified_settlement' => true,
         'financial_accounting.simplified_cashier_mode' => true]);
     $hotel = Hotel::create(['name' => 'Complimentary checkout QA', 'timezone' => 'Asia/Manila', 'currency' => 'PHP']);
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $staff = function () use ($hotel): User {
         $user = User::create(['name' => 'QA Admin', 'email' => uniqid('comp-', true).'@example.test', 'password' => 'SyntheticPassword123!']);
         HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $user->id, 'role' => 'admin', 'is_active' => true]);
