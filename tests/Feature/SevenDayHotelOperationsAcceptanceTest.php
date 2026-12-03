@@ -63,12 +63,14 @@ it('closes seven consecutive synthetic Client Demo business dates through actual
         $signIn($desk, ['hotel:read','booking:write']);
         return $this->postJson($base.'/guests', ['firstName' => $label, 'lastName' => 'Synthetic'])->assertCreated()->json('data.id');
     };
-    $arrive = function (string $id, Room $room) use ($signIn, $admin, $desk, $base, $inspection): void {
+    $arrive = function (string $id, Room $room, bool $checkIn = true) use ($signIn, $admin, $desk, $base, $inspection): void {
         $signIn($admin);
         $this->postJson($base.'/rooms/'.$room->id.'/readiness/inspections', $inspection)->assertCreated();
         $signIn($desk, ['hotel:read','booking:write']);
         $this->patchJson($base.'/bookings/'.$id.'/assign-room', ['roomId' => $room->id])->assertOk();
-        $this->postJson($base.'/bookings/'.$id.'/check-in')->assertOk()->assertJsonPath('data.status', 'checked_in');
+        if ($checkIn) {
+            $this->postJson($base.'/bookings/'.$id.'/check-in')->assertOk()->assertJsonPath('data.status', 'checked_in');
+        }
     };
     $booking = function (string $guestId, string $in, string $out, string $key) use ($base, $type, $rate): string {
         return $this->postJson($base.'/bookings', ['idempotencyKey' => $key, 'guestId' => $guestId, 'roomTypeId' => $type->id,
@@ -105,10 +107,14 @@ it('closes seven consecutive synthetic Client Demo business dates through actual
         }
         $this->getJson($path.'/settlement-statement')->assertOk()->assertJsonPath('data.remainingMinor', 0);
     };
-    $depart = function (string $id, Room $room) use ($signIn, $admin, $base, $clean): void {
+    $depart = function (string $id, Room $room, bool $checkOut = true) use ($signIn, $admin, $base, $clean): void {
         $signIn($admin);
         $path = $base.'/bookings/'.$id;
-        $this->postJson($path.'/check-out')->assertOk()->assertJsonPath('data.status', 'checked_out');
+        if ($checkOut) {
+            $this->postJson($path.'/check-out')->assertOk()->assertJsonPath('data.status', 'checked_out');
+        } else {
+            $this->assertDatabaseHas('reservation_records', ['id' => $id, 'lifecycle_state' => 'checked_out']);
+        }
         $this->postJson($path.'/settlement-signoff', ['acknowledged' => true])->assertOk();
         $this->getJson($path.'/settlement-statement')->assertOk()->assertJsonPath('data.signedSnapshotIntegrity', true);
         $task = $this->getJson($path.'/turnover')->assertOk()->assertJsonPath('data.task.roomId', (string) $room->id)->json('data.task.id');
@@ -154,9 +160,17 @@ it('closes seven consecutive synthetic Client Demo business dates through actual
             foreach ([$a, $b] as $index => $guestId) {
                 $id = $created['rooms'][$index]['bookingId'];
                 $room = $rooms[3 + $index];
-                $arrive($id, $room);
+                $arrive($id, $room, false);
                 $groupStays[] = $id;
                 $departures[] = [$id, $room, $guestId];
+                if ($index === 0) {
+                    $this->postJson($base.'/bookings/'.$id.'/check-in')->assertConflict();
+                    $this->assertDatabaseHas('reservation_records', ['id' => $id, 'lifecycle_state' => 'confirmed']);
+                }
+            }
+            $this->postJson($base.'/bookings/'.$groupStays[0].'/check-in')->assertOk();
+            foreach ($groupStays as $id) {
+                $this->assertDatabaseHas('reservation_records', ['id' => $id, 'lifecycle_state' => 'checked_in']);
             }
         }
         if ($day === 3) {
@@ -240,7 +254,7 @@ it('closes seven consecutive synthetic Client Demo business dates through actual
         $this->postJson($clock.'/close', $close)->assertOk()->assertJsonPath('data.nextBusinessDate', $current->addDay()->toDateString());
         $this->postJson($clock.'/close', $close)->assertUnprocessable();
         foreach ($departures as [$id, $room, $guestId]) {
-            $depart($id, $room);
+            $depart($id, $room, !in_array($id, array_slice($groupStays, 1), true));
         }
         $departures = [];
     }
