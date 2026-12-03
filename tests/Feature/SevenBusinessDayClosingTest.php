@@ -34,6 +34,7 @@ it('carries a paid stay, future reservation and drawer variances through seven c
     $start = new DateTimeImmutable('2026-12-01T10:00:00+08:00');
     $this->travelTo($start);
     $hotel = Hotel::create(['name' => 'Synthetic seven-day closing', 'timezone' => 'Asia/Manila']);
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     config(['booking.no_show_adjustments_hotel_ids' => (string) $hotel->id]);
     $staff = static function (string $role, string $account) use ($hotel): User {
         $user = User::create([
