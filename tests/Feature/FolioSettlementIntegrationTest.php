@@ -18,6 +18,7 @@ final class FolioSettlementIntegrationTest extends TestCase
 {
     private ?string $previousConnection = null;
     private bool $isolatedSqlite = false;
+    private bool $ownsContractSchema = false;
 
     private const TABLES = [
         'cashier_shift_receipts', 'cashier_shifts',
@@ -53,6 +54,7 @@ final class FolioSettlementIntegrationTest extends TestCase
             );
         }
 
+        $this->ownsContractSchema = true;
         config()->set('financial_accounting.enable_verified_settlement', true);
         config()->set('financial_accounting.enable_live_folio_tax', false);
         Schema::create('hotels', function (Blueprint $t): void {
@@ -161,8 +163,10 @@ final class FolioSettlementIntegrationTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach (self::TABLES as $table) {
-            Schema::dropIfExists($table);
+        if ($this->ownsContractSchema) {
+            foreach (self::TABLES as $table) {
+                Schema::dropIfExists($table);
+            }
         }
         if ($this->previousConnection !== null) {
             $previous = $this->previousConnection;

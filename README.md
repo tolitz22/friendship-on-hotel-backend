@@ -88,6 +88,8 @@ vendor/bin/pint --test
 
 Fast tests use SQLite `:memory:` via phpunit.xml; CI also exercises PostgreSQL and MySQL. Normal development supports either database.
 
+**Safe local regression setup:** from the backend repository, run `composer install`, `php artisan config:clear`, and `php artisan test --env=testing`. Remove any inherited `DB_URL`, `DB_CONNECTION`, or `DB_DATABASE` shell overrides for the default SQLite suite. Never run tests with a staging or production database connection. The test harness rejects cached configuration and non-disposable database targets before migrations. The CI-only loopback database is `friendship_on_hotel_test`; the separate HTTP restart fixture requires its documented explicit opt-in. Guest email regression tests use an in-memory mail transport; no real SMTP credentials are required.
+
 The repository does not yet have a generated `composer.lock`; after a successful first installation, commit one for reproducible dependency resolution. GitHub Actions workflow: [Backend validation](.github/workflows/backend.yml).
 
 ## Frontend handoff

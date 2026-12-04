@@ -16,11 +16,26 @@ use Tests\TestCase;
 /** Isolated database contract: no production hotel, payment provider, or real funds. */
 final class FinanceFolioIndexTest extends TestCase
 {
+    private ?string $previousConnection = null;
+    private bool $ownsContractSchema = false;
+    private const CONTRACT_CONNECTION = 'finance_folio_index_contract';
+
     protected function setUp(): void
     {
         parent::setUp();
-        // Other feature suites may leave migrated versions of these tables.
-        // Replace only this test's fixture tables, in dependent-first order.
+        // Use a private database, never replace migrated application tables.
+        $this->previousConnection = DB::getDefaultConnection();
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            config(['database.connections.'.self::CONTRACT_CONNECTION => [
+                'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '',
+                'foreign_key_constraints' => true,
+            ]]);
+            DB::purge(self::CONTRACT_CONNECTION);
+            DB::setDefaultConnection(self::CONTRACT_CONNECTION);
+        } elseif (Schema::hasTable('hotels') || Schema::hasTable('reservation_records')) {
+            throw new \RuntimeException('FinanceFolioIndexTest requires an empty disposable test database.');
+        }
+        $this->ownsContractSchema = true;
         foreach (['folio_settlement_signoffs','folio_payment_records','folio_adjustments',
             'folio_entries','reservation_folios','reservation_records','guests'] as $table) {
             Schema::dropIfExists($table);
@@ -60,11 +75,20 @@ final class FinanceFolioIndexTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach (['folio_settlement_signoffs', 'folio_payment_records', 'folio_adjustments',
-            'folio_entries', 'reservation_folios', 'reservation_records', 'guests'] as $name) {
-            Schema::dropIfExists($name);
+        try {
+            if ($this->ownsContractSchema) {
+                foreach (['folio_settlement_signoffs', 'folio_payment_records', 'folio_adjustments',
+                    'folio_entries', 'reservation_folios', 'reservation_records', 'guests'] as $name) {
+                    Schema::dropIfExists($name);
+                }
+            }
+        } finally {
+            if ($this->previousConnection !== null && DB::getDefaultConnection() === self::CONTRACT_CONNECTION) {
+                DB::purge(self::CONTRACT_CONNECTION);
+                DB::setDefaultConnection($this->previousConnection);
+            }
+            parent::tearDown();
         }
-        parent::tearDown();
     }
 
     private function seedFolio(int $hotelId, int $bookingId, int $folioId, string $reference): void
