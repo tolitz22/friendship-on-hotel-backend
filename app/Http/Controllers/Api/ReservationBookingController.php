@@ -97,9 +97,20 @@ final class ReservationBookingController
             abort_unless($records->contains(fn ($row) => $row->lifecycle_state === $expected), 409, 'The booking is already in the requested state.');
             if ($operation === 'check_out') {
                 // Preflight every room before any lifecycle, keycard or turnover mutation.
+                $consolidated = app(\App\Domain\Reservations\ConsolidatedCheckoutPolicy::class);
+                $simplified = app(\App\Domain\Reservations\SimplifiedCashCheckoutPolicy::class);
                 foreach ($records as $row) {
                     try {
-                        app(\App\Domain\Reservations\ConsolidatedCheckoutPolicy::class)->requirePaid($hotel, (int) $row->id);
+                        // Match the room lifecycle's policy selection. Legacy drawer
+                        // receipts may qualify for operational checkout before shift
+                        // reconciliation, even at a property requiring independent
+                        // review for final financial settlement.
+                        if (!$consolidated->hasConsolidatedCollection($hotel, (int) $row->id)
+                            && $simplified->enabled()) {
+                            $simplified->requireEligible($hotel, (int) $row->id);
+                        } else {
+                            $consolidated->requirePaid($hotel, (int) $row->id);
+                        }
                     } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
                         abort($exception->getStatusCode(), $row->reference.': '.$exception->getMessage());
                     }

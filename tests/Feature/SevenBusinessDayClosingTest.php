@@ -20,6 +20,7 @@ it('carries a paid stay, future reservation and drawer variances through seven c
         'booking.no_show_adjustments_enabled' => true,
         'financial_accounting.enable_cash_variance_disposition' => true,
         'financial_accounting.enable_live_folio_tax' => false,
+        'financial_accounting.cashier_shifts_enabled' => true,
         'financial_accounting.simplified_cashier_mode' => true,
         'financial_accounting.enable_verified_settlement' => true,
         'financial_accounting.enable_expense_posting' => true,
@@ -543,7 +544,17 @@ it('carries a paid stay, future reservation and drawer variances through seven c
                     }
                 }
             }
-            $this->postJson($base.'/bookings/'.$groupBookings[0].'/check-out')->assertOk()->assertJsonPath('data.status', 'checked_out');
+            // Both legacy drawer receipts are now fully paid, but the shift
+            // has not closed and independent settlement review is still required.
+            foreach ($groupBookings as $booking) {
+                $this->getJson($base.'/bookings/'.$booking.'/settlement-statement')
+                    ->assertOk()
+                    ->assertJsonPath('data.requiresIndependentPaymentReview', true)
+                    ->assertJsonPath('data.routineCashCheckoutEligible', true);
+            }
+            $response = $this->postJson($base.'/bookings/'.$groupBookings[0].'/check-out');
+            $this->assertSame(200, $response->status(), $response->getContent());
+            $response->assertJsonPath('data.status', 'checked_out');
             foreach ($groupBookings as $position => $booking) {
                 $this->assertDatabaseHas('reservation_records', ['id' => $booking, 'lifecycle_state' => 'checked_out']);
                 $this->getJson($base.'/bookings/'.$booking.'/turnover')->assertOk()->assertJsonPath('data.task.roomId', $groupRooms[$position]);
