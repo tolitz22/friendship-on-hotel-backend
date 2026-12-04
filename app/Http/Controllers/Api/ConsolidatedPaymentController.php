@@ -68,11 +68,12 @@ final class ConsolidatedPaymentController
             if ($shiftless) {
                 abort_unless(config('financial_accounting.consolidated_shiftless_cash_enabled', false), 409, 'An open cashier shift is required.');
                 abort_if(isset($input['cashTenderedMinor']), 422, 'Shift-free collection records only net cash received.');
-                abort_if(DB::table('cashier_shifts')->where('hotel_id', $hotel->id)->where('cashier_id', $actor)
+                abort_if(config('financial_accounting.cashier_shifts_enabled', false) && DB::table('cashier_shifts')->where('hotel_id', $hotel->id)->where('cashier_id', $actor)
                     ->where('status', 'open')->exists(), 409, 'Use your existing open cashier shift.');
                 abort_if(config('financial_accounting.enable_live_folio_tax', false), 409, 'Shift-free cash requires separate tax accounting acceptance.');
             }
             if ($input['method'] === 'cash' && !$shiftless) {
+                abort_unless(config('financial_accounting.cashier_shifts_enabled', false), 409, 'Cashier shifts are disabled. Record net cash without a drawer.');
                 $shift = DB::table('cashier_shifts')->where('hotel_id', $hotel->id)
                     ->where('id', (int) $input['shiftId'])->lockForUpdate()->first();
                 abort_unless($shift && (int) $shift->cashier_id === $actor && $shift->status === 'open', 403, 'Use your own open cashier shift.');

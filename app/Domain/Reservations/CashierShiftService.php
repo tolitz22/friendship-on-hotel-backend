@@ -311,6 +311,7 @@ final class CashierShiftService
 
     public function receive(Hotel $hotel, int $actor, int $shiftId, int $bookingId, array $data): array
     {
+        abort_unless(config('financial_accounting.cashier_shifts_enabled', false), 409, 'Cashier shifts are disabled.');
         return DB::transaction(function () use ($hotel, $actor, $shiftId, $bookingId, $data): array {
             $this->lockHotel($hotel);
             $shift = $this->shift($hotel, $shiftId, true);

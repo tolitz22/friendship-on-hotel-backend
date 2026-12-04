@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    // Preserve the drawer implementation; enable only for hotels using shift controls.
+    'cashier_shifts_enabled' => (bool) env('FINANCE_CASHIER_SHIFTS_ENABLED', false),
     'consolidated_collection_enabled' => true,
     'consolidated_shiftless_cash_enabled' => true,
     'enable_verified_tax_batches' => (bool) env('FINANCE_ENABLE_VERIFIED_TAX_BATCHES', false),

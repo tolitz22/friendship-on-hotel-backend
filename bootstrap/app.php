@@ -25,6 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'active.user' => EnsureActiveUser::class,
             'hotel.admin' => EnsureHotelAdmin::class,
             'hotel.permission' => EnsureHotelPermission::class,
+            'cashier.enabled' => \App\Http\Middleware\EnsureCashierShiftsEnabled::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
