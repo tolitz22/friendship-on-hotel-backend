@@ -7,11 +7,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class HotelMembership extends Model
 {
-    protected $fillable = ['hotel_id', 'user_id', 'role', 'is_active', 'permission_overrides', 'custom_role_id'];
+    protected $fillable = ['hotel_id', 'user_id', 'role', 'is_active', 'permission_overrides', 'custom_role_id', 'is_owner'];
 
     protected function casts(): array
     {
-        return ['is_active' => 'boolean', 'permission_overrides' => 'array'];
+        return ['is_active' => 'boolean', 'is_owner' => 'boolean', 'permission_overrides' => 'array'];
     }
 
     public function hotel(): BelongsTo
