@@ -16,3 +16,6 @@ Route::get('/reports/website-conversion', [\App\Http\Controllers\Api\OnlineBooki
 
 Route::get('/reports/complimentary-authorizations', \App\Http\Controllers\Api\ComplimentaryAuthorizationController::class)
     ->middleware('throttle:30,1');
+
+Route::get('/reports/revenue-by-source', \App\Http\Controllers\Api\RevenueBySourceReportController::class)
+    ->middleware('throttle:30,1');
