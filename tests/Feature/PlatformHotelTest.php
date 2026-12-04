@@ -32,7 +32,7 @@ it('denies anonymous and property administrators even if their ID is allowlisted
     expect(Hotel::count())->toBe(1);
 });
 
-it('creates a new property and dedicated manager atomically without granting platform access', function (): void {
+it('creates a new property and dedicated owner atomically without granting platform access', function (): void {
     $operator = platformHotelOperator();
     $existing = Hotel::create(['name' => 'Existing']);
     $result = $this->postJson('/api/v1/platform/hotels', platformHotelInput())->assertCreated()
@@ -43,6 +43,8 @@ it('creates a new property and dedicated manager atomically without granting pla
         ->and($admin->memberships()->count())->toBe(1)
         ->and((string) $admin->memberships()->first()->hotel_id)->toBe($result['id'])
         ->and($admin->memberships()->first()->role)->toBe('admin')
+        ->and($admin->memberships()->first()->is_owner)->toBeTrue()
+        ->and($result['ownerId'])->toBe($result['adminId'])
         ->and($operator->memberships()->count())->toBe(0)
         ->and(\App\Support\PlatformAccess::allowed($admin))->toBeFalse()
         ->and($existing->memberships()->count())->toBe(0);
@@ -56,6 +58,13 @@ it('creates a new property and dedicated manager atomically without granting pla
     $admin->update(['must_change_password' => false]);
     Sanctum::actingAs($admin);
     $this->getJson('/api/v1/platform/hotels')->assertForbidden();
+    $this->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.hotels.0.isOwner', true);
+    $this->getJson('/api/v1/hotels/'.$result['id'].'/staff')->assertOk()->assertJsonPath('data.0.isOwner', true);
+    foreach ([['isActive' => false], ['role' => 'front_desk'], ['permissions' => []]] as $change) {
+        $this->patchJson('/api/v1/hotels/'.$result['id'].'/staff/'.$admin->id, $change)->assertForbidden();
+    }
+    expect($admin->memberships()->first()->is_active)->toBeTrue()
+        ->and($admin->memberships()->first()->role)->toBe('admin');
 });
 
 it('validates initial passwords before creating any records', function (): void {
