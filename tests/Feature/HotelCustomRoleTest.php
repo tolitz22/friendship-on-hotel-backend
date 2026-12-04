@@ -54,3 +54,24 @@ it('rejects restricted custom role reads before controller validation', function
     $this->postJson($base.'/lost-found',[])->assertForbidden();
     $this->getJson($base.'/reservation-records')->assertOk();
 });
+
+it('separates booking cancellation, extensions, departure follow-up and no-show from other actions', function (): void {
+    $hotel=Hotel::create(['name'=>'Action permissions']);
+    $admin=User::create(['name'=>'Admin','email'=>'action-admin@example.test','password'=>'test-only-password']);
+    $staff=User::create(['name'=>'Reception','email'=>'action-staff@example.test','password'=>'test-only-password']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$admin->id,'role'=>'admin','is_active'=>true]);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$staff->id,'role'=>'front_desk','is_active'=>true]);
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $base='/api/v1/hotels/'.$hotel->id;
+    $id=$this->postJson($base.'/staff/roles',['name'=>'Booking creator','baseRole'=>'front_desk','permissions'=>['reservation.read','guest.read','availability.read','booking.create','finance.read','booking.check_in','booking.check_out','booking.assign_room']])->assertCreated()->json('data.id');
+    $this->patchJson($base.'/staff/'.$staff->id.'/custom-role',['customRoleId'=>$id,'expectedCustomRoleId'=>null,'expectedRole'=>'front_desk'])->assertOk();
+    Sanctum::actingAs($staff,['hotel:read','booking:write']);
+    foreach (['cancel-direct','extend-stay','departure-follow-up','no-show','additional-rooms','transfer-room'] as $action) {
+        $this->postJson($base.'/bookings/999999/'.$action,[])->assertForbidden();
+    }
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $this->patchJson($base.'/staff/roles/'.$id,['name'=>'Booking cancellation only','permissions'=>['reservation.read','booking.cancel'],'expectedRevision'=>1])->assertOk();
+    Sanctum::actingAs($staff,['hotel:read','booking:write']);
+    $this->postJson($base.'/bookings/999999/cancel-direct',[])->assertNotFound();
+    $this->postJson($base.'/bookings',[])->assertForbidden();
+});

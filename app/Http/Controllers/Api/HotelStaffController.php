@@ -21,6 +21,12 @@ final class HotelStaffController
 {
     private const ROLES = ['admin','front_desk','housekeeping','maintenance'];
     public const PERMISSION_DEPENDENCIES = [
+        'booking.cancel'=>['reservation.read'],
+        'booking.add_room'=>['reservation.read','guest.read','availability.read','booking.create'],
+        'booking.transfer_room'=>['reservation.read','booking.assign_room'],
+        'booking.extend'=>['reservation.read'],
+        'booking.departure_followup'=>['reservation.read'],
+        'booking.no_show'=>['reservation.read'],
         'guest.create' => ['guest.read'],
         'booking.create' => ['guest.read','reservation.read'],
         'booking.assign_room' => ['reservation.read'],
@@ -104,6 +110,14 @@ final class HotelStaffController
             ['key'=>'reports.forecast','label'=>'View booking forecast','group'=>'Reports'],
             ['key'=>'reports.demand','label'=>'View reservation demand report','group'=>'Reports'],
             ['key'=>'settings.readiness_history','label'=>'View readiness policy history','group'=>'Settings'],
+        ]);
+        $capabilities = array_merge($capabilities, [
+            ['key'=>'booking.cancel','label'=>'Cancel bookings','group'=>'Bookings'],
+            ['key'=>'booking.add_room','label'=>'Add rooms to bookings','group'=>'Bookings'],
+            ['key'=>'booking.transfer_room','label'=>'Transfer occupied guests','group'=>'Bookings'],
+            ['key'=>'booking.extend','label'=>'Extend stays','group'=>'Bookings'],
+            ['key'=>'booking.departure_followup','label'=>'Record departure follow-up','group'=>'Bookings'],
+            ['key'=>'booking.no_show','label'=>'Mark bookings as no-show','group'=>'Bookings'],
         ]);
         $scoped = [
             'admin'=>['housekeeping.assigned','maintenance.assigned','staff.manage','finance.approve'],

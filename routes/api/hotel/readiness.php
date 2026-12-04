@@ -23,4 +23,4 @@ Route::get('/readiness/enforcement-policy', [ReadinessEnforcementPolicyControlle
 Route::get('/readiness/enforcement-policy/history', [ReadinessEnforcementPolicyController::class, 'history'])->middleware('hotel.permission:settings.readiness_history');
 
 Route::post('/bookings/{booking}/no-show', [ReservationBookingController::class, 'noShow'])
-    ->whereNumber('booking')->middleware('hotel.permission:booking.check_in')->middleware('throttle:20,1');
+    ->whereNumber('booking')->middleware('hotel.permission:booking.no_show')->middleware('throttle:20,1');

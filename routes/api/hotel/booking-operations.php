@@ -39,23 +39,23 @@ Route::get('/booking-room-choices', [RoomInventoryController::class, 'bookingRoo
 Route::get('/bookings/{booking}/room-choices', [RoomInventoryController::class, 'assignmentOptions'])
     ->whereNumber('booking')->middleware('hotel.permission:booking.assign_room');
 Route::post('/bookings/{booking}/transfer-room', [RoomInventoryController::class, 'transfer'])
-    ->whereNumber('booking')->middleware('hotel.permission:booking.assign_room')->middleware('throttle:20,1');
+    ->whereNumber('booking')->middleware(['hotel.permission:booking.assign_room', 'hotel.permission:booking.transfer_room'])->middleware('throttle:20,1');
 Route::patch('/bookings/{booking}/assign-room', [RoomInventoryController::class, 'assign'])
     ->whereNumber('booking')->middleware('hotel.permission:booking.assign_room');
 Route::post('/bookings/{booking}/check-in', [ReservationBookingController::class, 'checkIn'])
     ->whereNumber('booking')->middleware('hotel.permission:booking.check_in');
 Route::post('/bookings/{booking}/extend-stay', [FrontDeskReservationController::class, 'extend'])
-    ->whereNumber('booking')->middleware('hotel.permission:booking.check_out');
+    ->whereNumber('booking')->middleware('hotel.permission:booking.extend');
 Route::post('/bookings/{booking}/departure-follow-up', [FrontDeskReservationController::class, 'followUp'])
-    ->whereNumber('booking')->middleware('hotel.permission:booking.check_out');
+    ->whereNumber('booking')->middleware('hotel.permission:booking.departure_followup');
 Route::post('/bookings/{booking}/check-out', [ReservationBookingController::class, 'checkOut'])
     ->whereNumber('booking')->middleware('hotel.permission:booking.check_out');
 
 Route::get('/bookings/{booking}/room-group', [GroupReservationController::class, 'bookingGroup'])
     ->whereNumber('booking')->middleware('hotel.permission:reservation.read');
 Route::post('/bookings/{booking}/additional-rooms', [GroupReservationController::class, 'addBookingRoom'])
-    ->whereNumber('booking')->middleware('hotel.permission:booking.create')->middleware('throttle:10,1');
+    ->whereNumber('booking')->middleware(['hotel.permission:booking.create', 'hotel.permission:booking.add_room'])->middleware('throttle:10,1');
 
 // Routine cancellation uses the existing delegated booking-write permission.
 Route::post('/bookings/{booking}/cancel-direct', [ReservationBookingController::class, 'cancelDirect'])
-    ->whereNumber('booking')->middleware('hotel.permission:booking.create')->middleware('throttle:20,1');
+    ->whereNumber('booking')->middleware('hotel.permission:booking.cancel')->middleware('throttle:20,1');
