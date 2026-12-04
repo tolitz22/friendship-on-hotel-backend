@@ -61,12 +61,18 @@ final class FolioSettlementService
                 throw ValidationException::withMessages(['payment' => 'Staff-confirmed payment evidence required.']);
             }
             if (!in_array($payment->method, ['cash', 'bank_transfer'], true)
-                || !in_array($kind, ['bank_statement', 'cash_shift'], true)
+                || !in_array($kind, ['bank_statement', 'cash_shift', 'cash_receipt'], true)
                 || trim($reference) === '' || mb_strlen(trim($reference)) < 6
                 || mb_strlen($reference) > 160
-                || ($payment->method === 'cash' && $kind !== 'cash_shift')
+                || ($payment->method === 'cash' && !in_array($kind, ['cash_shift', 'cash_receipt'], true))
                 || ($payment->method === 'bank_transfer' && $kind !== 'bank_statement')) {
                 throw ValidationException::withMessages(['evidence' => 'Evidence type and reference must match the payment method.']);
+            }
+            if ($kind === 'cash_receipt') {
+                $this->requireConsolidatedCashEvidence($hotel, $bookingId, $payment, trim($reference));
+            }
+            if ($kind === 'cash_shift' && !config('financial_accounting.cashier_shifts_enabled', false)) {
+                throw ValidationException::withMessages(['evidence' => 'Cashier shift verification is disabled. Historical drawer evidence must be resolved through the original control.']);
             }
             if ($payment->method === 'bank_transfer'
                 && DB::table('folio_settlement_verifications')
@@ -127,7 +133,9 @@ final class FolioSettlementService
                     'reviewer' => 'The payment recorder cannot independently verify their own evidence.',
                 ]);
             }
-            if ($decision === 'verify' && $payment->method === 'cash') {
+            if ($decision === 'verify' && $payment->method === 'cash' && $verification->evidence_kind === 'cash_receipt') {
+                $this->requireConsolidatedCashEvidence($hotel, $bookingId, $payment, $verification->evidence_reference);
+            } elseif ($decision === 'verify' && $payment->method === 'cash') {
                 $receipt = DB::table('cashier_shift_receipts as sr')
                     ->join('cashier_shifts as cs', 'cs.id', '=', 'sr.shift_id')
                     ->where('sr.hotel_id', $hotel->id)->where('cs.hotel_id', $hotel->id)
@@ -284,7 +292,8 @@ final class FolioSettlementService
             $snapshot = $statement;
             unset($snapshot['cashShiftContexts'], $snapshot['simplifiedCashierModeEnabled'],
                 $snapshot['routineCashCheckoutEligible'], $snapshot['routineCashCheckoutReason'],
-                $snapshot['routineCashCheckoutAudit'], $snapshot['requiresIndependentPaymentReview']);
+                $snapshot['routineCashCheckoutAudit'], $snapshot['requiresIndependentPaymentReview'],
+                $snapshot['consolidatedOperationalCheckout']);
             $encoded = json_encode($snapshot, JSON_THROW_ON_ERROR);
             $id = DB::table('folio_settlement_signoffs')->insertGetId([
                 'hotel_id' => $hotel->id, 'folio_id' => $folio->id,
@@ -641,7 +650,22 @@ final class FolioSettlementService
         $readiness = app(SimplifiedCashCheckoutPolicy::class)->readiness($hotel, $bookingId, $response);
         $response['routineCashCheckoutEligible'] = $readiness['eligible'];
         $response['routineCashCheckoutReason'] = $readiness['reason'];
+        $consolidated = app(ConsolidatedCheckoutPolicy::class);
+        $response['consolidatedOperationalCheckout'] = $consolidated->hasConsolidatedCollection($hotel, $bookingId)
+            ? $consolidated->readiness($hotel, $bookingId, $response) : null;
         return $response;
+    }
+
+    /** Independently review a recorded cash receipt, never claim a drawer count or bank deposit. */
+    private function requireConsolidatedCashEvidence(Hotel $hotel, int $bookingId, object $payment, string $reference): void
+    {
+        $evidence = app(ConsolidatedCheckoutPolicy::class)->shiftlessEvidence($hotel, $bookingId, [
+            'id' => (string) $payment->id, 'amountMinor' => (int) $payment->amount_minor,
+            'method' => $payment->method, 'status' => $payment->status, 'verificationStatus' => null,
+        ]);
+        if ($evidence === null || $reference !== 'receipt-'.$evidence['consolidatedReceiptId']) {
+            throw ValidationException::withMessages(['evidence' => 'Use the actual recorded consolidated cash receipt reference.']);
+        }
     }
 
     private function assertUnsigned(object $folio): void

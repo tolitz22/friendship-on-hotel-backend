@@ -12,9 +12,9 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 /** Operational departure is not an independently verified settlement. */
 final class ConsolidatedCheckoutPolicy
 {
-    public function requirePaid(Hotel $hotel, int $bookingId): void
+    public function requirePaid(Hotel $hotel, int $bookingId, ?array $statement = null): void
     {
-        $statement = app(FolioSettlementService::class)->statement($hotel, $bookingId);
+        $statement ??= app(FolioSettlementService::class)->statement($hotel, $bookingId);
         if ($statement['signed']) {
             abort_unless($statement['signedSnapshotIntegrity'] && $statement['canSignOff'], 409, 'Signed room bill needs reconciliation.');
             return;
@@ -55,10 +55,10 @@ final class ConsolidatedCheckoutPolicy
         if ($blockers !== []) throw new HttpException(409, $blockers[0]);
     }
 
-    public function readiness(Hotel $hotel, int $bookingId): array
+    public function readiness(Hotel $hotel, int $bookingId, ?array $statement = null): array
     {
         try {
-            $this->requirePaid($hotel, $bookingId);
+            $this->requirePaid($hotel, $bookingId, $statement);
             return ['eligible' => true, 'reason' => null];
         } catch (HttpException $exception) {
             return ['eligible' => false, 'reason' => $exception->getMessage()];

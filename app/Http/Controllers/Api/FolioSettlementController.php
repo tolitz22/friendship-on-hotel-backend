@@ -20,7 +20,7 @@ final class FolioSettlementController
         FolioSettlementService $service): JsonResponse
     {
         $input = $request->validate([
-            'evidenceKind' => ['required', 'in:bank_statement,cash_shift'],
+            'evidenceKind' => ['required', 'in:bank_statement,cash_shift,cash_receipt'],
             'evidenceReference' => ['required', 'string', 'min:6', 'max:160'],
         ]);
         return response()->json(['data' => $service->prepareVerification(

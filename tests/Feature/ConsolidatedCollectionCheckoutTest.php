@@ -16,7 +16,8 @@ it('collects one shiftless cash receipt for multiple rooms and checks out atomic
     config(['booking.tax_charge_writes_enabled' => false, 'booking.dynamic_pricing_enabled' => false,
         'financial_accounting.enable_live_folio_tax' => false,
         'financial_accounting.enable_verified_settlement' => true,
-        'financial_accounting.simplified_cashier_mode' => true]);
+        'financial_accounting.cashier_shifts_enabled' => false,
+        'financial_accounting.simplified_cashier_mode' => false]);
     $hotel = Hotel::create(['name' => 'Consolidated QA', 'timezone' => 'Asia/Manila', 'currency' => 'PHP']);
     DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => false]);
     $user = User::create(['name' => 'QA Admin', 'email' => uniqid('cb-', true).'@example.test', 'password' => 'SyntheticPassword123!']);
@@ -34,6 +35,7 @@ it('collects one shiftless cash receipt for multiple rooms and checks out atomic
         'ratePlanId' => $rate, 'assignedRoomId' => $first->id,
     ])->assertCreated()->json('data.id');
     $path = $base.'/bookings/'.$id;
+    $this->postJson($base.'/cashier-shifts', ['openingFloatMinor' => 0])->assertConflict();
     $this->postJson($path.'/additional-rooms', $dates + [
         'idempotencyKey' => 'cb-test-child', 'roomTypeId' => $type->id, 'ratePlanId' => $rate,
         'assignedRoomId' => $second->id, 'expectedMinor' => 250000, 'currency' => 'PHP',
@@ -70,6 +72,7 @@ it('collects one shiftless cash receipt for multiple rooms and checks out atomic
     $this->getJson($path.'/consolidated-bill')->assertOk()
         ->assertJsonPath('data.currencies.0.outstandingRecordedChargesMinor', 0)
         ->assertJsonPath('data.checkout.financiallyEligible', true);
+    $this->getJson($path.'/settlement-statement')->assertOk()->assertJsonPath('data.consolidatedOperationalCheckout.eligible', true);
     $this->postJson($path.'/check-out')->assertOk()->assertJsonPath('data.status', 'checked_out')->assertJsonCount(2, 'data.rooms');
     $this->assertDatabaseCount('reservation_turnover_links', 2);
     $this->assertDatabaseCount('consolidated_checkout_audits', 2);

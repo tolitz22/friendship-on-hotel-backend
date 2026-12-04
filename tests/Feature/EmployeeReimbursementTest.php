@@ -66,13 +66,18 @@ it('restricts claim access and reconciles employee liability and drawer cash acr
         'requestKey' => 'drawer-qa-65', 'paymentSource' => 'cashier_drawer',
         'shiftId' => $shift['id'], 'amountMinor' => 5000, 'evidenceReference' => 'DRAWER-QA-65',
     ];
+    config(['financial_accounting.cashier_shifts_enabled' => false]);
+    $this->postJson("$base/$claim/payments", $drawerPayment)->assertConflict();
+    config(['financial_accounting.cashier_shifts_enabled' => true]);
     $this->postJson("$base/$claim/payments", $drawerPayment)->assertCreated();
     $this->postJson("$base/$claim/payments", $drawerPayment)->assertOk()->assertJsonPath('data.replayed', true);
+    config(['financial_accounting.cashier_shifts_enabled' => false]);
     $this->postJson("$base/$claim/payments", [
         'requestKey' => 'bank-qa-65', 'paymentSource' => 'hotel_bank',
         'amountMinor' => 2000, 'evidenceReference' => 'BANK-QA-65',
     ])->assertCreated();
 
+    config(['financial_accounting.cashier_shifts_enabled' => true]);
     $closed = $shifts->close($hotel, $manager->id, (int) $shift['id'], 15000, null);
     expect($closed['expectedCashMinor'])->toBe(15000)
         ->and($closed['varianceMinor'])->toBe(0)

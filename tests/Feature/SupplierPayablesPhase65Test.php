@@ -73,6 +73,9 @@ it('posts invoices and settles them once while preserving historical payable and
     $payment = ['requestKey' => 'supplier-payment-65', 'amountMinor' => 200000,
         'paymentSource' => 'cashier_drawer', 'shiftId' => $shift, 'evidenceReference' => 'CASH-65'];
     $payPath = $path.'/'.$bill.'/payments';
+    config(['financial_accounting.cashier_shifts_enabled' => false]);
+    $this->postJson($payPath, $payment)->assertConflict();
+    config(['financial_accounting.cashier_shifts_enabled' => true]);
     $paid = $this->postJson($payPath, $payment)->assertCreated()->assertJsonPath('data.outstandingMinor', 280000)->json('data');
     $this->postJson($payPath, $payment)->assertOk()->assertJsonPath('data.replayed', true);
     $this->postJson($payPath, array_replace($payment, ['requestKey' => 'supplier-overpay-65', 'amountMinor' => 280001]))->assertStatus(409);
@@ -93,6 +96,7 @@ it('posts invoices and settles them once while preserving historical payable and
     ]);
     expect(DB::table('cashier_shift_events')->where('shift_id', $shift)->where('event', 'reconciled')->count())->toBe(1);
     $this->postJson($payPath, array_replace($payment, ['requestKey' => 'supplier-closed-drawer', 'evidenceReference' => 'CASH-66']))->assertStatus(409);
+    config(['financial_accounting.cashier_shifts_enabled' => false]);
     $bank = ['requestKey' => 'supplier-bank-65', 'amountMinor' => 280000, 'paymentSource' => 'hotel_bank', 'evidenceReference' => 'BANK-65'];
     $this->postJson($payPath, $bank)->assertCreated()->assertJsonPath('data.paymentStatus', 'paid');
     $this->getJson($path.'/'.$bill)->assertOk()->assertJsonCount(2, 'data.payments')->assertJsonPath('data.outstandingMinor', 0);

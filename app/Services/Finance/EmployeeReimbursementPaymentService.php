@@ -63,6 +63,7 @@ final class EmployeeReimbursementPaymentService
             }
             abort_if($facts['amount_minor'] > $outstanding, 409, 'Payment exceeds the outstanding claim balance.');
             if ($facts['payment_source'] === 'cashier_drawer') {
+                abort_unless(config('financial_accounting.cashier_shifts_enabled', false), 409, 'Cashier shifts are disabled. Use the actual hotel bank payment source.');
                 $shift = DB::table('cashier_shifts')->where('hotel_id', $hotel->id)
                     ->where('id', $facts['shift_id'])->lockForUpdate()->first();
                 abort_unless($shift !== null && (int) $shift->cashier_id === $actor, 404);
