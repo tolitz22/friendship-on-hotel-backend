@@ -64,3 +64,27 @@ it('validates initial passwords before creating any records', function (): void 
         ->assertUnprocessable()->assertJsonValidationErrors('password');
     expect(Hotel::count())->toBe(0);
 });
+
+it('accepts quoted environment allowlists without relaxing dedicated operator authorization', function (): void {
+    $operator = platformHotelOperator();
+    $id = (string) $operator->id;
+    $parse = fn (string $value) => \App\Support\PlatformAccess::parseAdminIds($value);
+    expect($parse('"'.$id.'"'))->toBe([$id])
+        ->and($parse("'".$id."'"))->toBe([$id])
+        ->and($parse(' '.$id.', '.$id.' '))->toBe([$id])
+        ->and($parse('"'.$id))->toBe([])
+        ->and($parse('*'))->toBe([])
+        ->and($parse(''))->toBe([]);
+    config(['platform.admin_ids' => $parse('"'.$id.'"')]);
+    $this->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.platformAdmin', true);
+    $this->getJson('/api/v1/platform/hotels')->assertOk();
+
+    $operator->update(['must_change_password' => true]);
+    expect(\App\Support\PlatformAccess::allowed($operator))->toBeFalse();
+    $operator->update(['must_change_password' => false, 'is_active' => false]);
+    expect(\App\Support\PlatformAccess::allowed($operator))->toBeFalse();
+    $operator->update(['is_active' => true]);
+    $hotel = Hotel::create(['name' => 'Membership boundary']);
+    HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $operator->id, 'role' => 'admin', 'is_active' => false]);
+    expect(\App\Support\PlatformAccess::allowed($operator))->toBeFalse();
+});
