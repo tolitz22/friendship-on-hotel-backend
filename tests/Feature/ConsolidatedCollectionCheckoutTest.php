@@ -81,3 +81,57 @@ it('collects one shiftless cash receipt for multiple rooms and checks out atomic
     $this->postJson($path.'/check-out')->assertConflict();
     $this->assertDatabaseCount('reservation_turnover_links', 2);
 });
+
+it('records, voids and replaces a single-room shift-free cash receipt before checkout', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-02 09:00:00', 'Asia/Manila'));
+    config(['booking.tax_charge_writes_enabled' => false, 'booking.dynamic_pricing_enabled' => false,
+        'financial_accounting.enable_live_folio_tax' => false,
+        'financial_accounting.enable_verified_settlement' => true,
+        'financial_accounting.cashier_shifts_enabled' => false,
+        'financial_accounting.simplified_cashier_mode' => false]);
+    $hotel = Hotel::create(['name' => 'Shift-free single QA', 'timezone' => 'Asia/Manila', 'currency' => 'PHP']);
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => false]);
+    $actor = User::create(['name' => 'QA Recorder', 'email' => uniqid('single-', true).'@example.test', 'password' => 'SyntheticPassword123!']);
+    $manager = User::create(['name' => 'QA Reviewer', 'email' => uniqid('review-', true).'@example.test', 'password' => 'SyntheticPassword123!']);
+    foreach ([$actor, $manager] as $user) {
+        HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $user->id, 'role' => 'admin', 'is_active' => true]);
+    }
+    Sanctum::actingAs($actor, ['hotel:read', 'hotel:write', 'booking:write']);
+    $base = '/api/v1/hotels/'.$hotel->id;
+    $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Standard', 'max_occupancy' => 2]);
+    $room = Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'number' => '101']);
+    $guest = $this->postJson($base.'/guests', ['firstName' => 'Synthetic', 'lastName' => 'Guest'])->assertCreated()->json('data.id');
+    $rate = $this->postJson($base.'/rate-plans', ['roomTypeId' => $type->id, 'name' => 'QA', 'nightlyMinor' => 250000])->assertCreated()->json('data.id');
+    $id = $this->postJson($base.'/bookings', [
+        'checkIn' => '2026-12-02', 'checkOut' => '2026-12-03', 'idempotencyKey' => 'single-shiftless-booking',
+        'guestId' => $guest, 'roomTypeId' => $type->id, 'ratePlanId' => $rate, 'assignedRoomId' => $room->id,
+    ])->assertCreated()->json('data.id');
+    $path = $base.'/bookings/'.$id;
+    $this->postJson($path.'/check-in')->assertOk();
+    $collect = function (string $key, string $ref) use ($path): array {
+        $preview = $this->postJson($path.'/consolidated-payment-preview', ['amountMinor' => 250000, 'currency' => 'PHP'])
+            ->assertOk()->assertJsonPath('data.canCollect', true)->json('data.previewFingerprint');
+        return $this->postJson($path.'/consolidated-payments', [
+            'requestKey' => $key, 'method' => 'cash', 'reference' => $ref, 'currency' => 'PHP',
+            'amountMinor' => 250000, 'previewFingerprint' => $preview,
+        ])->assertCreated()->json('data');
+    };
+    $first = $collect('single-shiftless-first', 'SINGLE-QA-FIRST');
+    $paymentId = $first['roomPayments'][0]['paymentId'];
+    $void = ['requestKey' => 'single-void-qa', 'reason' => 'Mistaken entry; cash was not received.'];
+    $this->postJson($path.'/payment-records/'.$paymentId.'/void', $void)->assertForbidden();
+    Sanctum::actingAs($manager, ['hotel:read', 'hotel:write', 'booking:write']);
+    $this->postJson($path.'/payment-records/'.$paymentId.'/void', $void)->assertCreated();
+    $this->postJson($path.'/payment-records/'.$paymentId.'/void', $void)->assertOk()->assertJsonPath('data.replayed', true);
+    $this->assertDatabaseHas('folio_payment_records', ['id' => $paymentId, 'status' => 'voided']);
+    $this->getJson($path.'/settlement-statement')->assertOk()->assertJsonPath('data.consolidatedOperationalCheckout.eligible', false);
+    Sanctum::actingAs($actor, ['hotel:read', 'hotel:write', 'booking:write']);
+    $collect('single-shiftless-second', 'SINGLE-QA-SECOND');
+    $this->getJson($path.'/settlement-statement')->assertOk()->assertJsonPath('data.consolidatedOperationalCheckout.eligible', true);
+    $this->travelTo(CarbonImmutable::parse('2026-12-03 11:00:00', 'Asia/Manila'));
+    $this->postJson($path.'/check-out')->assertOk()->assertJsonPath('data.status', 'checked_out');
+    $this->assertDatabaseCount('cashier_shifts', 0);
+    $this->assertDatabaseCount('consolidated_payment_receipts', 2);
+    $this->assertDatabaseCount('folio_payment_voids', 1);
+    $this->assertDatabaseCount('consolidated_checkout_audits', 1);
+});

@@ -332,6 +332,7 @@ final class FolioSettlementIntegrationTest extends TestCase
     }
     public function test_documented_bank_refund_frees_only_unallocated_deposit(): void
     {
+        config(['financial_accounting.cashier_shifts_enabled' => false]);
         $service = new FolioSettlementService();
         $hotel = $this->hotel();
         $paymentId = $this->paymentEvidence(15000);

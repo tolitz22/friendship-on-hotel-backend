@@ -307,7 +307,22 @@ final class FolioAccountingService
                 })->where('receipt.hotel_id', $hotel->id)
                 ->where('receipt.payment_id', $paymentId)
                 ->first(['receipt.shift_id', 'shift.status']);
-            if ($payment->method === 'cash' && ($cash === null || $cash->status !== 'open')) {
+            if ($payment->method === 'cash' && $cash === null) {
+                $evidence = app(ConsolidatedCheckoutPolicy::class)->shiftlessEvidence($hotel, $bookingId, [
+                    'id' => (string) $payment->id, 'method' => $payment->method,
+                    'amountMinor' => (int) $payment->amount_minor, 'status' => $payment->status,
+                    'verificationStatus' => null,
+                ]);
+                abort_unless($evidence !== null, 409, 'Cash receipt evidence is missing. Use reviewed finance correction.');
+                $receipt = DB::table('consolidated_payment_receipts')->where('hotel_id', $hotel->id)
+                    ->where('id', $evidence['consolidatedReceiptId'])->first();
+                $snapshot = json_decode($receipt->receipt_snapshot, true, 512, JSON_THROW_ON_ERROR);
+                abort_unless(count($snapshot['roomPayments']) === 1, 409,
+                    'A shared multi-room receipt requires an atomic reviewed correction; do not void one allocation separately.');
+                abort_if(DB::table('reservation_records')->where('hotel_id', $hotel->id)
+                    ->where('id', $bookingId)->where('lifecycle_state', 'checked_out')->exists(), 409,
+                    'Checked-out guest accounts require a reviewed correction.');
+            } elseif ($payment->method === 'cash' && $cash->status !== 'open') {
                 throw new HttpException(409,
                     'Cash receipt belongs to a closed shift. Flag and reconcile the shift through finance review.');
             }

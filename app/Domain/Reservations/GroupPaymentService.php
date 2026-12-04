@@ -18,6 +18,8 @@ final class GroupPaymentService
             $method = $input['method'];
             $amount = (int) $input['amountMinor'];
             $shift = $input['shiftId'] ?? null;
+            abort_if($method === 'cash' && !config('financial_accounting.cashier_shifts_enabled', false), 409,
+                'Cashier shifts are disabled. Collect cash using the consolidated booking payment endpoint.');
             abort_unless(in_array($method, ['cash', 'bank_transfer'], true), 422);
             abort_unless($method === 'cash' ? $shift !== null : $shift === null, 422, 'Cash requires an owning cashier shift.');
             $fingerprint = hash('sha256', json_encode([$group, $actor, $method, $reference, $amount, $shift, $input['cashTenderedMinor'] ?? null, $input['changeGivenMinor'] ?? null], JSON_THROW_ON_ERROR));
