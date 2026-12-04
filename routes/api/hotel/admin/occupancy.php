@@ -26,3 +26,6 @@ Route::post('/occupancy-verifications/{verification}/review', [OccupancyVerifica
 
 Route::get('/reports/occupancy-rates', \App\Http\Controllers\Api\OccupancyRatesReportController::class)
     ->middleware('throttle:30,1');
+
+Route::get('/reports/arrivals-departures', \App\Http\Controllers\Api\ArrivalsDeparturesReportController::class)
+    ->middleware('throttle:30,1');
