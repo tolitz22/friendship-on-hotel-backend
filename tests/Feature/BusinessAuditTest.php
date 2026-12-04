@@ -64,3 +64,31 @@ it('returns a valid empty timeline for a newly configured property and each depa
             ->assertJsonPath('meta.nextCursor', null);
     }
 });
+
+it('returns explicitly incomplete coverage when a legacy audit source is missing', function (): void {
+    // Simulate a missing schema source without dropping or changing any database table.
+    $connection = DB::connection();
+    $hotel = new Hotel;
+    $hotel->id = 2147483647;
+    $failure = new PDOException('Simulated missing source');
+    $failure->errorInfo = ['42P01', 7, 'Simulated missing source'];
+    $exception = new \Illuminate\Database\QueryException('pgsql', 'select audit metadata', [], $failure);
+
+    DB::shouldReceive('table')->with('folio_payment_records')->once()->andThrow($exception);
+    DB::shouldReceive('table')->with('folio_payment_records')->once()->andReturn($connection->table('folio_payment_records'));
+    DB::shouldReceive('query')->once()->andReturn($connection->query());
+    \Illuminate\Support\Facades\Schema::shouldReceive('hasTable')->andReturnUsing(
+        static fn (string $table): bool => $table === 'folio_payment_records'
+    );
+    \Illuminate\Support\Facades\Schema::shouldReceive('hasColumns')->once()->andReturn(true);
+
+    $request = \Illuminate\Http\Request::create('/business-audit', 'GET', ['category' => 'payments']);
+    $response = (new \App\Http\Controllers\Api\BusinessAuditController)($request, $hotel);
+    $payload = $response->getData(true);
+
+    expect($response->getStatusCode())->toBe(200)
+        ->and($payload['meta']['readOnly'])->toBeTrue()
+        ->and($payload['meta']['unavailableSources'])->toContain([
+            'category' => 'payments', 'source' => 'folio_payment_voids',
+        ]);
+});
