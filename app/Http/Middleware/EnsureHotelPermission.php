@@ -80,7 +80,7 @@ final class EnsureHotelPermission
      */
     public static function effectiveForMembership(\App\Models\HotelMembership $membership): array
     {
-        $base = self::forRole($membership->role);
+        $base = self::forHotelRole((int) $membership->hotel_id, $membership->role);
         if ($membership->role === 'admin') return $base;
         if ($membership->custom_role_id !== null) {
             $custom = \App\Models\HotelStaffRole::query()
@@ -93,6 +93,30 @@ final class EnsureHotelPermission
         $overrides = $membership->permission_overrides;
         if ($overrides === null) return $base;
         return array_values(array_intersect($base, $overrides));
+    }
+
+    /** Hotel-specific defaults never grant capabilities beyond the built-in role. */
+    public static function defaultProfile(int $hotelId, string $role): array
+    {
+        $base = self::forRole($role);
+        if (!in_array($role, ['front_desk', 'housekeeping', 'maintenance'], true)) {
+            return ['permissions' => $base, 'revision' => 0];
+        }
+
+        $record = \Illuminate\Support\Facades\DB::table('hotel_role_default_revisions')
+            ->where('hotel_id', $hotelId)->where('base_role', $role)
+            ->orderByDesc('revision')->first();
+        if ($record === null) return ['permissions' => $base, 'revision' => 0];
+
+        return [
+            'permissions' => array_values(array_intersect($base, json_decode($record->permissions, true, 512, JSON_THROW_ON_ERROR))),
+            'revision' => (int) $record->revision,
+        ];
+    }
+
+    public static function forHotelRole(int $hotelId, string $role): array
+    {
+        return self::defaultProfile($hotelId, $role)['permissions'];
     }
 
     public static function forRole(string $role): array

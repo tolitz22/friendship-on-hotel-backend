@@ -67,6 +67,7 @@ final class HotelStaffController
                 'name'=>$m->user->name,
                 'email'=>$m->user->email,
                 'role'=>$m->role,
+                'isOwner'=>(bool)$m->is_owner,
                 'isActive'=>(bool)$m->is_active,
                 'accountActive'=>(bool)$m->user->is_active,
                 'permissions'=>EnsureHotelPermission::effectiveForMembership($m),
@@ -211,22 +212,25 @@ final class HotelStaffController
             'maintenance'=>['maintenance.assigned'],
         ];
         $labels = [
-            'admin'=>['label'=>'Manager','description'=>'Property administration, front desk and authorized financial reviews. Some operations require independent review.'],
+            'admin'=>['label'=>'Admin','description'=>'Property administration, front desk and authorized financial reviews. Some operations require independent review.'],
             'front_desk'=>['label'=>'Front Desk','description'=>'Reservations, check-in/out, guest billing and routine cashier operations; no manager authorizations.'],
             'housekeeping'=>['label'=>'Housekeeping','description'=>'Update own assigned cleaning tasks and complete permitted physical inspections.'],
             'maintenance'=>['label'=>'Maintenance','description'=>'Update own assigned work orders without booking or financial access.'],
         ];
         $roles = [];
         foreach ($labels as $role => $details) {
+            $default = EnsureHotelPermission::defaultProfile((int)$hotel->id, $role);
             $permissions = array_values(array_unique(array_merge(
-                \App\Http\Middleware\EnsureHotelPermission::forRole($role),
-                $scoped[$role]
+                $default['permissions'],
+                $role === 'admin' ? $scoped[$role] : []
             )));
             $roles[] = [
                 'key'=>$role,
                 ...$details,
                 'permissions'=>$permissions,
-                'editablePermissions'=>EnsureHotelPermission::forRole($role),
+                'editablePermissions'=>$default['permissions'],
+                'defaultEditablePermissions'=>$role === 'admin' ? [] : EnsureHotelPermission::forRole($role),
+                'defaultRevision'=>$default['revision'],
                 'customEditablePermissions'=>EnsureHotelPermission::customForRole($role),
                 'activeStaff'=>$hotel->memberships()->where('role',$role)->where('is_active',true)->count(),
             ];
@@ -387,9 +391,9 @@ final class HotelStaffController
             }
             if (array_key_exists('permissions',$data)) {
                 if ($m->role === 'admin' || (string)$request->user()->id === (string)$m->user_id) {
-                    throw ValidationException::withMessages(['permissions'=>['Manager permissions cannot be customized.']]);
+                    throw ValidationException::withMessages(['permissions'=>['Administrator permissions cannot be customized.']]);
                 }
-                if (array_diff($data['permissions'],EnsureHotelPermission::forRole($m->role))) {
+                if (array_diff($data['permissions'],EnsureHotelPermission::forHotelRole((int)$hotel->id,$m->role))) {
                     throw ValidationException::withMessages(['permissions'=>['Permissions must belong to the employee’s existing role.']]);
                 }
                 foreach (self::PERMISSION_DEPENDENCIES as $action => $required) {
@@ -403,6 +407,9 @@ final class HotelStaffController
             }
             $nextRole=$data['role']??$m->role;
             $nextActive=$data['isActive']??$m->is_active;
+            if ($m->is_owner && (!$nextActive || $nextRole !== 'admin')) {
+                throw ValidationException::withMessages(['role'=>['The hotel owner cannot be deactivated or demoted.']]);
+            }
             if ((string)$request->user()->id===(string)$m->user_id
                 && (!$nextActive || $nextRole!=='admin')) {
                 throw ValidationException::withMessages(['role'=>['You cannot remove your own administrator access.']]);
@@ -417,7 +424,7 @@ final class HotelStaffController
             if ($nextActive && ! $m->is_active) {
                 app(\App\Services\PlatformSubscriptionCapacity::class)->requireSpace((int) $hotel->id, 'staff');
             }
-            $base = EnsureHotelPermission::forRole($nextRole);
+            $base = EnsureHotelPermission::forHotelRole((int)$hotel->id,$nextRole);
             $chosen = array_key_exists('permissions',$data)
                 ? array_values(array_intersect($base,$data['permissions']))
                 : ($nextRole !== $m->role ? $base : EnsureHotelPermission::effectiveForMembership($m));

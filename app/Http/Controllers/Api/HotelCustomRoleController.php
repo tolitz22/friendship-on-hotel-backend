@@ -44,7 +44,7 @@ final class HotelCustomRoleController
         ]);
         $name=trim($data['name']);
         $key=mb_strtolower($name);
-        if ($name==='' || in_array($key,['admin','manager','owner','super admin','superadmin','platform admin','front desk','housekeeping','maintenance'],true)) {
+        if ($name==='' || in_array($key,['admin','owner','super admin','superadmin','platform admin','front desk','housekeeping','maintenance'],true)) {
             throw ValidationException::withMessages(['name'=>['Choose a unique custom role name, not a built-in role name.']]);
         }
         $allowed=EnsureHotelPermission::customForRole($base);
@@ -120,7 +120,7 @@ final class HotelCustomRoleController
                 $member->update(['custom_role_id'=>$role->id,'permission_overrides'=>null]);
             } else {
                 // Unassigning must not silently grant the base role's broader access.
-                $member->update(['custom_role_id'=>null,'permission_overrides'=>array_values(array_intersect(EnsureHotelPermission::forRole($member->role),$before['permissions']))]);
+                $member->update(['custom_role_id'=>null,'permission_overrides'=>array_values(array_intersect(EnsureHotelPermission::forHotelRole((int)$hotel->id,$member->role),$before['permissions']))]);
             }
             $this->audit($request,$hotel,$member,'custom_role_assigned',$before,$this->snapshot($member));
             return $member;
