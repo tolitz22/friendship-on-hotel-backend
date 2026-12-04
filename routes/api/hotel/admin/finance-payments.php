@@ -26,3 +26,6 @@ Route::get('/transactions', \App\Http\Controllers\Api\TransactionIndexController
 
 Route::get('/reports/reservation-balances', \App\Http\Controllers\Api\ReservationBalancesReportController::class)
     ->middleware(['hotel.permission:finance.read', 'hotel.permission:finance.transactions', 'throttle:30,1']);
+
+Route::get('/reports/cancellations', \App\Http\Controllers\Api\CancellationsReportController::class)
+    ->middleware('throttle:20,1');
