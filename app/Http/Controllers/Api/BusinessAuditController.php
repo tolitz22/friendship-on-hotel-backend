@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Models\Hotel;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Pagination\CursorPaginator;
 use Illuminate\Validation\Rule;
 
 final class BusinessAuditController
@@ -49,34 +53,55 @@ final class BusinessAuditController
         ]);
         $days = (int) ($input['days'] ?? 30);
         $since = now()->subDays($days);
-        $union = null;
+        $sources = array_filter(self::SOURCES, static fn (array $source): bool =>
+            ! isset($input['category']) || $input['category'] === $source[0]);
+        $perPage = (int) ($input['per_page'] ?? 25);
+        $unavailable = [];
 
-        foreach (self::SOURCES as $rank => [$category, $table, $subject, $actor, $date, $action, $fixed]) {
-            if (isset($input['category']) && $input['category'] !== $category) {
-                continue;
+        try {
+            $page = $this->page($sources, $hotel, $since, $perPage);
+        } catch (QueryException $exception) {
+            // Do not hide connectivity, permission, timeout or other database failures.
+            // Only recover from a known missing table/column in a partially migrated schema.
+            $state = (string) ($exception->errorInfo[0] ?? $exception->getCode());
+            if (! in_array($state, ['42P01', '42703', '42S02', '42S22'], true)) {
+                throw $exception;
             }
 
-            // All identifiers are hard-coded above, never taken from input.
-            // Select only safe metadata, not notes, snapshots or payment evidence.
-            $query = DB::table($table)
-                ->where('hotel_id', $hotel->id)
-                ->whereNotNull($date)
-                ->where($date, '>=', $since)
-                ->select(['id as event_id', $subject.' as subject_id', $actor.' as actor_id', $date.' as event_at'])
-                ->selectRaw(($rank + 1).' as source_rank');
-            if ($action === null) {
-                $query->selectRaw('? as action_code', [$fixed]);
-            } else {
-                $query->addSelect($action.' as action_code');
+            $available = [];
+            foreach ($sources as $rank => [$category, $table, $subject, $actor, $date, $action]) {
+                $columns = array_unique(array_filter(['id', 'hotel_id', $subject, $actor, $date, $action]));
+                if (Schema::hasTable($table) && Schema::hasColumns($table, $columns)) {
+                    $available[$rank] = $sources[$rank];
+                } else {
+                    $unavailable[] = ['category' => $category, 'source' => $table];
+                }
             }
-            $union = $union === null ? $query : $union->unionAll($query);
+
+            if ($unavailable === []) {
+                throw $exception;
+            }
+
+            // Log only safe counts/identifiers, never SQL bindings or personal data.
+            try {
+                Log::warning('pms.audit.sources.unavailable', [
+                    'hotel_id' => (int) $hotel->id,
+                    'count' => count($unavailable),
+                    'exception' => $exception,
+                ]);
+            } catch (\Throwable) {
+                // Logging must not interfere with read-only recovery.
+            }
+
+            if ($available === []) {
+                return response()->json([
+                    'message' => 'The selected audit sources are temporarily unavailable.',
+                    'code' => 'AUDIT_SOURCES_UNAVAILABLE',
+                ], 503);
+            }
+
+            $page = $this->page($available, $hotel, $since, $perPage);
         }
-
-        // Cursor pagination avoids scanning and counting the entire history for
-        // every page. The rank/id pair disambiguates same-second timestamps.
-        $page = DB::query()->fromSub($union, 'audit_events')
-            ->orderByDesc('event_at')->orderByDesc('source_rank')->orderByDesc('event_id')
-            ->cursorPaginate((int) ($input['per_page'] ?? 25));
 
         $items = $page->getCollection()->map(function (object $row): array {
             [$category, $source] = self::SOURCES[(int) $row->source_rank - 1];
@@ -99,7 +124,34 @@ final class BusinessAuditController
                 'days' => $days,
                 'categories' => $categories,
                 'nextCursor' => $page->nextCursor()?->encode(),
+                'unavailableSources' => array_values(array_unique($unavailable, SORT_REGULAR)),
             ],
         ]);
     }
+
+    private function page(array $sources, Hotel $hotel, \DateTimeInterface $since, int $perPage): CursorPaginator
+    {
+        $union = null;
+        foreach ($sources as $rank => [$category, $table, $subject, $actor, $date, $action, $fixed]) {
+            // Only hard-coded identifiers and hotel-scoped safe event metadata are selected.
+            $query = DB::table($table)
+                ->where('hotel_id', $hotel->id)
+                ->whereNotNull($date)
+                ->where($date, '>=', $since)
+                ->select(['id as event_id', $subject.' as subject_id', $actor.' as actor_id', $date.' as event_at'])
+                ->selectRaw(($rank + 1).' as source_rank');
+            if ($action === null) {
+                $query->selectRaw('? as action_code', [$fixed]);
+            } else {
+                $query->addSelect($action.' as action_code');
+            }
+            $union = $union === null ? $query : $union->unionAll($query);
+        }
+
+        // Stable source ranks keep event identities and cursors consistent.
+        return DB::query()->fromSub($union, 'audit_events')
+            ->orderByDesc('event_at')->orderByDesc('source_rank')->orderByDesc('event_id')
+            ->cursorPaginate($perPage);
+    }
+
 }
