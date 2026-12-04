@@ -51,7 +51,15 @@ final class HotelCustomRoleController
         if (!in_array($base,self::BASES,true) || array_diff($data['permissions'],$allowed)) {
             throw ValidationException::withMessages(['permissions'=>['Permissions must belong to the selected non-administrator base role.']]);
         }
-        foreach (HotelStaffController::PERMISSION_DEPENDENCIES as $action=>$required) {
+        $dependencies=array_merge(HotelStaffController::PERMISSION_DEPENDENCIES, [
+            'calendar.read'=>['reservation.read'],
+            'reports.forecast'=>['reservation.read'],
+            'lost_found.create'=>['lost_found.read'],
+            'housekeeping.assigned'=>['housekeeping.read'],
+            'maintenance.assigned'=>['maintenance.read'],
+            'booking.create'=>['guest.read','reservation.read','availability.read'],
+        ]);
+        foreach ($dependencies as $action=>$required) {
             if (in_array($action,$data['permissions'],true) && array_diff($required,$data['permissions'])) {
                 throw ValidationException::withMessages(['permissions'=>['An enabled action requires its related read permissions.']]);
             }
