@@ -24,10 +24,30 @@ use Tests\TestCase;
 final class FinancialBusinessDayIntegrationTest extends TestCase
 {
     private bool $createdPaymentRecordsTable = false;
+    private ?string $previousConnection = null;
+    private bool $ownsContractSchema = false;
+    private const CONTRACT_CONNECTION = 'financial_day_contract';
 
     protected function setUp(): void
     {
         parent::setUp();
+
+        config(['financial_accounting.cashier_shifts_enabled' => true]);
+        $this->previousConnection = DB::getDefaultConnection();
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            config(['database.connections.'.self::CONTRACT_CONNECTION => [
+                'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '',
+                'foreign_key_constraints' => true,
+            ]]);
+            DB::purge(self::CONTRACT_CONNECTION);
+            DB::setDefaultConnection(self::CONTRACT_CONNECTION);
+        } elseif (!app()->environment('testing')
+            || DB::connection()->getDatabaseName() !== 'friendship_on_hotel_test'
+            || !in_array(DB::connection()->getConfig('host'), ['127.0.0.1', 'localhost'], true)
+            || Schema::hasTable('hotels') || Schema::hasTable('financial_business_clocks')) {
+            throw new \RuntimeException('FinancialBusinessDayIntegrationTest requires a disposable, empty CI database. Use the isolated database test runner.');
+        }
+        $this->ownsContractSchema = true;
 
         if (!Schema::hasTable('hotels')) {
             Schema::create('hotels', function (Blueprint $table): void {
@@ -158,14 +178,26 @@ final class FinancialBusinessDayIntegrationTest extends TestCase
 
     protected function tearDown(): void
     {
-        if ($this->createdPaymentRecordsTable) {
-            Schema::dropIfExists('folio_payment_records');
+        try {
+            if ($this->ownsContractSchema) {
+                if ($this->createdPaymentRecordsTable) {
+                    Schema::dropIfExists('folio_payment_records');
+                }
+                foreach (['financial_folio_night_assessments', 'financial_tax_policies',
+                    'financial_room_revenue_recognitions', 'night_audit_reviews',
+                    'financial_posting_lines', 'financial_posting_journals', 'financial_day_closes',
+                    'financial_accounting_periods', 'financial_business_clocks', 'cashier_shifts',
+                    'hotels'] as $table) {
+                    Schema::dropIfExists($table);
+                }
+            }
+        } finally {
+            if ($this->previousConnection !== null && DB::getDefaultConnection() === self::CONTRACT_CONNECTION) {
+                DB::purge(self::CONTRACT_CONNECTION);
+                DB::setDefaultConnection($this->previousConnection);
+            }
+            parent::tearDown();
         }
-        foreach (['financial_folio_night_assessments', 'financial_tax_policies', 'financial_room_revenue_recognitions', 'night_audit_reviews', 'financial_posting_lines', 'financial_posting_journals', 'financial_day_closes',
-            'financial_accounting_periods', 'financial_business_clocks'] as $table) {
-            Schema::dropIfExists($table);
-        }
-        parent::tearDown();
     }
 
     private function seedHotel(int $hotelId, string $date = '2026-11-18'): void
@@ -420,10 +452,15 @@ final class FinancialBusinessDayIntegrationTest extends TestCase
             self::assertArrayHasKey('cashier_shifts', $exception->errors());
         }
         self::assertSame(0, DB::table('financial_day_closes')->where('hotel_id', 1)->count());
-        DB::table('cashier_shifts')->where('id', $shiftId)->delete();
+        // Disabled mode must not require a drawer close or erase legacy cash history.
+        config(['financial_accounting.cashier_shifts_enabled' => false]);
+        $unblocked = $controller->show($hotel)->getData(true)['data'];
+        self::assertTrue($unblocked['canClose']);
+        self::assertSame([], $unblocked['openShiftIds']);
 
         $result = $controller->close($request, $hotel, $service)->getData(true)['data'];
         self::assertSame('2026-11-19', $result['nextBusinessDate']);
+        self::assertSame('open', DB::table('cashier_shifts')->where('id', $shiftId)->value('status'));
         self::assertSame(1, DB::table('financial_day_closes')->where('hotel_id', 1)->count());
         self::assertFalse($controller->show($hotel)->getData(true)['data']['canClose']);
     }

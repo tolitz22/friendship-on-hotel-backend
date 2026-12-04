@@ -32,6 +32,7 @@ if (! app()->environment('testing') || ! in_array($engine, ['mysql', 'pgsql'], t
     throw new RuntimeException('This probe requires the disposable loopback CI database.');
 }
 config([
+    'financial_accounting.cashier_shifts_enabled' => true,
     'financial_accounting.simplified_cashier_mode' => true,
     'financial_accounting.enable_verified_settlement' => true,
     'financial_accounting.enable_live_folio_tax' => false,

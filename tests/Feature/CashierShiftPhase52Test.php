@@ -26,6 +26,7 @@ function cashier52User(Hotel $hotel, string $role): User
 
 function cashier52Hotel(): array
 {
+    config(['financial_accounting.cashier_shifts_enabled' => true]);
     $hotel = Hotel::create(['name' => 'Phase52 Hotel', 'currency' => 'PHP']);
     DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => true]);
     $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Standard', 'max_occupancy' => 2]);
@@ -399,3 +400,19 @@ it('posts an independently approved genuine drawer variance once and retains the
     'shortage' => [47500, 'shortage_expense', 'cash_shortage_expense'],
     'overage' => [51200, 'overage_income', 'cash_overage_income'],
 ]);
+
+it('preserves existing drawer history and rejects new drawer writes when cashier shifts are disabled', function (): void {
+    $fx = cashier52Hotel();
+    $hotel = $fx['hotel'];
+    $base = '/api/v1/hotels/'.$hotel->id;
+    Sanctum::actingAs($fx['cashier'], ['hotel:read', 'booking:write']);
+    $id = $this->postJson($base.'/cashier-shifts', ['openingFloatMinor' => 10000])
+        ->assertCreated()->json('data.id');
+    config(['financial_accounting.cashier_shifts_enabled' => false]);
+    $this->postJson($base.'/cashier-shifts', ['openingFloatMinor' => 0])->assertConflict();
+    $this->postJson($base.'/cashier-shifts/'.$id.'/close', ['countedCashMinor' => 10000])->assertConflict();
+    $this->getJson($base.'/cashier-shifts/'.$id)->assertOk()->assertJsonPath('data.status', 'open');
+    $this->assertDatabaseCount('cashier_shifts', 1);
+    config(['financial_accounting.cashier_shifts_enabled' => true]);
+    $this->postJson($base.'/cashier-shifts/'.$id.'/close', ['countedCashMinor' => 10000])->assertOk();
+});

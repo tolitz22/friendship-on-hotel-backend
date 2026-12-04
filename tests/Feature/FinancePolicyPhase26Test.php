@@ -48,6 +48,7 @@ function phase26Reviewer(Hotel $hotel): void
  */
 function phase26CashReceipt(Hotel $hotel, string $booking, int $amount, string $suffix): string
 {
+    config(['financial_accounting.cashier_shifts_enabled' => true]);
     $cashier = User::create([
         'name' => 'Phase 26 Cashier',
         'email' => uniqid('p26cashier-').'@example.test',
