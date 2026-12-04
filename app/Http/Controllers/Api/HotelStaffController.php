@@ -176,6 +176,19 @@ final class HotelStaffController
             ['key'=>'reports.physical_occupancy','label'=>'Physical occupancy report','group'=>'Reports'],
             ['key'=>'reports.export','label'=>'Export and print reports','group'=>'Reports'],
         ]);
+        $capabilities = array_merge($capabilities, [
+            ['key'=>'settings.general_edit','label'=>'Edit hotel contact information','group'=>'Settings'],
+            ['key'=>'settings.branding','label'=>'Manage hotel logo','group'=>'Settings'],
+            ['key'=>'settings.website_profile','label'=>'Manage public hotel profile','group'=>'Settings'],
+            ['key'=>'settings.website_rooms','label'=>'Manage website room listings','group'=>'Settings'],
+            ['key'=>'settings.payment_policy','label'=>'Manage payment review policy','group'=>'Settings'],
+            ['key'=>'settings.tax','label'=>'Manage tax configuration','group'=>'Settings'],
+            ['key'=>'settings.online_booking','label'=>'Manage online booking and payment rules','group'=>'Settings'],
+            ['key'=>'settings.notifications','label'=>'Manage booking email notifications','group'=>'Settings'],
+            ['key'=>'settings.audit','label'=>'View business audit logs','group'=>'Settings'],
+            ['key'=>'settings.roles_manage','label'=>'Manage custom roles and permissions','group'=>'Settings'],
+        ]);
+        $capabilities = array_map(fn ($capability) => $capability['key']==='rooms.catalog_manage' ? [...$capability,'group'=>'Settings'] : $capability, $capabilities);
         $scoped = [
             'admin'=>['housekeeping.assigned','maintenance.assigned','staff.manage','finance.approve'],
             'front_desk'=>[],

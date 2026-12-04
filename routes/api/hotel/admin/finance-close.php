@@ -50,12 +50,12 @@ Route::post('/bookings/{booking}/settlement-signoff', [FolioSettlementController
 
 
 
-Route::get('/finance/tax-policies', [FinancialTaxPolicyController::class, 'index']);
+Route::get('/finance/tax-policies', [FinancialTaxPolicyController::class, 'index'])->middleware('hotel.permission:settings.tax');
 Route::post('/finance/tax-policies', [FinancialTaxPolicyController::class, 'draft'])
-    ->middleware('throttle:10,1');
+    ->middleware('throttle:10,1')->middleware('hotel.permission:settings.tax');
 Route::post('/finance/tax-policies/{policy}/approve', [FinancialTaxPolicyController::class, 'approve'])
-    ->whereNumber('policy')->middleware('throttle:5,1');
-Route::get('/finance/tax-preview', [FinancialTaxPolicyController::class, 'preview']);
+    ->whereNumber('policy')->middleware('throttle:5,1')->middleware('hotel.permission:settings.tax');
+Route::get('/finance/tax-preview', [FinancialTaxPolicyController::class, 'preview'])->middleware('hotel.permission:settings.tax');
 Route::get('/finance/business-day', [FinancialBusinessDayController::class, 'show']);
 Route::post('/finance/business-day/initialize', [FinancialBusinessDayController::class, 'initialize'])
     ->middleware('throttle:5,1,business-date-setup');

@@ -143,3 +143,29 @@ it('limits delegated report access to selected reports and prevents tax exports 
     }
     $this->postJson($base.'/finance/business-day/close',[])->assertForbidden();
 });
+
+it('allows contact edits without granting financial settings or staff administration', function (): void {
+    $hotel=Hotel::create(['name'=>'Settings hotel']);
+    $other=Hotel::create(['name'=>'Other settings hotel']);
+    $admin=User::create(['name'=>'Admin','email'=>'settings-admin@example.test','password'=>'test-only-password']);
+    $staff=User::create(['name'=>'Reception','email'=>'settings-staff@example.test','password'=>'test-only-password']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$admin->id,'role'=>'admin','is_active'=>true]);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$staff->id,'role'=>'front_desk','is_active'=>true]);
+    $base='/api/v1/hotels/'.$hotel->id;
+    Sanctum::actingAs($staff,['hotel:read','booking:write']);
+    $this->patchJson($base,['name'=>'Denied'])->assertForbidden();
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $id=$this->postJson($base.'/staff/roles',['name'=>'Contact editor','baseRole'=>'front_desk','permissions'=>['settings.general_edit']])->assertCreated()->json('data.id');
+    $this->patchJson($base.'/staff/'.$staff->id.'/custom-role',['customRoleId'=>$id,'expectedCustomRoleId'=>null,'expectedRole'=>'front_desk'])->assertOk();
+    Sanctum::actingAs($staff,['hotel:read','booking:write']);
+    $this->patchJson($base,['name'=>'Updated property'])->assertOk();
+    $this->patchJson($base,['name'=>'Do not save','requireIndependentPaymentReview'=>false])->assertForbidden();
+    expect($hotel->fresh()->name)->toBe('Updated property');
+    $this->putJson($base.'/logo',['logo'=>null])->assertForbidden();
+    $this->postJson($base.'/room-types',[])->assertForbidden();
+    $this->putJson($base.'/online-booking-settings',[])->assertForbidden();
+    $this->postJson($base.'/staff/roles',[])->assertForbidden();
+    $this->patchJson('/api/v1/hotels/'.$other->id,['name'=>'Denied'])->assertNotFound();
+    Sanctum::actingAs($staff,['hotel:read']);
+    $this->patchJson($base,['name'=>'Denied'])->assertForbidden();
+});

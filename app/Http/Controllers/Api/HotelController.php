@@ -31,6 +31,14 @@ class HotelController
 
     public function update(Request $request, Hotel $hotel): JsonResponse
     {
+        // Contact editing must never allow a delegated staff account to change
+        // financial review requirements, even in a mixed PATCH payload.
+        if (array_key_exists('requireIndependentPaymentReview',$request->all())) {
+            $membership=$request->user()->memberships()->where('hotel_id',$hotel->id)->where('is_active',true)->first();
+            abort_unless($membership && $membership->role==='admin'
+                && $request->user()->tokenCan('hotel:write')
+                && in_array('settings.payment_policy', \App\Http\Middleware\EnsureHotelPermission::effectiveForMembership($membership),true),403);
+        }
         $attributes = Validator::make($request->all(), [
             'name' => ['sometimes', 'required', 'string', 'min:2', 'max:120'],
             'address' => ['sometimes', 'nullable', 'string', 'max:300'],
