@@ -59,6 +59,7 @@ it('returns a valid empty timeline for a newly configured property and each depa
             ->assertJsonPath('data.hotelId', (string) $hotel->id)
             ->assertJsonPath('meta.readOnly', true)
             ->assertJsonPath('meta.days', 30)
+            ->assertJsonPath('meta.unavailableSources', [])
             ->assertJsonCount(0, 'data.items')
             ->assertJsonPath('meta.nextCursor', null);
     }
