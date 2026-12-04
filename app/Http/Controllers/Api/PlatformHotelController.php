@@ -58,26 +58,26 @@ final class PlatformHotelController
         try {
             [$hotel, $admin] = DB::transaction(function () use ($input, $email): array {
                 if (User::whereRaw('LOWER(email) = ?', [$email])->exists()) {
-                    throw ValidationException::withMessages(['adminEmail' => ['This email already has an account. Use a new administrator email.']]);
+                    throw ValidationException::withMessages(['adminEmail' => ['This email already has an account. Use a new owner email.']]);
                 }
                 $hotel = Hotel::create(['name' => trim($input['name']), 'timezone' => 'Asia/Manila', 'currency' => 'PHP']);
                 $admin = User::create(['name' => trim($input['adminName']), 'email' => $email, 'password' => $input['password'],
                     'is_active' => true, 'must_change_password' => true]);
-                HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $admin->id, 'role' => 'admin', 'is_active' => true]);
+                HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $admin->id, 'role' => 'admin', 'is_active' => true, 'is_owner' => true]);
 
                 return [$hotel, $admin];
             }, 3);
         } catch (QueryException $error) {
             // The unique email constraint also protects simultaneous requests.
             if (User::whereRaw('LOWER(email) = ?', [$email])->exists()) {
-                throw ValidationException::withMessages(['adminEmail' => ['This email already has an account. Use a new administrator email.']]);
+                throw ValidationException::withMessages(['adminEmail' => ['This email already has an account. Use a new owner email.']]);
             }
             throw $error;
         }
         SecurityLog::record('pms.security.platform.hotel_created', ['actor_id' => (int) $request->user()->id,
             'hotel_id' => (int) $hotel->id, 'target_user_id' => (int) $admin->id]);
 
-        return response()->json(['data' => ['id' => (string) $hotel->id, 'name' => $hotel->name, 'adminId' => (string) $admin->id,
+        return response()->json(['data' => ['id' => (string) $hotel->id, 'name' => $hotel->name, 'adminId' => (string) $admin->id, 'ownerId' => (string) $admin->id,
             'passwordChangeRequired' => true]], 201)->header('Cache-Control', 'no-store, private');
     }
 }
