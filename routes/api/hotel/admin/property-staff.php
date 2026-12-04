@@ -11,7 +11,6 @@ use Illuminate\Support\Facades\Route;
 
 
 Route::get('/operational-exceptions', OperationalExceptionsController::class)->middleware('hotel.permission:settings.audit');
-Route::get('/business-audit', \App\Http\Controllers\Api\BusinessAuditController::class)->middleware('throttle:60,1')->middleware('hotel.permission:settings.audit');
 Route::get('/subscription-capacity', \App\Http\Controllers\Api\HotelSubscriptionCapacityController::class)->middleware('throttle:30,1,pms-hotel-capacity');
 Route::get('/staff', [HotelStaffController::class, 'index'])->middleware('hotel.permission:staff.manage');
 Route::get('/staff/permissions', [HotelStaffController::class, 'permissions'])->middleware('hotel.permission:settings.roles_manage');

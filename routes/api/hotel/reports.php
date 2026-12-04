@@ -32,3 +32,9 @@ Route::get('/finance/tax-transactions', [\App\Http\Controllers\Api\TaxTransactio
 Route::get('/finance/tax-transactions/{transaction}', [\App\Http\Controllers\Api\TaxTransactionReportController::class, 'show'])->whereNumber('transaction')->middleware('throttle:30,1')->middleware('hotel.permission:reports.tax');
 
 Route::get('/finance/tax-summary', \App\Http\Controllers\Api\TaxSummaryReportController::class)->middleware('throttle:15,1')->middleware('hotel.permission:reports.tax');
+
+// Explicitly delegated read-only register and audit endpoints. Staff administration and financial writes stay protected.
+Route::get('/transactions', \App\Http\Controllers\Api\TransactionIndexController::class)->middleware(['hotel.permission:finance.read','hotel.permission:finance.transactions']);
+Route::get('/reports/reservation-balances', \App\Http\Controllers\Api\ReservationBalancesReportController::class)
+    ->middleware(['hotel.permission:finance.read', 'hotel.permission:finance.transactions', 'throttle:30,1']);
+Route::get('/business-audit', \App\Http\Controllers\Api\BusinessAuditController::class)->middleware('throttle:60,1')->middleware('hotel.permission:settings.audit');
