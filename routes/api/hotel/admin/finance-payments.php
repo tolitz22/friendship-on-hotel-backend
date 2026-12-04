@@ -29,3 +29,6 @@ Route::get('/reports/reservation-balances', \App\Http\Controllers\Api\Reservatio
 
 Route::get('/reports/cancellations', \App\Http\Controllers\Api\CancellationsReportController::class)
     ->middleware('throttle:20,1');
+
+Route::get('/reports/extra-sales', \App\Http\Controllers\Api\ExtraSalesReportController::class)
+    ->middleware('throttle:30,1');
