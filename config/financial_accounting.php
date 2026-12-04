@@ -59,5 +59,5 @@ return [
      * Cashier shift remains subject to independent review after departure.
      * DO NOT activate for live guests without validated finance procedures.
      */
-    'simplified_cashier_mode' => (bool) env('FINANCE_SIMPLIFIED_CASHIER_MODE', false),
+    'simplified_cashier_mode' => (bool) env('FINANCE_CASHIER_SHIFTS_ENABLED', false) && (bool) env('FINANCE_SIMPLIFIED_CASHIER_MODE', false),
 ];

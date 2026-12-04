@@ -218,12 +218,12 @@ final class OperationalExceptionsController
             ];
         }
 
-        $shifts = $this->bounded(DB::table('cashier_shifts as shift')
+        $shifts = config('financial_accounting.cashier_shifts_enabled', false) ? $this->bounded(DB::table('cashier_shifts as shift')
             ->leftJoin('users as cashier', 'cashier.id', '=', 'shift.cashier_id')
             ->where('shift.hotel_id', $hotel->id)->whereIn('shift.status', ['submitted', 'flagged'])
             ->orderBy('shift.id')->limit(self::MAX_SOURCE + 1)
             ->get(['shift.id', 'shift.cashier_id', 'shift.status', 'shift.submitted_at',
-                'cashier.name as cashier_name']), 'submitted cashier shifts');
+                'cashier.name as cashier_name']), 'submitted cashier shifts') : collect();
         foreach ($shifts as $row) {
             $items[] = [
                 'id' => 'cashier_shift:'.$row->id,

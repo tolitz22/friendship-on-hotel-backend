@@ -20,7 +20,7 @@ final class FinancialBusinessDayCloseService
     public function pendingReviewBlockers(int $hotelId): array
     {
         $blockers = [];
-        if (DB::table('cashier_shifts')->where('hotel_id', $hotelId)
+        if (config('financial_accounting.cashier_shifts_enabled', false) && DB::table('cashier_shifts')->where('hotel_id', $hotelId)
             ->whereIn('status', ['submitted', 'flagged'])->exists()) {
             $blockers['cashier_shifts'] = 'Resolve all submitted or flagged cashier shifts before closing this date.';
         }
@@ -77,7 +77,7 @@ final class FinancialBusinessDayCloseService
         return DB::transaction(function () use ($hotelId, $expectedBusinessDate, $actorId): array {
             // Recheck current controls under the same hotel lock as cashier and payment writes.
             DB::table('hotels')->where('id', $hotelId)->lockForUpdate()->first();
-            if (DB::table('cashier_shifts')->where('hotel_id', $hotelId)->where('status', 'open')->exists()) {
+            if (config('financial_accounting.cashier_shifts_enabled', false) && DB::table('cashier_shifts')->where('hotel_id', $hotelId)->where('status', 'open')->exists()) {
                 throw ValidationException::withMessages(['cashier_shifts' => 'Submit cash counts for all open cashier shifts before closing this date.']);
             }
             $blockers = $this->pendingReviewBlockers($hotelId);

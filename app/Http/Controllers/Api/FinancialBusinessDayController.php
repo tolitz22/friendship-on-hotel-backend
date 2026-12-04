@@ -35,8 +35,8 @@ final class FinancialBusinessDayController
             ->where('hotel_id', $hotel->id)->where('business_date', $date)
             ->first(['status', 'reviewed_by', 'reviewed_at']);
 
-        $openShiftIds = DB::table('cashier_shifts')->where('hotel_id', $hotel->id)
-            ->where('status', 'open')->orderBy('id')->pluck('id')->map(fn ($id) => (string) $id);
+        $openShiftIds = config('financial_accounting.cashier_shifts_enabled', false) ? DB::table('cashier_shifts')->where('hotel_id', $hotel->id)
+            ->where('status', 'open')->orderBy('id')->pluck('id')->map(fn ($id) => (string) $id) : collect();
 
         $blockers = [];
         if ($openShiftIds->isNotEmpty()) {

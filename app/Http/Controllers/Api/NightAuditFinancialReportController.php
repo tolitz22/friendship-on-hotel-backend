@@ -213,7 +213,7 @@ final class NightAuditFinancialReportController
             && $totals['debitsMinor'] === $totals['creditsMinor']
             && $snapshotMatches;
         if (!$covered) $blockers[] = 'Independent occupancy observations do not cover every current room on this date.';
-        if ($cashier['flaggedCount'] > 0 || $cashier['pendingCount'] > 0) {
+        if (config('financial_accounting.cashier_shifts_enabled', false) && ($cashier['flaggedCount'] > 0 || $cashier['pendingCount'] > 0)) {
             $blockers[] = 'Cashier exceptions still require manager investigation.';
         }
         if (!$reviewValid) $blockers[] = 'Night-audit snapshot is missing or fails its integrity check.';
@@ -266,6 +266,7 @@ final class NightAuditFinancialReportController
                 'inspectionCoverageComplete' => $covered,
             ],
             'cashier' => $cashier,
+            'cashierShiftsEnabled' => (bool) config('financial_accounting.cashier_shifts_enabled', false),
             'expenses' => $expenses,
             'noShow' => app(\App\Services\Finance\NoShowFinancialReport::class)->report((int) $hotel->id, $date,
                 $close !== null && $close->status === 'completed' && $snapshotMatches && $unbalanced === 0),
@@ -275,6 +276,7 @@ final class NightAuditFinancialReportController
                 'Posted charges and balanced journal totals are not themselves earned room revenue or collected cash.',
                 'Revenue is recognized ROOM_REV account movement on the selected accounting date; it can include corrections to prior stays. Room-night ADR and RevPAR require historical occupied room nights and stay-date attribution.',
                 'No bank or gateway settlement confirmation is implied.',
+                ...(!config('financial_accounting.cashier_shifts_enabled', false) ? ['Cashier controls are paused; historical drawer records are retained and are not certified as reconciled.'] : []),
             ],
             'blockers' => $blockers,
             'financialJournalReconciled' => $accountingReconciled,
