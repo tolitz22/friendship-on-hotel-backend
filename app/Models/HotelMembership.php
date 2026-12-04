@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class HotelMembership extends Model
 {
-    protected $fillable = ['hotel_id', 'user_id', 'role', 'is_active', 'permission_overrides'];
+    protected $fillable = ['hotel_id', 'user_id', 'role', 'is_active', 'permission_overrides', 'custom_role_id'];
 
     protected function casts(): array
     {

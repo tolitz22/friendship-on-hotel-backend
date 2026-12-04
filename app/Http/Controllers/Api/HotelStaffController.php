@@ -20,7 +20,7 @@ use Illuminate\Validation\ValidationException;
 final class HotelStaffController
 {
     private const ROLES = ['admin','front_desk','housekeeping','maintenance'];
-    private const PERMISSION_DEPENDENCIES = [
+    public const PERMISSION_DEPENDENCIES = [
         'guest.create' => ['guest.read'],
         'booking.create' => ['guest.read','reservation.read'],
         'booking.assign_room' => ['reservation.read'],
@@ -46,6 +46,7 @@ final class HotelStaffController
                 'accountActive'=>(bool)$m->user->is_active,
                 'permissions'=>EnsureHotelPermission::effectiveForMembership($m),
                 'customPermissions'=>$m->permission_overrides !== null,
+                'customRoleId'=>$m->custom_role_id === null ? null : (string)$m->custom_role_id,
             ])->all();
     }
 
@@ -268,6 +269,10 @@ final class HotelStaffController
                 && array_values($data['expectedPermissions']) !== EnsureHotelPermission::effectiveForMembership($m)) {
                 abort(409, 'This employee’s permissions changed. Refresh staff before saving.');
             }
+            if ($m->custom_role_id !== null && (array_key_exists('permissions',$data)
+                || (array_key_exists('role',$data) && $data['role'] !== $m->role))) {
+                throw ValidationException::withMessages(['role'=>['Remove the custom role assignment before changing individual access.']]);
+            }
             if (array_key_exists('permissions',$data)) {
                 if ($m->role === 'admin' || (string)$request->user()->id === (string)$m->user_id) {
                     throw ValidationException::withMessages(['permissions'=>['Manager permissions cannot be customized.']]);
@@ -304,7 +309,7 @@ final class HotelStaffController
             $chosen = array_key_exists('permissions',$data)
                 ? array_values(array_intersect($base,$data['permissions']))
                 : ($nextRole !== $m->role ? $base : EnsureHotelPermission::effectiveForMembership($m));
-            $override = $nextRole === 'admin' || $chosen === $base ? null : $chosen;
+            $override = $m->custom_role_id !== null ? $m->permission_overrides : ($nextRole === 'admin' || $chosen === $base ? null : $chosen);
             $before=['role'=>$m->role,'isActive'=>(bool)$m->is_active,
                 'permissions'=>EnsureHotelPermission::effectiveForMembership($m)];
             $after=['role'=>$nextRole,'isActive'=>(bool)$nextActive,'permissions'=>$chosen];

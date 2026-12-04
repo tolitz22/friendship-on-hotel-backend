@@ -69,6 +69,14 @@ final class EnsureHotelPermission
     {
         $base = self::forRole($membership->role);
         if ($membership->role === 'admin') return $base;
+        if ($membership->custom_role_id !== null) {
+            $custom = \App\Models\HotelStaffRole::query()
+                ->whereKey($membership->custom_role_id)
+                ->where('hotel_id', $membership->hotel_id)
+                ->where('base_role', $membership->role)->first();
+            if (!$custom) return [];
+            $base = array_values(array_intersect($base, $custom->permissions ?? []));
+        }
         $overrides = $membership->permission_overrides;
         if ($overrides === null) return $base;
         return array_values(array_intersect($base, $overrides));

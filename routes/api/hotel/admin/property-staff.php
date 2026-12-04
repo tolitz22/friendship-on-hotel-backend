@@ -22,3 +22,8 @@ Route::get('/staff/history', [HotelStaffController::class, 'history']);
 Route::post('/staff/create-account', [HotelStaffController::class, 'createAccount'])->middleware('throttle:5,1');
 Route::post('/staff', [HotelStaffController::class, 'attach']);
 Route::patch('/staff/{userId}', [HotelStaffController::class, 'update'])->whereNumber('userId');
+
+Route::get('/staff/roles', [\App\Http\Controllers\Api\HotelCustomRoleController::class, 'index']);
+Route::post('/staff/roles', [\App\Http\Controllers\Api\HotelCustomRoleController::class, 'store']);
+Route::patch('/staff/roles/{roleId}', [\App\Http\Controllers\Api\HotelCustomRoleController::class, 'update'])->whereNumber('roleId');
+Route::patch('/staff/{userId}/custom-role', [\App\Http\Controllers\Api\HotelCustomRoleController::class, 'assign'])->whereNumber('userId');
