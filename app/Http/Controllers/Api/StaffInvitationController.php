@@ -58,6 +58,7 @@ final class StaffInvitationController
         $id=DB::transaction(function () use ($hotel,$request,$data,$email,$name,$token): int {
             // Serializes invitations from this property; re-inviting rotates old links.
             DB::table('hotels')->where('id',$hotel->id)->lockForUpdate()->first();
+            \App\Http\Middleware\EnsureHotelPermission::requireAssignable((int)$hotel->id, $data['role']);
             app(\App\Services\PlatformSubscriptionCapacity::class)->requireSpace((int) $hotel->id, 'staff');
             DB::table('staff_invitations')
                 ->where('hotel_id',$hotel->id)->where('email',$email)
@@ -128,6 +129,7 @@ final class StaffInvitationController
                 throw ValidationException::withMessages(['token'=>['An account already exists for this email. Ask your administrator to add your existing account.']]);
             }
             \App\Services\PlatformHotelAccess::requireWritable(\App\Services\PlatformHotelAccess::lock((int) $invite->hotel_id));
+            \App\Http\Middleware\EnsureHotelPermission::requireAssignable((int)$invite->hotel_id, $invite->role);
             app(\App\Services\PlatformSubscriptionCapacity::class)->requireSpace((int) $invite->hotel_id, 'staff');
             $user=User::create([
                 'name'=>$invite->name,

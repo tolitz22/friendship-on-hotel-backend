@@ -32,3 +32,7 @@ Route::get('/staff/roles/history', [\App\Http\Controllers\Api\HotelCustomRoleCon
 Route::delete('/staff/roles/{roleId}', [\App\Http\Controllers\Api\HotelCustomRoleController::class, 'destroy'])->whereNumber('roleId')->middleware('hotel.permission:settings.roles_manage');
 
 Route::patch('/staff/role-defaults/{baseRole}', [\App\Http\Controllers\Api\HotelRoleDefaultController::class, 'update'])->middleware('hotel.permission:settings.roles_manage');
+
+Route::get('/staff/role-defaults/history', [\App\Http\Controllers\Api\HotelRoleDefaultController::class, 'history'])->middleware('hotel.permission:settings.roles_manage');
+Route::delete('/staff/role-defaults/{baseRole}', [\App\Http\Controllers\Api\HotelRoleDefaultController::class, 'retire'])->middleware('hotel.permission:settings.roles_manage');
+Route::post('/staff/role-defaults/{baseRole}/restore', [\App\Http\Controllers\Api\HotelRoleDefaultController::class, 'restore'])->middleware('hotel.permission:settings.roles_manage');

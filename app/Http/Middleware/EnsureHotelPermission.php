@@ -31,7 +31,7 @@ final class EnsureHotelPermission
             'dashboard.occupancy', 'dashboard.arrivals', 'dashboard.departures', 'dashboard.alerts', 'dashboard.housekeeping', 'dashboard.revenue', 'dashboard.finance', 'dashboard.quick_actions', 'reports.occupancy_rates','reports.revenue_source','reports.arrivals_departures','reports.room_type','reports.channels','reports.website_conversion','reports.complimentary','reports.physical_occupancy','reports.export','reports.tax','rates.calendar','rates.read','availability.read'
         ];
         return array_values(array_unique(array_merge($base,$shared,$role==='front_desk' ? [
-            'rates.calendar', 'rates.base_update', 'rates.daily_update', 'rates.seasonal_manage', 'rates.restrictions_manage', 'inventory.block', 'inventory.release', 'reports.occupancy_rates', 'reports.revenue_source', 'reports.arrivals_departures', 'reports.room_type', 'reports.channels', 'reports.website_conversion', 'reports.complimentary', 'reports.physical_occupancy', 'reports.export', 'reports.tax', 'settings.general_edit', 'settings.branding', 'rooms.catalog_manage', 'settings.website_profile', 'settings.website_rooms'
+            'finance.transactions', 'settings.audit', 'rates.calendar', 'rates.base_update', 'rates.daily_update', 'rates.seasonal_manage', 'rates.restrictions_manage', 'inventory.block', 'inventory.release', 'reports.occupancy_rates', 'reports.revenue_source', 'reports.arrivals_departures', 'reports.room_type', 'reports.channels', 'reports.website_conversion', 'reports.complimentary', 'reports.physical_occupancy', 'reports.export', 'reports.tax', 'settings.general_edit', 'settings.branding', 'rooms.catalog_manage', 'settings.website_profile', 'settings.website_rooms'
         ] : [])));
     }
 
@@ -62,6 +62,9 @@ final class EnsureHotelPermission
         $tokenAllowed = (str_starts_with($permission, 'booking.') || $permission === 'guest.create' || $permission === 'approval.request' || $permission === 'cashier.write' || (!$request->isMethodSafe() && in_array($permission, ['settings.general_edit', 'settings.branding', 'rooms.catalog_manage', 'settings.website_profile', 'settings.website_rooms', 'settings.payment_policy', 'settings.tax', 'settings.online_booking', 'settings.notifications', 'settings.roles_manage', 'staff.manage'], true)) || in_array($permission, ['rates.base_update', 'rates.daily_update', 'rates.seasonal_manage', 'rates.restrictions_manage', 'inventory.block', 'inventory.release', 'rates.plan_create', 'readiness.policy_manage', 'readiness.inspect', 'readiness.review', 'rooms.catalog_manage'], true) || in_array($permission, ['finance.collect', 'finance.incidental', 'cashier.open', 'cashier.close', 'cashier.recount', 'expense.cash_return', 'finance.void', 'finance.refund_request', 'finance.refund_review', 'finance.adjust', 'cashier.reconcile'], true) || $permission === 'keycard.request' || in_array($permission, ['expense.record', 'expense.record_direct', 'expense.review', 'expense.policy', 'supplier.manage', 'supplier.bill.post', 'supplier.bill.pay', 'reimbursement.review', 'reimbursement.pay'], true))
             ? ($membership->role === 'admin' ? $user->tokenCan('hotel:write') : $user->tokenCan('booking:write'))
             : $user->tokenCan('hotel:read');
+        if ($permission === 'reports.physical_occupancy' && $membership->role === 'admin') {
+            $tokenAllowed = $user->tokenCan('hotel:write');
+        }
         if ($permission === 'reimbursement.submit') {
             $tokenAllowed = $user->tokenCan('reimbursement:submit');
         }
@@ -100,23 +103,32 @@ final class EnsureHotelPermission
     {
         $base = self::forRole($role);
         if (!in_array($role, ['front_desk', 'housekeeping', 'maintenance'], true)) {
-            return ['permissions' => $base, 'revision' => 0];
+            return ['permissions' => $base, 'revision' => 0, 'retired' => false];
         }
 
         $record = \Illuminate\Support\Facades\DB::table('hotel_role_default_revisions')
             ->where('hotel_id', $hotelId)->where('base_role', $role)
             ->orderByDesc('revision')->first();
-        if ($record === null) return ['permissions' => $base, 'revision' => 0];
+        if ($record === null) return ['permissions' => $base, 'revision' => 0, 'retired' => false];
 
         return [
             'permissions' => array_values(array_intersect($base, json_decode($record->permissions, true, 512, JSON_THROW_ON_ERROR))),
             'revision' => (int) $record->revision,
+            'retired' => (bool) $record->retired,
         ];
     }
 
     public static function forHotelRole(int $hotelId, string $role): array
     {
-        return self::defaultProfile($hotelId, $role)['permissions'];
+        $profile = self::defaultProfile($hotelId, $role);
+        return $profile['retired'] ? [] : $profile['permissions'];
+    }
+
+    public static function requireAssignable(int $hotelId, string $role): void
+    {
+        if (self::defaultProfile($hotelId, $role)['retired']) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['role'=>['Restore this role before assigning staff.']]);
+        }
     }
 
     public static function forRole(string $role): array

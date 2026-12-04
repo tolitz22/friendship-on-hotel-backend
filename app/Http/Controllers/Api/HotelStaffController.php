@@ -34,6 +34,7 @@ final class HotelStaffController
         'inventory.block'=>['inventory.blocks.read','rooms.read','reservation.read'],
         'inventory.release'=>['inventory.blocks.read','rooms.read','reservation.read'],
         'finance.collect'=>['finance.read'],
+        'finance.transactions'=>['finance.read'],
         'finance.incidental'=>['finance.read'],
         'cashier.open'=>['cashier.read'],
         'cashier.close'=>['cashier.read'],
@@ -231,6 +232,8 @@ final class HotelStaffController
                 'editablePermissions'=>$default['permissions'],
                 'defaultEditablePermissions'=>$role === 'admin' ? [] : EnsureHotelPermission::forRole($role),
                 'defaultRevision'=>$default['revision'],
+                'retired'=>$default['retired'],
+                'baseStaffCount'=>$hotel->memberships()->where('role',$role)->count(),
                 'customEditablePermissions'=>EnsureHotelPermission::customForRole($role),
                 'activeStaff'=>$hotel->memberships()->where('role',$role)->where('is_active',true)->count(),
             ];
@@ -274,6 +277,7 @@ final class HotelStaffController
         $targetId = DB::transaction(function () use ($hotel, $request, $data, $name, $email): int {
             // Serialize administrator onboarding for this property.
             DB::table('hotels')->where('id', $hotel->id)->lockForUpdate()->first();
+            EnsureHotelPermission::requireAssignable((int)$hotel->id, $data['role']);
             if (User::whereRaw('LOWER(email) = ?', [$email])->exists()) {
                 throw ValidationException::withMessages([
                     'email' => ['This email already has an account. Attach the existing user instead.'],
@@ -321,6 +325,7 @@ final class HotelStaffController
 
         DB::transaction(function () use ($hotel,$user,$data,$request): void {
             DB::table('hotels')->where('id',$hotel->id)->lockForUpdate()->first();
+            EnsureHotelPermission::requireAssignable((int)$hotel->id, $data['role']);
             if (HotelMembership::where('hotel_id',$hotel->id)->where('user_id',$user->id)->exists()) {
                 throw ValidationException::withMessages(['email'=>['This account already belongs to the hotel.']]);
             }
@@ -410,6 +415,7 @@ final class HotelStaffController
             }
             $nextRole=$data['role']??$m->role;
             $nextActive=$data['isActive']??$m->is_active;
+            if ($nextRole !== $m->role || ($nextActive && !$m->is_active)) EnsureHotelPermission::requireAssignable((int)$hotel->id,$nextRole);
             if ($m->is_owner && (!$nextActive || $nextRole !== 'admin')) {
                 throw ValidationException::withMessages(['role'=>['The hotel owner cannot be deactivated or demoted.']]);
             }
