@@ -374,6 +374,9 @@ final class HotelStaffController
             DB::table('hotels')->where('id',$hotel->id)->lockForUpdate()->first();
             $m=HotelMembership::where('hotel_id',$hotel->id)
                 ->where('user_id',$userId)->lockForUpdate()->firstOrFail();
+            if ($m->is_owner) {
+                abort(403, 'Hotel owner access cannot be changed through staff management.');
+            }
             // Fail closed if another manager changed this staff membership after
             // the editor loaded. Prevents silent permission overwrites.
             if ((array_key_exists('expectedRole',$data) && $data['expectedRole']!==$m->role)
