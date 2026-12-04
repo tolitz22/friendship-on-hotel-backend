@@ -44,3 +44,22 @@ it('reads existing hotel audit sources without exposing snapshots or other prope
     $this->getJson('/api/v1/hotels/'.$other->id.'/business-audit')->assertNotFound();
     expect(DB::table('hotel_staff_events')->count())->toBe(2);
 });
+
+it('returns a valid empty timeline for a newly configured property and each department', function (): void {
+    $hotel = Hotel::create(['name' => 'Empty audit hotel']);
+    $admin = User::create(['name' => 'Empty audit admin', 'email' => 'empty-business-audit@example.test', 'password' => 'test-password']);
+    HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $admin->id, 'role' => 'admin', 'is_active' => true]);
+    Sanctum::actingAs($admin, ['hotel:read', 'hotel:write']);
+
+    $url = '/api/v1/hotels/'.$hotel->id.'/business-audit';
+    foreach (['all', 'bookings', 'housekeeping', 'maintenance', 'staff', 'catalog', 'payments', 'cashier', 'expenses', 'finance'] as $category) {
+        $filter = $category === 'all' ? '' : '&category='.$category;
+        $this->getJson($url.'?days=30&per_page=25'.$filter)
+            ->assertOk()
+            ->assertJsonPath('data.hotelId', (string) $hotel->id)
+            ->assertJsonPath('meta.readOnly', true)
+            ->assertJsonPath('meta.days', 30)
+            ->assertJsonCount(0, 'data.items')
+            ->assertJsonPath('meta.nextCursor', null);
+    }
+});
