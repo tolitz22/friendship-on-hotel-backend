@@ -1,46 +1,32 @@
-# Business rules — unresolved
+# Current PMS business rules
 
-No reservation, financial or inventory mutation should be implemented before requirements approval.
+These are intended operational rules as of 2026-12-05, not certification that every workflow passes. Verify current services, permissions and tests before modifying a domain. Historical phase notes are not policy authority.
 
-1. Book physical room, room type, or both?
-2. When must physical room assignment occur?
-3. What room holds, maintenance blocks, overlapping nights, no-show, and overbooking policy applies?
-4. What are reservation amendment and cancellation policies?
-5. Hotel-local check-in/out times, early/late arrival and night audit?
-6. Rates, deposits, taxes, charges, refunds and folios?
-7. Who may override restrictions, and what must be audited?
-8. Is multi-property support in scope, or only future-ready?
+## Bookings and availability
+- Sell room-type capacity with optional deferred physical assignment; enforce no overbooking and no overlapping assigned stays using transactional availability. Date intervals are checkout-exclusive and hotel-local.
+- Use Bookings and Calendar as user-facing labels. One booking may include multiple rooms; expose one coherent booking status and consolidated account. Separate group booking/billing screens are hidden for now; do not remove existing backend contracts simply because UI is hidden.
+- Advance payment is optional at creation where policy permits. Security deposit timing and amounts follow configured hotel policy.
+- Authorized staff may create, assign, amend, transfer, extend, check in/out, cancel and mark no-show subject to current lifecycle, capacity, readiness and financial guards. Early check-in/out is supported subject to those guards. Routine cancellation does not require manager approval.
+- Complimentary bookings and authorized complimentary extensions are supported; unrelated incidental charges and unresolved deposits still require settlement.
+- Past rate-calendar dates are not editable. Hotel-local date is authoritative.
 
-UI sample records do **not** constitute approved policies.
+## Housekeeping and room readiness
+- Keep housekeeping and inspection in a simple operational task workflow; routine manager approval is not required. Allow authorized housekeeping users to work according to current hotel permissions and assignment rules. Start cleaning before checklist updates.
+- Checkout creates turnover once. Cleanliness, occupancy, physical assignment, maintenance blocks and room availability remain distinct. Preserve transactional readiness checks where applicable; do not assume every historical opt-in setting is active.
+- Keycard/CCTV integrations remain deferred. Mock authorizations never operate physical hardware.
 
-## Phase 2 decision log
+## Payments and reports
+- Routine authorized payment collection does not require independent manager review. Preserve evidence, audit and separate external verification semantics. Void, refund and significant discount follow applicable authorization and approval rules; do not invent thresholds.
+- Cashier shifts default off; shift-free cash remains auditable. When enabled, drawer custody, payout, counting and reconciliation use existing policies. Admin/manager close should not require redundant approval; verify implementation.
+- Consolidated collection and shift-free consolidated cash are always available without enablement flags. Checkout cannot bypass applicable unresolved charges/deposits. Never double-post.
+- Record expenses, reimbursements and supplier payments according to their distinct accounting flows. Cancellation/no-show fees and losses depend on actual configured policy outcomes.
+- Retain business-date controls, financial snapshots and daily close integrity; do not reintroduce mandatory night audit as a routine UI step. Report occupancy, ADR, RevPAR, revenue and balance using authoritative data, definitions and date basis.
+- Tax rates, effective dates, receipts and fiscal treatment must be validated against approved policy and applicable law before live financial use.
 
-All eight questions above remain unresolved. Phase 2 stores optional physical room references and half-open stay dates but **does not select an inventory-selling model**. See [Reservation domain decisions](RESERVATION_DOMAIN.md) for consequences and alternatives. The backend now has structural reservation records with no mutation API and an overlap-analysis utility that does not promise availability.
+## Access and property administration
+- New hotel creation atomically establishes a protected initial owner membership, separate from platform admin. Ordinary staff operations cannot deactivate, demote or strip owner access.
+- Staff roles are hotel-specific and permission-based. Protected owner/platform capabilities and permission dependencies are enforced on server. See PERMISSIONS.md.
+- Public online booking is a separate API boundary; do not enable live provider collection or claim public go-live until end-to-end checks and operational approval are complete.
 
-## Phase 9 decision checkpoint
-
-Read `docs/PHASE_9_RESERVATION_DEMAND.md` before implementing any booking mutation. Phase 9 reports every stored reservation record by hotel night and room type (assigned or unassigned) **without filtering lifecycle status or computing sellable inventory**. The hotel has not approved inventory unit, assignment timing, holds, maintenance blocks, statuses, overbooking, rates, or cancellation rules. No reservation mutation may be enabled from these diagnostic totals.
-
-## Phase 10 owner decision capture
-
-Hotel administrators can now record **draft** selections via `GET/PATCH /api/v1/hotels/{hotel}/reservation-policy-draft` and inspect version history. The default is undecided for every field. A complete draft is still **not approved** (`effectiveForBookings: false`). Additional requirements such as timed-hold duration, cancellation cutoff/fees, capacity/rate engine and idempotent MySQL/PostgreSQL concurrency safeguards remain unresolved. No real booking writes are authorized merely by filling the draft. See `docs/PHASE_10_POLICY_DRAFTS.md`.
-
-## Phase 11 readiness review
-
-The `/reservation-policy-readiness` report identifies missing draft fields, potentially incompatible settings, and unresolved operational requirements. Even with eight populated fields, `approved`, `readyForImplementation`, and `readyForBookings` remain false. The hotel must explicitly approve detailed allocation/hold/cancellation/pricing rules before booking writes are implemented. See `docs/PHASE_11_POLICY_READINESS.md`.
-
-## Phase 12 — Simulation does not approve inventory
-
-`/reservation-simulation` only displays stored assigned-room overlaps and unassigned room-type demand for proposed dates. It includes every lifecycle state and cannot infer bookability. It is **not** a substitute for an approved transactional inventory allocator, status consumption policy or concurrency-safe booking writes. See `docs/PHASE_12_RESERVATION_SIMULATION.md`.
-
-## Phase 13 maintenance boundary
-
-Work orders and `affects_room` are now live maintenance records, **not** booking holds or room-night inventory blocks. Approve maintenance effective dates, manual vs automatic blocking, priority, overrides and release procedures before connecting work orders to reservation availability. See `docs/PHASE_13_LIVE_MAINTENANCE.md`.
-
-## Phase 14 housekeeping operational boundary
-
-A housekeeping task's `done` status does **not** make a room clean, vacant, bookable or available, and cannot release any inventory hold. Approve turnover, inspection, staff role, room-state and front-desk policies before implementing automatic room readiness. See `docs/PHASE_14_LIVE_HOUSEKEEPING.md`.
-
-## Phase 15 staff authorization
-
-Only active selected-hotel admins can manage memberships and assign linked staff. Active linked `housekeeping`/`maintenance` users may update only their own matching tasks' status and note; admin-only task creation/assignment remains in effect. A free-text assignee never confers permission. Staff membership role/activation changes are audited. Staff task completion does not imply room readiness, inventory availability or booking authorization. See `docs/PHASE_15_STAFF_PERMISSIONS.md`.
+## Change control
+If behavior, configuration, tests and these intended rules disagree, record the discrepancy, resolve with evidence and update affected documentation. Do not silently choose a new financial, permission or inventory policy. See [go-live checklist](GO_LIVE_CHECKLIST.md).

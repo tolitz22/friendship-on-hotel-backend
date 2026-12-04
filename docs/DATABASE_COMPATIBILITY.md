@@ -48,15 +48,7 @@ Depending on your MySQL host/network, `'hotel_user'@'localhost'` and `'hotel_use
 
 A database switch **does not migrate existing hotel data** across engines. Back up and migrate data explicitly; do not point an existing production installation at an empty database without a migration plan.
 
-For a fresh installation on either engine:
-
-```bash
-php artisan config:clear
-php artisan migrate
-php artisan test
-```
-
-The test suite runs on a separately configured test database. Do not use a live production database for tests.
+For a fresh local installation, verify the effective environment, database host/name, DB_URL and configuration cache first. Run normal migrations only on the intended authorized local database. Automated tests must use a separate disposable database permitted by tests/TestCase.php; see [TESTING.md](TESTING.md). Never run tests against Railway or any deployed/shared database, even development.
 
 ## Portable schema policy
 
@@ -71,8 +63,8 @@ The test suite runs on a separately configured test database. Do not use a live 
 
 ## CI
 
-`.github/workflows/backend.yml` now runs SQLite feature tests plus PostgreSQL and MySQL jobs. MySQL runs the full test suite; PostgreSQL runs the reservation schema test file. The jobs must actually pass before claiming runtime parity.
+`.github/workflows/backend.yml` runs SQLite plus isolated full-suite MySQL and PostgreSQL jobs and real-engine race scripts. Other workflows include migration checks. Verify actual job outcomes and skipped steps at the current commit before claiming parity.
 
 ## Frontend contract
 
-The React/Vite frontend remains in mock mode and is database-agnostic. Its last completed frontend milestone is Settings. Read `docs/FRONTEND_HANDOFF.md`; do not switch `VITE_DATA_SOURCE=api` until HTTP routes and DTOs are reconciled.
+The live React/Vite API frontend is database-agnostic. Preserve response contracts across both engines; see [FRONTEND_HANDOFF.md](FRONTEND_HANDOFF.md).
