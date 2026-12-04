@@ -29,3 +29,6 @@ Route::get('/reports/occupancy-rates', \App\Http\Controllers\Api\OccupancyRatesR
 
 Route::get('/reports/arrivals-departures', \App\Http\Controllers\Api\ArrivalsDeparturesReportController::class)
     ->middleware('throttle:30,1');
+
+Route::get('/reports/room-type-performance', \App\Http\Controllers\Api\RoomTypePerformanceReportController::class)
+    ->middleware('throttle:30,1');
