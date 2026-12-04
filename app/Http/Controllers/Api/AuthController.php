@@ -73,6 +73,7 @@ class AuthController
                     'name' => $membership->hotel->name,
                     'accessState' => \App\Services\PlatformHotelAccess::state($membership->hotel),
                     'role' => $membership->role,
+                    'isOwner' => (bool) $membership->is_owner,
                     'permissions' => \App\Http\Middleware\EnsureHotelPermission::effectiveForMembership($membership),
                 ])->values(),
         ]]);
