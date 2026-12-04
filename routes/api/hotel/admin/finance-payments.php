@@ -13,13 +13,13 @@ Route::post('/finance/charge-policy-drafts/{policy}/review', [FinancePolicyContr
 Route::get('/finance/events', [FinanceEventReviewController::class, 'inbox']);
 Route::get('/finance/paymongo-sandbox/events', [PayMongoSandboxController::class, 'index']);
 Route::post('/bookings/{booking}/finance-event-reviews', [FinanceEventReviewController::class, 'match'])->whereNumber('booking');
-Route::post('/bookings/{booking}/refund-requests', [FinancePolicyController::class, 'requestRefund'])->whereNumber('booking');
-Route::post('/bookings/{booking}/refund-requests/{refund}/review', [FinancePolicyController::class, 'reviewRefund'])->whereNumber('booking')->whereNumber('refund');
+Route::post('/bookings/{booking}/refund-requests', [FinancePolicyController::class, 'requestRefund'])->whereNumber('booking')->middleware('hotel.permission:finance.refund_request');
+Route::post('/bookings/{booking}/refund-requests/{refund}/review', [FinancePolicyController::class, 'reviewRefund'])->whereNumber('booking')->whereNumber('refund')->middleware('hotel.permission:finance.refund_review');
 Route::post('/bookings/{booking}/cancel-priced-unpaid', [FolioAccountingController::class, 'cancelUnpaid'])->whereNumber('booking');
-Route::post('/bookings/{booking}/folio-adjustments', [FolioAccountingController::class, 'adjust'])->whereNumber('booking');
-Route::post('/bookings/{booking}/payment-records', [FolioAccountingController::class, 'recordPayment'])->whereNumber('booking');
+Route::post('/bookings/{booking}/folio-adjustments', [FolioAccountingController::class, 'adjust'])->whereNumber('booking')->middleware('hotel.permission:finance.adjust');
+Route::post('/bookings/{booking}/payment-records', [FolioAccountingController::class, 'recordPayment'])->whereNumber('booking')->middleware('hotel.permission:finance.collect');
 Route::post('/bookings/{booking}/payment-records/{payment}/review', [FolioAccountingController::class, 'reviewPayment'])->whereNumber('booking')->whereNumber('payment');
 Route::post('/bookings/{booking}/payment-records/{payment}/void', [FolioAccountingController::class, 'voidPayment'])
-    ->whereNumber('booking')->whereNumber('payment')->middleware('throttle:10,1');
+    ->whereNumber('booking')->whereNumber('payment')->middleware('throttle:10,1')->middleware('hotel.permission:finance.void');
 
-Route::get('/transactions', \App\Http\Controllers\Api\TransactionIndexController::class);
+Route::get('/transactions', \App\Http\Controllers\Api\TransactionIndexController::class)->middleware('hotel.permission:finance.transactions');

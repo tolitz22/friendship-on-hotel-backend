@@ -16,13 +16,13 @@ Route::get('/bookings/{booking}/folio', [ReservationFinanceController::class, 'f
 Route::get('/bookings/{booking}/tax-snapshot', [ReservationFinanceController::class, 'taxSnapshot'])->whereNumber('booking')->middleware('hotel.permission:finance.read');
 Route::get('/bookings/{booking}/folio-ledger', [FolioAccountingController::class, 'show'])->whereNumber('booking')->middleware('hotel.permission:finance.read');
 Route::post('/bookings/{booking}/incidental-charges', GuestIncidentalChargeController::class)
-    ->whereNumber('booking')->middleware('hotel.permission:cashier.write')
+    ->whereNumber('booking')->middleware('hotel.permission:finance.incidental')
     ->middleware('throttle:20,1');
 Route::get('/bookings/{booking}/payment-safety', [FolioAccountingController::class, 'paymentSafety'])
     ->whereNumber('booking')->middleware('hotel.permission:finance.read');
 Route::get('/finance/folios', FinanceFolioIndexController::class)->middleware('hotel.permission:finance.read');
 Route::get('/finance/night-audit-reconciliation', NightAuditFinancialReportController::class)
-    ->middleware('hotel.permission:finance.read');
+    ->middleware('hotel.permission:reports.reconciliation');
 Route::get('/bookings/{booking}/settlement-statement', [FolioSettlementController::class, 'statement'])
     ->whereNumber('booking')->middleware('hotel.permission:finance.read');
 Route::get('/finance/charge-policy-drafts', [FinancePolicyController::class, 'policies']);
@@ -34,6 +34,6 @@ Route::get('/bookings/{booking}/consolidated-bill', \App\Http\Controllers\Api\Co
     ->whereNumber('booking')->middleware('hotel.permission:finance.read')->middleware('throttle:30,1');
 
 Route::post('/bookings/{booking}/consolidated-payment-preview', \App\Http\Controllers\Api\ConsolidatedPaymentPreviewController::class)
-    ->whereNumber('booking')->middleware(['hotel.permission:finance.read', 'hotel.permission:cashier.write', 'throttle:30,1']);
+    ->whereNumber('booking')->middleware(['hotel.permission:finance.read', 'hotel.permission:finance.collect', 'throttle:30,1']);
 Route::post('/bookings/{booking}/consolidated-payments', \App\Http\Controllers\Api\ConsolidatedPaymentController::class)
-    ->whereNumber('booking')->middleware(['hotel.permission:finance.read', 'hotel.permission:cashier.write', 'throttle:20,1']);
+    ->whereNumber('booking')->middleware(['hotel.permission:finance.read', 'hotel.permission:finance.collect', 'throttle:20,1']);

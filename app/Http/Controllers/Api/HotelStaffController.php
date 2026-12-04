@@ -21,6 +21,13 @@ final class HotelStaffController
 {
     private const ROLES = ['admin','front_desk','housekeeping','maintenance'];
     public const PERMISSION_DEPENDENCIES = [
+        'finance.collect'=>['finance.read'],
+        'finance.incidental'=>['finance.read'],
+        'cashier.open'=>['cashier.read'],
+        'cashier.close'=>['cashier.read'],
+        'cashier.recount'=>['cashier.read'],
+        'expense.cash_return'=>['expense.record','cashier.read'],
+        'reports.reconciliation'=>['finance.read'],
         'booking.cancel'=>['reservation.read'],
         'booking.add_room'=>['reservation.read','guest.read','availability.read','booking.create'],
         'booking.transfer_room'=>['reservation.read','booking.assign_room'],
@@ -118,6 +125,22 @@ final class HotelStaffController
             ['key'=>'booking.extend','label'=>'Extend stays','group'=>'Bookings'],
             ['key'=>'booking.departure_followup','label'=>'Record departure follow-up','group'=>'Bookings'],
             ['key'=>'booking.no_show','label'=>'Mark bookings as no-show','group'=>'Bookings'],
+        ]);
+        $capabilities = array_merge($capabilities, [
+            ['key'=>'finance.collect','label'=>'Collect guest payments','group'=>'Finances'],
+            ['key'=>'finance.incidental','label'=>'Add incidental charges','group'=>'Finances'],
+            ['key'=>'cashier.open','label'=>'Open cashier shift','group'=>'Finances'],
+            ['key'=>'cashier.close','label'=>'Close cashier shift','group'=>'Finances'],
+            ['key'=>'cashier.recount','label'=>'Submit cash recount','group'=>'Finances'],
+            ['key'=>'expense.cash_return','label'=>'Record supplier cash returns','group'=>'Finances'],
+            ['key'=>'reports.reconciliation','label'=>'View financial reconciliation report','group'=>'Reports'],
+            ['key'=>'finance.void','label'=>'Void payments','group'=>'Finances'],
+            ['key'=>'finance.refund_request','label'=>'Request refunds','group'=>'Finances'],
+            ['key'=>'finance.refund_review','label'=>'Review refunds','group'=>'Finances'],
+            ['key'=>'finance.adjust','label'=>'Adjust folio charges','group'=>'Finances'],
+            ['key'=>'finance.transactions','label'=>'View transaction register','group'=>'Finances'],
+            ['key'=>'cashier.reconcile','label'=>'Reconcile cashier shifts','group'=>'Finances'],
+            ['key'=>'reports.tax','label'=>'View tax reports','group'=>'Reports'],
         ]);
         $scoped = [
             'admin'=>['housekeeping.assigned','maintenance.assigned','staff.manage','finance.approve'],
@@ -273,9 +296,9 @@ final class HotelStaffController
             'isActive'=>['sometimes','required','boolean'],
             'expectedRole'=>['sometimes','required',Rule::in(self::ROLES)],
             'expectedIsActive'=>['sometimes','required','boolean'],
-            'permissions'=>['sometimes','array','max:60'],
+            'permissions'=>['sometimes','array','max:100'],
             'permissions.*'=>['string','distinct','max:80'],
-            'expectedPermissions'=>['sometimes','array','max:60'],
+            'expectedPermissions'=>['sometimes','array','max:100'],
             'expectedPermissions.*'=>['string','distinct','max:80'],
         ]);
 

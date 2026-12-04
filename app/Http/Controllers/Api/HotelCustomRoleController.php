@@ -38,7 +38,7 @@ final class HotelCustomRoleController
     {
         $data=$request->validate([
             'name'=>['required','string','max:80'],
-            'permissions'=>['present','array','max:60'],
+            'permissions'=>['present','array','max:100'],
             'permissions.*'=>['string','distinct','max:80'],
             'expectedRevision'=>[$creating?'sometimes':'required','integer','min:1'],
         ]);

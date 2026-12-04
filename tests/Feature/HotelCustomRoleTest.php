@@ -75,3 +75,27 @@ it('separates booking cancellation, extensions, departure follow-up and no-show 
     $this->postJson($base.'/bookings/999999/cancel-direct',[])->assertNotFound();
     $this->postJson($base.'/bookings',[])->assertForbidden();
 });
+
+it('separates payment collection, incidental charges and cashier operations', function (): void {
+    $hotel=Hotel::create(['name'=>'Financial permissions']);
+    $admin=User::create(['name'=>'Admin','email'=>'finance-admin@example.test','password'=>'test-only-password']);
+    $staff=User::create(['name'=>'Reception','email'=>'finance-staff@example.test','password'=>'test-only-password']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$admin->id,'role'=>'admin','is_active'=>true]);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$staff->id,'role'=>'front_desk','is_active'=>true]);
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $base='/api/v1/hotels/'.$hotel->id;
+    $payload=['name'=>'Read only billing','baseRole'=>'front_desk','permissions'=>['finance.read','cashier.read']];
+    $id=$this->postJson($base.'/staff/roles',$payload)->assertCreated()->json('data.id');
+    $this->postJson($base.'/staff/roles',[...$payload,'name'=>'Void access','permissions'=>['finance.void']])->assertUnprocessable();
+    $this->patchJson($base.'/staff/'.$staff->id.'/custom-role',['customRoleId'=>$id,'expectedCustomRoleId'=>null,'expectedRole'=>'front_desk'])->assertOk();
+    Sanctum::actingAs($staff,['hotel:read','booking:write']);
+    foreach (['/bookings/999999/consolidated-payments','/bookings/999999/incidental-charges','/cashier-shifts','/cashier-shifts/999999/close','/cashier-shifts/999999/recount','/bookings/999999/payment-records/999999/void'] as $path) {
+        $this->postJson($base.$path,[])->assertForbidden();
+    }
+    $this->getJson($base.'/finance/night-audit-reconciliation')->assertForbidden();
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $this->patchJson($base.'/staff/roles/'.$id,['name'=>'Collection only','permissions'=>['finance.read','finance.collect'],'expectedRevision'=>1])->assertOk();
+    Sanctum::actingAs($staff,['hotel:read','booking:write']);
+    $this->postJson($base.'/bookings/999999/consolidated-payment-preview',[])->assertUnprocessable();
+    $this->postJson($base.'/bookings/999999/incidental-charges',[])->assertForbidden();
+});

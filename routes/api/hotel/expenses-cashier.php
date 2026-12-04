@@ -33,8 +33,8 @@ Route::get('/expenses/{expense}', [ExpenseController::class, 'show'])->whereNumb
 Route::get('/expenses/{expense}/history', [ExpenseCorrectionController::class, 'history'])->whereNumber('expense')->middleware('hotel.permission:expense.read');
 Route::post('/expenses/{expense}/corrections', [ExpenseCorrectionController::class, 'requestCorrection'])->whereNumber('expense')->middleware('hotel.permission:expense.review')->middleware('throttle:20,1');
 Route::post('/expense-corrections/{correction}/decision', [ExpenseCorrectionController::class, 'decide'])->whereNumber('correction')->middleware('hotel.permission:expense.review')->middleware('throttle:20,1');
-Route::get('/cashier-shifts/{shift}/expenses/{expense}/cash-return-quote', [ExpenseCorrectionController::class, 'returnQuote'])->whereNumber('shift')->whereNumber('expense')->middleware('hotel.permission:cashier.write')->middleware('hotel.permission:expense.record')->middleware('throttle:30,1')->middleware('cashier.enabled');
-Route::post('/cashier-shifts/{shift}/expenses/{expense}/cash-returns', [ExpenseCorrectionController::class, 'recordReturn'])->whereNumber('shift')->whereNumber('expense')->middleware('hotel.permission:cashier.write')->middleware('hotel.permission:expense.record')->middleware('throttle:20,1')->middleware('cashier.enabled');
+Route::get('/cashier-shifts/{shift}/expenses/{expense}/cash-return-quote', [ExpenseCorrectionController::class, 'returnQuote'])->whereNumber('shift')->whereNumber('expense')->middleware('hotel.permission:expense.cash_return')->middleware('hotel.permission:expense.record')->middleware('throttle:30,1')->middleware('cashier.enabled');
+Route::post('/cashier-shifts/{shift}/expenses/{expense}/cash-returns', [ExpenseCorrectionController::class, 'recordReturn'])->whereNumber('shift')->whereNumber('expense')->middleware('hotel.permission:expense.cash_return')->middleware('hotel.permission:expense.record')->middleware('throttle:20,1')->middleware('cashier.enabled');
 Route::post('/expense-cash-returns/{cashReturn}/review', [ExpenseCorrectionController::class, 'reviewReturn'])->whereNumber('cashReturn')->middleware('hotel.permission:expense.review')->middleware('throttle:20,1')->middleware('cashier.enabled');
 Route::post('/expenses/{expense}/review', [ExpenseController::class, 'review'])->whereNumber('expense')->middleware('hotel.permission:expense.review')->middleware('throttle:20,1');
 Route::post('/cashier-shifts/{shift}/expense-payouts', [ExpenseController::class, 'record'])->whereNumber('shift')->middleware('hotel.permission:cashier.write')->middleware('hotel.permission:expense.record')->middleware('throttle:20,1')->middleware('cashier.enabled');
@@ -42,13 +42,13 @@ Route::get('/cashier-shifts', [CashierShiftController::class, 'index'])->middlew
 Route::get('/cashier-shifts/current', [CashierShiftController::class, 'current'])->middleware('hotel.permission:cashier.read');
 Route::get('/cashier-shifts/{shift}', [CashierShiftController::class, 'show'])->whereNumber('shift')->middleware('hotel.permission:cashier.read');
 Route::get('/cashier-shifts/{shift}/history', [CashierShiftController::class, 'history'])->whereNumber('shift')->middleware('hotel.permission:cashier.read');
-Route::post('/cashier-shifts', [CashierShiftController::class, 'open'])->middleware('hotel.permission:cashier.write')->middleware('throttle:20,1')->middleware('cashier.enabled');
+Route::post('/cashier-shifts', [CashierShiftController::class, 'open'])->middleware('hotel.permission:cashier.open')->middleware('throttle:20,1')->middleware('cashier.enabled');
 Route::post('/cashier-shifts/{shift}/bookings/{booking}/cash-receipts', [CashierShiftController::class, 'receive'])
-    ->whereNumber('shift')->whereNumber('booking')->middleware('hotel.permission:cashier.write')->middleware('throttle:30,1')->middleware('cashier.enabled');
+    ->whereNumber('shift')->whereNumber('booking')->middleware('hotel.permission:finance.collect')->middleware('throttle:30,1')->middleware('cashier.enabled');
 Route::post('/cashier-shifts/{shift}/recount', [CashierShiftController::class, 'recount'])
-    ->whereNumber('shift')->middleware('hotel.permission:cashier.write')->middleware('throttle:20,1')->middleware('cashier.enabled');
+    ->whereNumber('shift')->middleware('hotel.permission:cashier.recount')->middleware('throttle:20,1')->middleware('cashier.enabled');
 Route::post('/cashier-shifts/{shift}/close', [CashierShiftController::class, 'close'])
-    ->whereNumber('shift')->middleware('hotel.permission:cashier.write')->middleware('throttle:20,1')->middleware('cashier.enabled');
+    ->whereNumber('shift')->middleware('hotel.permission:cashier.close')->middleware('throttle:20,1')->middleware('cashier.enabled');
 
 Route::post('/group-reservations/{group}/payment-receipts', \App\Http\Controllers\Api\GroupPaymentController::class)
-    ->whereNumber('group')->middleware('hotel.permission:cashier.write')->middleware('throttle:20,1');
+    ->whereNumber('group')->middleware('hotel.permission:finance.collect')->middleware('throttle:20,1');
