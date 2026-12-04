@@ -23,3 +23,6 @@ Route::post('/occupancy-verifications', [OccupancyVerificationController::class,
     ->middleware('throttle:30,1');
 Route::post('/occupancy-verifications/{verification}/review', [OccupancyVerificationController::class, 'review'])
     ->whereNumber('verification')->middleware('throttle:20,1');
+
+Route::get('/reports/occupancy-rates', \App\Http\Controllers\Api\OccupancyRatesReportController::class)
+    ->middleware('throttle:30,1');
