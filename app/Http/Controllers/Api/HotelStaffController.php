@@ -93,6 +93,18 @@ final class HotelStaffController
             ['key'=>'expense.policy','label'=>'Manage expense policy','group'=>'Settings'],
             ['key'=>'staff.manage','label'=>'Manage staff access','group'=>'Settings'],
         ];
+        $capabilities = array_merge($capabilities, [
+            ['key'=>'calendar.read','label'=>'Access booking calendar','group'=>'Calendar and Availability'],
+            ['key'=>'availability.read','label'=>'View room availability','group'=>'Calendar and Availability'],
+            ['key'=>'rooms.read','label'=>'View rooms and readiness','group'=>'Calendar and Availability'],
+            ['key'=>'housekeeping.read','label'=>'View housekeeping tasks','group'=>'Calendar and Availability'],
+            ['key'=>'maintenance.read','label'=>'View maintenance work orders','group'=>'Calendar and Availability'],
+            ['key'=>'lost_found.read','label'=>'View lost and found','group'=>'Calendar and Availability'],
+            ['key'=>'lost_found.create','label'=>'Record lost and found items','group'=>'Calendar and Availability'],
+            ['key'=>'reports.forecast','label'=>'View booking forecast','group'=>'Reports'],
+            ['key'=>'reports.demand','label'=>'View reservation demand report','group'=>'Reports'],
+            ['key'=>'settings.readiness_history','label'=>'View readiness policy history','group'=>'Settings'],
+        ]);
         $scoped = [
             'admin'=>['housekeeping.assigned','maintenance.assigned','staff.manage','finance.approve'],
             'front_desk'=>[],
@@ -247,9 +259,9 @@ final class HotelStaffController
             'isActive'=>['sometimes','required','boolean'],
             'expectedRole'=>['sometimes','required',Rule::in(self::ROLES)],
             'expectedIsActive'=>['sometimes','required','boolean'],
-            'permissions'=>['sometimes','array','max:30'],
+            'permissions'=>['sometimes','array','max:60'],
             'permissions.*'=>['string','distinct','max:80'],
-            'expectedPermissions'=>['sometimes','array','max:30'],
+            'expectedPermissions'=>['sometimes','array','max:60'],
             'expectedPermissions.*'=>['string','distinct','max:80'],
         ]);
 

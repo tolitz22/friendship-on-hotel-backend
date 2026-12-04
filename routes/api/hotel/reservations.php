@@ -19,10 +19,10 @@ Route::get('/bookings/{booking}/history', ReservationHistoryController::class)->
 Route::get('/bookings/{booking}/special-requests', [ReservationSpecialRequestController::class,'index'])->whereNumber('booking')->middleware('hotel.permission:reservation.read');
 Route::post('/bookings/{booking}/special-requests', [ReservationSpecialRequestController::class,'store'])->whereNumber('booking')->middleware('hotel.permission:booking.special_request');
 Route::get('/bookings/{booking}/turnover', ReservationTurnoverController::class)->whereNumber('booking')->middleware('hotel.permission:reservation.read');
-Route::get('/reservation-demand', ReservationDemandReportController::class);
-Route::get('/room-type-availability', [RoomInventoryController::class, 'availability']);
+Route::get('/reservation-demand', ReservationDemandReportController::class)->middleware('hotel.permission:reports.demand');
+Route::get('/room-type-availability', [RoomInventoryController::class, 'availability'])->middleware('hotel.permission:availability.read');
 Route::get('/reports/booking-forecast', [RoomInventoryController::class, 'forecast'])
-    ->middleware('hotel.permission:reservation.read');
+    ->middleware('hotel.permission:reservation.read')->middleware('hotel.permission:reports.forecast');
 Route::get('/front-desk/notifications', FrontDeskNotificationController::class)
     ->middleware('hotel.permission:reservation.read');
 Route::get('/front-desk/manifest', [FrontDeskReservationController::class, 'manifest'])->middleware('hotel.permission:reservation.read');

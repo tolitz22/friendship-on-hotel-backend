@@ -36,3 +36,21 @@ it('shares restricted roles safely across members and rejects cross hotel access
     $this->patchJson($base.'/'.$member->user_id.'/custom-role',['customRoleId'=>null,'expectedCustomRoleId'=>$id,'expectedRole'=>'front_desk'])->assertOk();
     expect(EnsureHotelPermission::effectiveForMembership($member->fresh()))->toBe([]);
 });
+
+it('rejects restricted custom role reads before controller validation', function (): void {
+    $hotel=Hotel::create(['name'=>'Restricted routes']);
+    $admin=User::create(['name'=>'Admin','email'=>'granular-admin@example.test','password'=>'test-only-password']);
+    $staff=User::create(['name'=>'Reception','email'=>'granular-staff@example.test','password'=>'test-only-password']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$admin->id,'role'=>'admin','is_active'=>true]);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$staff->id,'role'=>'front_desk','is_active'=>true]);
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $base='/api/v1/hotels/'.$hotel->id;
+    $id=$this->postJson($base.'/staff/roles',['name'=>'Bookings only','baseRole'=>'front_desk','permissions'=>['reservation.read']])->assertCreated()->json('data.id');
+    $this->patchJson($base.'/staff/'.$staff->id.'/custom-role',['customRoleId'=>$id,'expectedCustomRoleId'=>null,'expectedRole'=>'front_desk'])->assertOk();
+    Sanctum::actingAs($staff,['hotel:read','booking:write']);
+    foreach (['/room-calendar','/room-type-availability','/reports/booking-forecast','/reservation-demand','/housekeeping-tasks','/maintenance-work-orders','/lost-found','/readiness/dashboard','/readiness/enforcement-policy/history'] as $path) {
+        $this->getJson($base.$path)->assertForbidden();
+    }
+    $this->postJson($base.'/lost-found',[])->assertForbidden();
+    $this->getJson($base.'/reservation-records')->assertOk();
+});
