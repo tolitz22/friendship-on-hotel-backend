@@ -8,10 +8,10 @@ use App\Models\Hotel;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Pagination\CursorPaginator;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 final class BusinessAuditController
@@ -87,7 +87,6 @@ final class BusinessAuditController
                 Log::warning('pms.audit.sources.unavailable', [
                     'hotel_id' => (int) $hotel->id,
                     'count' => count($unavailable),
-                    'exception' => $exception,
                 ]);
             } catch (\Throwable) {
                 // Logging must not interfere with read-only recovery.
@@ -153,5 +152,4 @@ final class BusinessAuditController
             ->orderByDesc('event_at')->orderByDesc('source_rank')->orderByDesc('event_id')
             ->cursorPaginate($perPage);
     }
-
 }
