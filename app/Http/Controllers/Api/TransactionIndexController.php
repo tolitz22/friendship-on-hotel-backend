@@ -22,6 +22,8 @@ final class TransactionIndexController
             'account' => ['nullable', 'string', 'max:50'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
             'page' => ['sometimes', 'integer', 'min:1'],
+            'sort' => ['sometimes', 'in:date,booking,guest,type,account,amount'],
+            'order' => ['sometimes', 'in:asc,desc'],
         ]);
 
         // This is a read model of existing records, not a second ledger.
@@ -77,6 +79,18 @@ final class TransactionIndexController
                 'incomingMinor' => (int) $row->incoming, 'outgoingMinor' => (int) $row->outgoing,
                 'netMinor' => (int) $row->incoming - (int) $row->outgoing,
             ])->values();
+        $sort = $filters['sort'] ?? 'date';
+        $order = $filters['order'] ?? 'desc';
+        if ($sort === 'amount') {
+            $query->orderByRaw("CASE WHEN direction = 'out' THEN -amount_minor ELSE amount_minor END ".$order);
+        } else {
+            $column = match ($sort) {
+                'booking' => 'booking_reference', 'guest' => 'guest_first_name',
+                'type' => 'source', 'account' => 'account', default => 'occurred_at',
+            };
+            $query->orderBy($column, $order);
+            if ($sort === 'guest') $query->orderBy('guest_last_name', $order);
+        }
         $page = $query->orderByDesc('occurred_at')->orderBy('source')->orderByDesc('source_id')->paginate((int) ($filters['per_page'] ?? 25));
         return response()->json([
             'data' => $page->getCollection()->map(fn ($row) => [
