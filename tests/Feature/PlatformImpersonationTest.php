@@ -33,6 +33,9 @@ it('restricts a browser support session to read-only access to one hotel and res
     Auth::forgetGuards();
     $this->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.id',(string)$actor->id)->assertJsonPath('data.platformAdmin',true);
     expect(DB::table('platform_impersonations')->where('end_reason','exited')->count())->toBe(1);
+    $audit = DB::table('platform_impersonations')->where('end_reason', 'exited')->first();
+    expect(\Illuminate\Support\Carbon::parse($audit->started_at)->diffInSeconds(\Illuminate\Support\Carbon::parse($audit->expires_at)))->toEqual(1800)
+        ->and($audit->ended_at)->not->toBeNull();
     expect(PersonalAccessToken::count())->toBe(0);
 });
 

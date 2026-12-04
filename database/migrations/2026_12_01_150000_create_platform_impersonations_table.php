@@ -13,9 +13,11 @@ return new class extends Migration {
             $table->unsignedBigInteger('target_user_id');
             $table->unsignedBigInteger('hotel_id');
             $table->string('reason', 500);
-            $table->timestamp('started_at');
-            $table->timestamp('expires_at');
-            $table->timestamp('ended_at')->nullable();
+            // Application supplies explicit lifecycle dates. DATETIME avoids
+            // legacy MySQL/MariaDB implicit TIMESTAMP defaults and auto-updates.
+            $table->dateTime('started_at');
+            $table->dateTime('expires_at');
+            $table->dateTime('ended_at')->nullable();
             $table->string('end_reason', 40)->nullable();
             $table->index(['actor_id', 'started_at']);
         });
