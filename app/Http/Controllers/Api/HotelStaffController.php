@@ -21,6 +21,11 @@ final class HotelStaffController
 {
     private const ROLES = ['admin','front_desk','housekeeping','maintenance'];
     public const PERMISSION_DEPENDENCIES = [
+        'calendar.read'=>['reservation.read'],
+        'reports.forecast'=>['reservation.read'],
+        'lost_found.create'=>['lost_found.read'],
+        'housekeeping.assigned'=>['housekeeping.read'],
+        'maintenance.assigned'=>['maintenance.read'],
         'rates.calendar'=>['rates.read','availability.read'],
         'rates.base_update'=>['rates.calendar'],
         'rates.daily_update'=>['rates.calendar'],
@@ -42,7 +47,7 @@ final class HotelStaffController
         'booking.departure_followup'=>['reservation.read'],
         'booking.no_show'=>['reservation.read'],
         'guest.create' => ['guest.read'],
-        'booking.create' => ['guest.read','reservation.read'],
+        'booking.create' => ['guest.read','reservation.read','availability.read'],
         'booking.assign_room' => ['reservation.read'],
         'booking.check_in' => ['reservation.read'],
         'booking.check_out' => ['reservation.read','finance.read'],
@@ -189,6 +194,16 @@ final class HotelStaffController
             ['key'=>'settings.roles_manage','label'=>'Manage custom roles and permissions','group'=>'Settings'],
         ]);
         $capabilities = array_map(fn ($capability) => $capability['key']==='rooms.catalog_manage' ? [...$capability,'group'=>'Settings'] : $capability, $capabilities);
+        $capabilities = array_merge($capabilities, [
+            ['key'=>'dashboard.occupancy','label'=>'View dashboard occupancy','group'=>'Dashboard'],
+            ['key'=>'dashboard.arrivals','label'=>'View dashboard arrivals','group'=>'Dashboard'],
+            ['key'=>'dashboard.departures','label'=>'View dashboard departures','group'=>'Dashboard'],
+            ['key'=>'dashboard.alerts','label'=>'View overdue departure alerts','group'=>'Dashboard'],
+            ['key'=>'dashboard.housekeeping','label'=>'View dashboard housekeeping summary','group'=>'Dashboard'],
+            ['key'=>'dashboard.revenue','label'=>'View dashboard room charge summary','group'=>'Dashboard'],
+            ['key'=>'dashboard.finance','label'=>'View dashboard accounting summary','group'=>'Dashboard'],
+            ['key'=>'dashboard.quick_actions','label'=>'View dashboard quick actions','group'=>'Dashboard'],
+        ]);
         $scoped = [
             'admin'=>['housekeeping.assigned','maintenance.assigned','staff.manage','finance.approve'],
             'front_desk'=>[],
@@ -222,7 +237,7 @@ final class HotelStaffController
                 'capabilities'=>$capabilities,
                 'note'=>'Role defaults only. Actual access is checked against the active hotel membership, authentication capabilities, task assignment, transaction state and independent-review requirements on every action.',
                 'editable'=>true,
-                'editScope'=>'Individual non-manager staff may use any subset of their role permissions. Manager privileges and sensitive finance approvals cannot be delegated.',
+                'editScope'=>'Custom roles may combine explicitly supported read-only reports and dashboard metrics across base roles. Operational writes remain scoped to the base role; administrator privileges cannot be delegated.',
             ],
         ]);
     }

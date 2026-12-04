@@ -169,3 +169,28 @@ it('allows contact edits without granting financial settings or staff administra
     Sanctum::actingAs($staff,['hotel:read']);
     $this->patchJson($base,['name'=>'Denied'])->assertForbidden();
 });
+
+it('supports cross-role report grants, dashboard filtering and safe deletion with durable history', function (): void {
+    $hotel=Hotel::create(['name'=>'Flexible roles']);
+    $admin=User::create(['name'=>'Admin','email'=>'flex-admin@example.test','password'=>'test-only-password']);
+    $staff=User::create(['name'=>'Housekeeping','email'=>'flex-staff@example.test','password'=>'test-only-password']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$admin->id,'role'=>'admin','is_active'=>true]);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$staff->id,'role'=>'housekeeping','is_active'=>true]);
+    $base='/api/v1/hotels/'.$hotel->id;
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $payload=['name'=>'Housekeeping analyst','baseRole'=>'housekeeping','permissions'=>['reports.occupancy_rates','dashboard.arrivals']];
+    $id=$this->postJson($base.'/staff/roles',$payload)->assertCreated()->json('data.id');
+    $this->postJson($base.'/staff/roles',[...$payload,'name'=>'Forbidden elevation','permissions'=>['settings.roles_manage']])->assertUnprocessable();
+    $this->patchJson($base.'/staff/'.$staff->id.'/custom-role',['customRoleId'=>$id,'expectedCustomRoleId'=>null,'expectedRole'=>'housekeeping'])->assertOk();
+    $this->deleteJson($base.'/staff/roles/'.$id,['expectedRevision'=>1])->assertConflict();
+    Sanctum::actingAs($staff,['hotel:read']);
+    $this->getJson($base.'/staff-dashboard')->assertOk()->assertJsonStructure(['data'=>['metrics'=>['arrivals']]])->assertJsonMissingPath('data.metrics.occupiedRooms');
+    $this->getJson($base.'/reports/occupancy-rates?from=2026-12-01&to=2026-12-02')->assertOk();
+    $this->getJson($base.'/reports/revenue-by-source')->assertForbidden();
+    $this->postJson($base.'/bookings',[])->assertForbidden();
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $this->patchJson($base.'/staff/'.$staff->id.'/custom-role',['customRoleId'=>null,'expectedCustomRoleId'=>$id,'expectedRole'=>'housekeeping'])->assertOk();
+    $this->deleteJson($base.'/staff/roles/'.$id,['expectedRevision'=>2])->assertConflict();
+    $this->deleteJson($base.'/staff/roles/'.$id,['expectedRevision'=>1])->assertOk();
+    $this->getJson($base.'/staff/roles/history')->assertOk()->assertJsonFragment(['action'=>'deleted','roleId'=>$id]);
+});
