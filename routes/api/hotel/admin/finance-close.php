@@ -47,9 +47,9 @@ Route::post('/bookings/{booking}/refund-disbursements/{evidence}/review', [Folio
     ->whereNumber('booking')->whereNumber('evidence')->middleware('throttle:10,1,pms-post-bookings-id-refund-disbursements-id-review')->middleware('hotel.permission:finance.refund_review');
 Route::post('/bookings/{booking}/settlement-signoff', [FolioSettlementController::class, 'signoff'])
     ->whereNumber('booking')->middleware('throttle:5,1');
-Route::get('/finance/tax-transactions', [\App\Http\Controllers\Api\TaxTransactionReportController::class, 'index'])->middleware('throttle:20,1')->middleware('hotel.permission:reports.tax');
-Route::get('/finance/tax-transactions/{transaction}', [\App\Http\Controllers\Api\TaxTransactionReportController::class, 'show'])->whereNumber('transaction')->middleware('throttle:30,1')->middleware('hotel.permission:reports.tax');
-Route::get('/finance/tax-summary', \App\Http\Controllers\Api\TaxSummaryReportController::class)->middleware('throttle:15,1')->middleware('hotel.permission:reports.tax');
+
+
+
 Route::get('/finance/tax-policies', [FinancialTaxPolicyController::class, 'index']);
 Route::post('/finance/tax-policies', [FinancialTaxPolicyController::class, 'draft'])
     ->middleware('throttle:10,1');

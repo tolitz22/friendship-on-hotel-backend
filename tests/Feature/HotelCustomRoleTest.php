@@ -123,3 +123,23 @@ it('delegates rate and inventory writes only through an explicit custom profile'
     $this->patchJson($base.'/staff/'.$staff->id.'/custom-role',['customRoleId'=>null,'expectedCustomRoleId'=>$id,'expectedRole'=>'front_desk'])->assertOk();
     expect(EnsureHotelPermission::effectiveForMembership($member->fresh()))->not->toContain('rates.daily_update');
 });
+
+it('limits delegated report access to selected reports and prevents tax exports without export permission', function (): void {
+    $hotel=Hotel::create(['name'=>'Reporting access']);
+    $admin=User::create(['name'=>'Admin','email'=>'reports-admin@example.test','password'=>'test-only-password']);
+    $staff=User::create(['name'=>'Reception','email'=>'reports-staff@example.test','password'=>'test-only-password']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$admin->id,'role'=>'admin','is_active'=>true]);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$staff->id,'role'=>'front_desk','is_active'=>true]);
+    $base='/api/v1/hotels/'.$hotel->id;
+    Sanctum::actingAs($staff,['hotel:read','booking:write']);
+    $this->getJson($base.'/reports/occupancy-rates?from=2026-12-01&to=2026-12-02')->assertForbidden();
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $id=$this->postJson($base.'/staff/roles',['name'=>'Occupancy reader','baseRole'=>'front_desk','permissions'=>['reports.occupancy_rates']])->assertCreated()->json('data.id');
+    $this->patchJson($base.'/staff/'.$staff->id.'/custom-role',['customRoleId'=>$id,'expectedCustomRoleId'=>null,'expectedRole'=>'front_desk'])->assertOk();
+    Sanctum::actingAs($staff,['hotel:read','booking:write']);
+    $this->getJson($base.'/reports/occupancy-rates?from=2026-12-01&to=2026-12-02')->assertOk();
+    foreach (['/reports/revenue-by-source','/reports/room-type-performance','/reports/arrivals-departures','/reports/complimentary-authorizations','/reports/website-conversion','/reports/booking-channel-analytics','/finance/tax-summary','/occupancy-coverage-report'] as $path) {
+        $this->getJson($base.$path)->assertForbidden();
+    }
+    $this->postJson($base.'/finance/business-day/close',[])->assertForbidden();
+});

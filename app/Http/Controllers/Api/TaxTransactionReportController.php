@@ -34,6 +34,10 @@ final class TaxTransactionReportController
     public function index(Request $request, Hotel $hotel, TaxTransactionReportService $service): JsonResponse
     {
         $filter = $this->filters($request);
+        if ($request->boolean('export')) {
+            $membership=$request->user()->memberships()->where('hotel_id',$hotel->id)->where('is_active',true)->first();
+            abort_unless($membership && in_array('reports.export', \App\Http\Middleware\EnsureHotelPermission::effectiveForMembership($membership),true),403);
+        }
         return response()->json(['data' => $service->rows((int) $hotel->id, $filter, $request->boolean('export'))]);
     }
 

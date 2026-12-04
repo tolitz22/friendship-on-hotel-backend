@@ -165,6 +165,17 @@ final class HotelStaffController
             ['key'=>'readiness.review','label'=>'Review room inspection','group'=>'Calendar and Availability'],
             ['key'=>'rooms.catalog_manage','label'=>'Manage room catalog','group'=>'Calendar and Availability'],
         ]);
+        $capabilities = array_merge($capabilities, [
+            ['key'=>'reports.occupancy_rates','label'=>'Occupancy & rates','group'=>'Reports'],
+            ['key'=>'reports.revenue_source','label'=>'Revenue by source','group'=>'Reports'],
+            ['key'=>'reports.arrivals_departures','label'=>'Arrivals & departures','group'=>'Reports'],
+            ['key'=>'reports.room_type','label'=>'Room type performance','group'=>'Reports'],
+            ['key'=>'reports.channels','label'=>'Booking channel analytics','group'=>'Reports'],
+            ['key'=>'reports.website_conversion','label'=>'Website conversion','group'=>'Reports'],
+            ['key'=>'reports.complimentary','label'=>'Complimentary booking authorizations','group'=>'Reports'],
+            ['key'=>'reports.physical_occupancy','label'=>'Physical occupancy report','group'=>'Reports'],
+            ['key'=>'reports.export','label'=>'Export and print reports','group'=>'Reports'],
+        ]);
         $scoped = [
             'admin'=>['housekeeping.assigned','maintenance.assigned','staff.manage','finance.approve'],
             'front_desk'=>[],

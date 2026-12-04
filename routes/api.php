@@ -25,6 +25,7 @@ Route::prefix('v1')->group(function (): void {
             require __DIR__.'/api/hotel/messaging.php';
             require __DIR__.'/api/hotel/catalog.php';
             require __DIR__.'/api/hotel/inventory-rates.php';
+            require __DIR__.'/api/hotel/reports.php';
             require __DIR__.'/api/hotel/reservations.php';
             require __DIR__.'/api/hotel/finance.php';
             require __DIR__.'/api/hotel/reservation-policies.php';
