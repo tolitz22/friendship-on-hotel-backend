@@ -88,3 +88,18 @@ it('accepts quoted environment allowlists without relaxing dedicated operator au
     HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $operator->id, 'role' => 'admin', 'is_active' => false]);
     expect(\App\Support\PlatformAccess::allowed($operator))->toBeFalse();
 });
+
+it('allows a dedicated operator to bootstrap the very first hotel in an empty database', function (): void {
+    $operator = platformHotelOperator();
+    expect(Hotel::count())->toBe(0)
+        ->and($operator->memberships()->count())->toBe(0);
+    $this->getJson('/api/v1/auth/me')->assertOk()
+        ->assertJsonPath('data.platformAdmin', true)
+        ->assertJsonCount(0, 'data.hotels');
+    $this->getJson('/api/v1/platform/hotels')->assertOk()
+        ->assertJsonPath('meta.total', 0);
+    $this->postJson('/api/v1/platform/hotels', platformHotelInput())->assertCreated();
+    expect(Hotel::count())->toBe(1)
+        ->and($operator->memberships()->count())->toBe(0);
+    $this->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.platformAdmin', true);
+});
