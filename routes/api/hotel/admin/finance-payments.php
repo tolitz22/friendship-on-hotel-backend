@@ -23,3 +23,6 @@ Route::post('/bookings/{booking}/payment-records/{payment}/void', [FolioAccounti
     ->whereNumber('booking')->whereNumber('payment')->middleware('throttle:10,1')->middleware('hotel.permission:finance.void');
 
 Route::get('/transactions', \App\Http\Controllers\Api\TransactionIndexController::class)->middleware('hotel.permission:finance.transactions');
+
+Route::get('/reports/reservation-balances', \App\Http\Controllers\Api\ReservationBalancesReportController::class)
+    ->middleware(['hotel.permission:finance.read', 'hotel.permission:finance.transactions', 'throttle:30,1']);
