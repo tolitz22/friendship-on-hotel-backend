@@ -135,7 +135,7 @@ final class RevenueBySourceReportController
         return response()->json(['data' => [
             'hotelId' => (string) $hotelId, 'currency' => $currency,
             'from' => $input['from'], 'to' => $input['to'], 'basis' => $input['basis'],
-            'bookings' => count($allBookings), 'sources' => array_values($rows),
+            'bookings' => count($allBookings), 'sources' => array_values($rows), 'extrasAvailable' => $extrasAvailable,
             'scope' => 'operational_accommodation_and_recorded_incidental_charges',
         ]])->header('Cache-Control', 'private, no-store');
     }
