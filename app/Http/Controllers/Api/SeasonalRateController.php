@@ -48,20 +48,35 @@ final class SeasonalRateController
         return $input;
     }
 
+    private function ensureNightlyPermission(Request $request, Hotel $hotel, bool $daily): void
+    {
+        if (!$daily) return;
+        $membership=$request->user()->memberships()->where('hotel_id',$hotel->id)->where('is_active',true)->first();
+        abort_unless($membership && in_array('rates.daily_update', \App\Http\Middleware\EnsureHotelPermission::effectiveForMembership($membership),true),403);
+    }
+
     public function store(Request $request, Hotel $hotel, string $plan, SeasonalRateService $rates): JsonResponse
     {
         $input = $this->validatedRule($request);
+        $this->ensureNightlyPermission($request,$hotel,$input['kind']==='date_override');
         return response()->json(['data' => ['id' => (string) $rates->create($hotel, (int) $request->user()->id, (int) $plan, $input)]], 201);
     }
 
     public function update(Request $request, Hotel $hotel, string $plan, string $rule, SeasonalRateService $rates): JsonResponse
     {
-        $id = $rates->replace($hotel, (int) $request->user()->id, (int) $plan, (int) $rule, $this->validatedRule($request));
+        $input=$this->validatedRule($request);
+        $previous=$rates->rules($hotel,(int)$plan)->where('id',(int)$rule)->first();
+        abort_unless($previous,404);
+        $this->ensureNightlyPermission($request,$hotel,$input['kind']==='date_override'||$previous->kind==='date_override');
+        $id = $rates->replace($hotel, (int) $request->user()->id, (int) $plan, (int) $rule, $input);
         return response()->json(['data' => ['id' => (string) $id]]);
     }
 
     public function retire(Request $request, Hotel $hotel, string $plan, string $rule, SeasonalRateService $rates): JsonResponse
     {
+        $previous=$rates->rules($hotel,(int)$plan)->where('id',(int)$rule)->first();
+        abort_unless($previous,404);
+        $this->ensureNightlyPermission($request,$hotel,$previous->kind==='date_override');
         $rates->replace($hotel, (int) $request->user()->id, (int) $plan, (int) $rule, null);
         return response()->json(['data' => ['id' => $rule, 'retired' => true]]);
     }

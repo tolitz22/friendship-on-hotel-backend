@@ -99,3 +99,27 @@ it('separates payment collection, incidental charges and cashier operations', fu
     $this->postJson($base.'/bookings/999999/consolidated-payment-preview',[])->assertUnprocessable();
     $this->postJson($base.'/bookings/999999/incidental-charges',[])->assertForbidden();
 });
+
+it('delegates rate and inventory writes only through an explicit custom profile', function (): void {
+    $hotel=Hotel::create(['name'=>'Rate permissions']);
+    $admin=User::create(['name'=>'Admin','email'=>'rate-admin@example.test','password'=>'test-only-password']);
+    $staff=User::create(['name'=>'Reception','email'=>'rate-staff@example.test','password'=>'test-only-password']);
+    HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$admin->id,'role'=>'admin','is_active'=>true]);
+    $member=HotelMembership::create(['hotel_id'=>$hotel->id,'user_id'=>$staff->id,'role'=>'front_desk','is_active'=>true]);
+    Sanctum::actingAs($staff,['hotel:read','booking:write']);
+    $base='/api/v1/hotels/'.$hotel->id;
+    $this->postJson($base.'/rate-plans/999999/bulk-overrides',[])->assertForbidden();
+    $this->postJson($base.'/inventory-blocks',[])->assertForbidden();
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $id=$this->postJson($base.'/staff/roles',['name'=>'Nightly rates only','baseRole'=>'front_desk','permissions'=>['rates.read','availability.read','rates.calendar','rates.daily_update']])->assertCreated()->json('data.id');
+    $this->patchJson($base.'/staff/'.$staff->id.'/custom-role',['customRoleId'=>$id,'expectedCustomRoleId'=>null,'expectedRole'=>'front_desk'])->assertOk();
+    expect(EnsureHotelPermission::effectiveForMembership($member->fresh()))->toContain('rates.daily_update');
+    Sanctum::actingAs($staff,['hotel:read','booking:write']);
+    $this->postJson($base.'/rate-plans/999999/bulk-overrides',[])->assertUnprocessable();
+    $this->patchJson($base.'/rate-plans/999999/base-rate',[])->assertForbidden();
+    $this->postJson($base.'/rate-plans/999999/rules',[])->assertForbidden();
+    $this->postJson($base.'/inventory-blocks',[])->assertForbidden();
+    Sanctum::actingAs($admin,['hotel:read','hotel:write']);
+    $this->patchJson($base.'/staff/'.$staff->id.'/custom-role',['customRoleId'=>null,'expectedCustomRoleId'=>$id,'expectedRole'=>'front_desk'])->assertOk();
+    expect(EnsureHotelPermission::effectiveForMembership($member->fresh()))->not->toContain('rates.daily_update');
+});

@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Route;
 // Phase 50: explicit low-risk operational permissions; all other
 // sensitive mutations remain inside the administrator group.
 Route::get('/inventory-blocks', [RoomInventoryController::class, 'blocks'])
-    ->middleware('hotel.permission:booking.assign_room');
+    ->middleware('hotel.permission:inventory.blocks.read');
 Route::get('/group-allotments', [GroupAllotmentController::class, 'index'])
     ->middleware('hotel.permission:reservation.read');
 Route::post('/group-allotments', [GroupAllotmentController::class, 'store'])

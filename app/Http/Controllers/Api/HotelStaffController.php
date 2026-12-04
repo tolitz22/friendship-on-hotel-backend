@@ -21,6 +21,13 @@ final class HotelStaffController
 {
     private const ROLES = ['admin','front_desk','housekeeping','maintenance'];
     public const PERMISSION_DEPENDENCIES = [
+        'rates.calendar'=>['rates.read','availability.read'],
+        'rates.base_update'=>['rates.calendar'],
+        'rates.daily_update'=>['rates.calendar'],
+        'rates.seasonal_manage'=>['rates.calendar'],
+        'rates.restrictions_manage'=>['rates.calendar'],
+        'inventory.block'=>['inventory.blocks.read','rooms.read','reservation.read'],
+        'inventory.release'=>['inventory.blocks.read','rooms.read','reservation.read'],
         'finance.collect'=>['finance.read'],
         'finance.incidental'=>['finance.read'],
         'cashier.open'=>['cashier.read'],
@@ -142,6 +149,22 @@ final class HotelStaffController
             ['key'=>'cashier.reconcile','label'=>'Reconcile cashier shifts','group'=>'Finances'],
             ['key'=>'reports.tax','label'=>'View tax reports','group'=>'Reports'],
         ]);
+        $capabilities = array_merge($capabilities, [
+            ['key'=>'rates.read','label'=>'View room rates','group'=>'Calendar and Availability'],
+            ['key'=>'inventory.blocks.read','label'=>'View inventory blocks','group'=>'Calendar and Availability'],
+            ['key'=>'rates.calendar','label'=>'View availability and rate calendar','group'=>'Calendar and Availability'],
+            ['key'=>'rates.base_update','label'=>'Update base nightly rates','group'=>'Calendar and Availability'],
+            ['key'=>'rates.daily_update','label'=>'Update individual nightly rates','group'=>'Calendar and Availability'],
+            ['key'=>'rates.seasonal_manage','label'=>'Manage seasonal and promotional rate rules','group'=>'Calendar and Availability'],
+            ['key'=>'rates.restrictions_manage','label'=>'Manage cancellation and deposit policies','group'=>'Calendar and Availability'],
+            ['key'=>'inventory.block','label'=>'Block rooms','group'=>'Calendar and Availability'],
+            ['key'=>'inventory.release','label'=>'Release room blocks','group'=>'Calendar and Availability'],
+            ['key'=>'rates.plan_create','label'=>'Create rate plans','group'=>'Calendar and Availability'],
+            ['key'=>'readiness.policy_manage','label'=>'Manage readiness enforcement policy','group'=>'Calendar and Availability'],
+            ['key'=>'readiness.inspect','label'=>'Record room inspection','group'=>'Calendar and Availability'],
+            ['key'=>'readiness.review','label'=>'Review room inspection','group'=>'Calendar and Availability'],
+            ['key'=>'rooms.catalog_manage','label'=>'Manage room catalog','group'=>'Calendar and Availability'],
+        ]);
         $scoped = [
             'admin'=>['housekeeping.assigned','maintenance.assigned','staff.manage','finance.approve'],
             'front_desk'=>[],
@@ -165,6 +188,7 @@ final class HotelStaffController
                 ...$details,
                 'permissions'=>$permissions,
                 'editablePermissions'=>EnsureHotelPermission::forRole($role),
+                'customEditablePermissions'=>EnsureHotelPermission::customForRole($role),
                 'activeStaff'=>$hotel->memberships()->where('role',$role)->where('is_active',true)->count(),
             ];
         }
