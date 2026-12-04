@@ -29,7 +29,7 @@ return new class extends Migration
             $table->foreignId('session_id')->constrained('online_booking_analytics_sessions')->cascadeOnDelete();
             $table->uuid('hold_id')->primary();
             $table->foreign('hold_id')->references('id')->on('online_booking_holds')->restrictOnDelete();
-            $table->timestamp('created_at');
+            $table->dateTime('created_at');
         });
     }
 

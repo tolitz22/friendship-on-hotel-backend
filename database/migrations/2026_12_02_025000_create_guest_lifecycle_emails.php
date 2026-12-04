@@ -9,7 +9,7 @@ return new class extends Migration {
   Schema::create('guest_lifecycle_contacts',function(Blueprint $t){
    $t->foreignId('reservation_record_id')->primary()->constrained('reservation_records')->restrictOnDelete();
    $t->foreignId('hotel_id')->constrained()->restrictOnDelete();$t->foreignId('guest_id')->constrained('guests')->restrictOnDelete();
-   $t->char('recipient_hash',64);$t->timestamp('created_at');
+   $t->char('recipient_hash',64);$t->dateTime('created_at');
   });
   Schema::create('guest_lifecycle_emails',function(Blueprint $t){
    $t->uuid('id')->primary();$t->foreignId('hotel_id')->constrained()->restrictOnDelete();
@@ -17,7 +17,7 @@ return new class extends Migration {
    $t->uuid('hold_id');$t->foreign('hold_id')->references('id')->on('online_booking_holds')->restrictOnDelete();
    $t->string('event_key',100);$t->unsignedBigInteger('source_event_id')->nullable();$t->string('kind',24);$t->string('reference',120);$t->text('payload_encrypted')->nullable();
    $t->string('status',20);$t->unsignedSmallInteger('attempts')->default(0);$t->timestamp('next_attempt_at')->nullable();
-   $t->timestamp('expires_at');$t->timestamp('attempted_at')->nullable();$t->timestamp('submitted_at')->nullable();$t->string('outcome',80)->nullable();$t->timestamps();
+   $t->dateTime('expires_at');$t->timestamp('attempted_at')->nullable();$t->timestamp('submitted_at')->nullable();$t->string('outcome',80)->nullable();$t->timestamps();
    $t->unique(['hotel_id','event_key']);$t->index(['status','next_attempt_at']);$t->index(['hotel_id','created_at']);
   });
  }

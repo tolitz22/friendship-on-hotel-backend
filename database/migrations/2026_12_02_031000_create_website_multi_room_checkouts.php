@@ -15,7 +15,7 @@ return new class extends Migration {
             $table->date('check_in');
             $table->date('check_out');
             $table->string('status', 16);
-            $table->timestamp('expires_at');
+            $table->dateTime('expires_at');
             $table->char('secret_hash', 64);
             $table->char('quote_hash', 64);
             $table->json('quote_snapshot');

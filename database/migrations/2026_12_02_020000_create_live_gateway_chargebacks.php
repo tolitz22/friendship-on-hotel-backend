@@ -17,7 +17,7 @@ return new class extends Migration {
             $table->date('decision_date');
             $table->foreignId('posted_by')->constrained('users')->restrictOnDelete();
             $table->string('note',500);
-            $table->timestamp('created_at');
+            $table->dateTime('created_at');
             $table->unique(['hotel_id','decision_reference'],'gateway_chargeback_decision_unique');
         });
     }

@@ -16,7 +16,7 @@ return new class extends Migration {
             $table->foreign('hold_id')->references('hold_id')->on('online_booking_live_receipts')->restrictOnDelete();
             $table->foreignId('assessment_id')->constrained('financial_folio_night_assessments')->restrictOnDelete();
             $table->foreignId('journal_id')->unique()->constrained('financial_posting_journals')->restrictOnDelete();
-            $table->timestamp('created_at');
+            $table->dateTime('created_at');
             $table->unique(['hold_id', 'assessment_id'], 'gateway_deposit_night_unique');
         });
     }

@@ -20,7 +20,7 @@ return new class extends Migration {
             $table->unsignedBigInteger('amount_minor');
             $table->unsignedBigInteger('fee_minor');
             $table->unsignedBigInteger('deduction_minor');
-            $table->timestamp('provider_transaction_at');
+            $table->dateTime('provider_transaction_at');
             $table->char('evidence_sha256',64);
             $table->string('status',16)->default('pending');
             $table->foreignId('imported_by')->constrained('users')->restrictOnDelete();

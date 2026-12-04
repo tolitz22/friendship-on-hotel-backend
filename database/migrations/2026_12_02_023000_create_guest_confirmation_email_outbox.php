@@ -24,7 +24,7 @@ return new class extends Migration {
             $t->string('status',20);
             $t->unsignedSmallInteger('attempts')->default(0);
             $t->timestamp('next_attempt_at')->nullable();
-            $t->timestamp('expires_at');
+            $t->dateTime('expires_at');
             $t->timestamp('attempted_at')->nullable();
             $t->timestamp('submitted_at')->nullable();
             $t->string('outcome',80)->nullable();

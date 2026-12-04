@@ -28,7 +28,7 @@ return new class extends Migration {
             $table->string('owner_kind',24);
             $table->uuid('owner_id');
             $table->foreignId('hotel_id')->constrained()->restrictOnDelete();
-            $table->timestamp('created_at');
+            $table->dateTime('created_at');
         });
     }
 

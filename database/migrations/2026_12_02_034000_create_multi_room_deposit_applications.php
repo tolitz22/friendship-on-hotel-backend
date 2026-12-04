@@ -15,7 +15,7 @@ return new class extends Migration {
             $table->foreignId('room_allocation_id')->constrained('multi_room_live_allocations')->restrictOnDelete();
             $table->foreignId('assessment_id')->constrained('financial_folio_night_assessments')->restrictOnDelete();
             $table->foreignId('journal_id')->unique()->constrained('financial_posting_journals')->restrictOnDelete();
-            $table->timestamp('created_at');
+            $table->dateTime('created_at');
             $table->unique(['room_allocation_id','assessment_id'],'multi_deposit_night_unique');
         });
     }

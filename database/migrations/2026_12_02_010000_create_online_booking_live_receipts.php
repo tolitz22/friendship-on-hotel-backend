@@ -22,8 +22,8 @@ return new class extends Migration
             $table->unsignedBigInteger('gross_minor');
             $table->unsignedBigInteger('fee_minor');
             $table->unsignedBigInteger('net_minor');
-            $table->timestamp('provider_paid_at');
-            $table->timestamp('verified_at');
+            $table->dateTime('provider_paid_at');
+            $table->dateTime('verified_at');
             $table->char('evidence_sha256', 64);
             $table->string('status', 16)->default('verified');
             $table->foreignId('reservation_record_id')->nullable()->unique()->constrained('reservation_records')->restrictOnDelete();

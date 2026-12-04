@@ -35,7 +35,7 @@ return new class extends Migration {
             $table->foreignId('hotel_id')->constrained()->restrictOnDelete();
             $table->unsignedBigInteger('discount_minor');
             $table->unsignedBigInteger('quoted_total_minor');
-            $table->timestamp('created_at');
+            $table->dateTime('created_at');
             $table->index(['hotel_id', 'promotion_id']);
         });
     }

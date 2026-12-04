@@ -14,7 +14,7 @@ return new class extends Migration {
             $table->foreignId('refund_request_id')->unique()->constrained('folio_refund_requests')->restrictOnDelete();
             $table->unsignedBigInteger('disbursement_evidence_id')->unique();
             $table->foreign('disbursement_evidence_id','gateway_refund_disbursement_fk')->references('id')->on('folio_refund_disbursement_evidence')->restrictOnDelete();
-            $table->timestamp('created_at');
+            $table->dateTime('created_at');
             $table->index(['hotel_id','folio_id']);
         });
         Schema::create('live_booking_refund_cancellations',function(Blueprint $table):void {
@@ -23,7 +23,7 @@ return new class extends Migration {
             $table->foreignId('folio_adjustment_id')->unique()->constrained('folio_adjustments')->restrictOnDelete();
             $table->foreignId('cancelled_by')->constrained('users')->restrictOnDelete();
             $table->string('reason',500);
-            $table->timestamp('created_at');
+            $table->dateTime('created_at');
         });
     }
     public function down():void {

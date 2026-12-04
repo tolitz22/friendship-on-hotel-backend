@@ -16,7 +16,7 @@ return new class extends Migration {
             $table->string('owner_kind', 20);
             $table->uuid('owner_id');
             $table->foreignId('hotel_id')->constrained()->restrictOnDelete();
-            $table->timestamp('created_at');
+            $table->dateTime('created_at');
             $table->unique(['kind','provider_id'],'gateway_identity_global_unique');
         });
         Schema::table('website_multi_room_checkouts', function (Blueprint $table): void {
@@ -35,8 +35,8 @@ return new class extends Migration {
             $table->unsignedBigInteger('gross_minor');
             $table->unsignedBigInteger('fee_minor');
             $table->unsignedBigInteger('net_minor');
-            $table->timestamp('provider_paid_at');
-            $table->timestamp('verified_at');
+            $table->dateTime('provider_paid_at');
+            $table->dateTime('verified_at');
             $table->string('status',24);
             $table->foreignId('receipt_journal_id')->nullable()->unique()->constrained('financial_posting_journals')->restrictOnDelete();
             $table->timestamps();
