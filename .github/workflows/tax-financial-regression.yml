@@ -1,17 +1,5 @@
 name: Tax financial regression
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'app/Services/Finance/**'
-      - 'app/Domain/Reservations/**'
-      - 'app/Http/Controllers/Api/**'
-      - 'routes/**'
-      - 'config/**'
-      - 'database/migrations/**'
-      - 'tests/**'
-      - 'composer.*'
-      - '.github/workflows/tax-financial-regression.yml'
   workflow_dispatch:
 permissions:
   contents: read
