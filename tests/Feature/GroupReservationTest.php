@@ -311,3 +311,57 @@ it('rejects group eligibility codes without a reviewed quote', function (): void
     $this->postJson('/api/v1/hotels/'.$hotel->id.'/group-reservations', $payload)->assertUnprocessable();
     expect(DB::table('group_reservations')->where('hotel_id', $hotel->id)->count())->toBe(0);
 });
+
+
+it('releases all linked rooms through direct cancellation and replays without duplicate audit events', function (): void {
+    [$hotel, $type, $guests, $staff] = groupFixture();
+    $base = '/api/v1/hotels/'.$hotel->id;
+    $payload = groupPayload($type, $guests);
+    $group = $this->postJson($base.'/group-reservations', $payload)->assertCreated()->json('data.id');
+    $ids = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+        ->where('group_reservation_id', $group)->orderBy('reservation_record_id')->pluck('reservation_record_id');
+    $path = $base.'/bookings/'.$ids[0].'/cancel-direct';
+
+    $this->postJson($path)->assertOk()->assertJsonPath('data.status', 'cancelled')
+        ->assertJsonCount(2, 'data.rooms');
+    $this->postJson($path)->assertOk()->assertJsonPath('data.alreadyCancelled', true);
+    expect(DB::table('reservation_records')->whereIn('id', $ids)->where('lifecycle_state', 'cancelled')->count())->toBe(2)
+        ->and(DB::table('reservation_booking_events')->where('hotel_id', $hotel->id)->whereIn('reservation_record_id', $ids)
+            ->where('actor_id', $staff->id)->where('event_type', 'cancelled')->count())->toBe(2);
+
+    $payload['idempotencyKey'] = 'test-group-after-cancel-00001';
+    $this->postJson($base.'/group-reservations', $payload)->assertCreated();
+});
+
+it('rolls back linked no-show transitions if a later room has not reached its cutoff', function (): void {
+    [$hotel, $type, $guests, $staff] = groupFixture();
+    Sanctum::actingAs($staff, ['hotel:read', 'hotel:write', 'booking:write']);
+    $base = '/api/v1/hotels/'.$hotel->id;
+    $payload = groupPayload($type, $guests);
+    $group = $this->postJson($base.'/group-reservations', $payload)->assertCreated()->json('data.id');
+    $ids = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+        ->where('group_reservation_id', $group)->orderBy('reservation_record_id')->pluck('reservation_record_id');
+    $secondArrival = \Carbon\CarbonImmutable::parse($payload['checkIn'], $hotel->timezone)->addDay();
+    DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $ids[1])->update([
+        'check_in' => $secondArrival->toDateString(),
+        'check_out' => $secondArrival->addDay()->toDateString(),
+    ]);
+    $firstCutoff = \App\Domain\Reservations\NoShowWorkflow::eligibleAt($hotel, $payload['checkIn']);
+    $secondCutoff = \App\Domain\Reservations\NoShowWorkflow::eligibleAt($hotel, $secondArrival->toDateString());
+    $path = $base.'/bookings/'.$ids[0].'/no-show';
+
+    $this->travelTo($firstCutoff);
+    $this->postJson($path)->assertConflict();
+    expect(DB::table('reservation_records')->whereIn('id', $ids)->where('lifecycle_state', 'confirmed')->count())->toBe(2)
+        ->and(DB::table('reservation_booking_events')->where('hotel_id', $hotel->id)->whereIn('reservation_record_id', $ids)
+            ->where('event_type', 'no_show')->count())->toBe(0);
+
+    $this->travelTo($secondCutoff);
+    $this->postJson($path)->assertOk()->assertJsonPath('data.status', 'no_show')
+        ->assertJsonPath('data.financialReviewRequired', false)->assertJsonCount(2, 'data.rooms');
+    $this->postJson($path)->assertConflict();
+    expect(DB::table('reservation_records')->whereIn('id', $ids)->where('lifecycle_state', 'no_show')->count())->toBe(2)
+        ->and(DB::table('reservation_booking_events')->where('hotel_id', $hotel->id)->whereIn('reservation_record_id', $ids)
+            ->where('event_type', 'no_show')->count())->toBe(2);
+    $this->travelBack();
+});
