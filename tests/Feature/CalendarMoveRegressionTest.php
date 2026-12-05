@@ -85,3 +85,42 @@ it('rejects a linked move with insufficient combined inventory without changing 
     expect(DB::table('reservation_date_amendments')->whereIn('reservation_record_id', $ids)->count())->toBe(0);
     expect(DB::table('reservation_pricing_revisions')->whereIn('reservation_record_id', $ids)->count())->toBe(0);
 });
+
+it('allows an authorized administrator or owner to move an unpriced booking to a past date', function (bool $owner): void {
+    $this->travelTo(new DateTimeImmutable('2026-12-05 12:00:00 Asia/Manila'));
+    [$hotel, $type, $room, $other, $guest, $base] = calendarMoveFixture();
+    $actor = calendarMoveActor($hotel, 'admin', ['hotel:read', 'hotel:write'], $owner);
+    $id = $this->postJson($base.'/bookings', [
+        'idempotencyKey' => 'calendar-admin-past-01', 'guestId' => $guest->id,
+        'roomTypeId' => $type->id, 'checkIn' => '2026-12-10', 'checkOut' => '2026-12-12',
+    ])->assertCreated()->json('data.id');
+    expect(DB::table('reservation_folios')->where('reservation_record_id', $id)->exists())->toBeFalse();
+    $this->patchJson($base.'/bookings/'.$id.'/calendar-move', [
+        'checkIn' => '2026-12-03', 'checkOut' => '2026-12-05', 'roomId' => $other->id,
+    ])->assertOk()->assertJsonPath('data.checkIn', '2026-12-03');
+    $record = DB::table('reservation_records')->where('id', $id)->first();
+    expect($record->check_out)->toBe('2026-12-05')
+        ->and((int) $record->assigned_room_id)->toBe((int) $other->id)
+        ->and($record->lifecycle_state)->toBe('confirmed');
+    $this->assertDatabaseHas('reservation_date_amendments', [
+        'reservation_record_id' => $id, 'actor_id' => $actor->id,
+        'old_check_in' => '2026-12-10', 'new_check_in' => '2026-12-03',
+    ]);
+})->with([false, true]);
+
+it('allows a receptionist with booking write authority to move an unpriced future booking', function (): void {
+    $this->travelTo(new DateTimeImmutable('2026-12-05 12:00:00 Asia/Manila'));
+    [$hotel, $type, $room, $other, $guest, $base] = calendarMoveFixture();
+    calendarMoveActor($hotel, 'front_desk', ['hotel:read', 'booking:write']);
+    $id = $this->postJson($base.'/bookings', [
+        'idempotencyKey' => 'calendar-reception-future-01', 'guestId' => $guest->id,
+        'roomTypeId' => $type->id, 'checkIn' => '2026-12-10', 'checkOut' => '2026-12-12',
+    ])->assertCreated()->json('data.id');
+    $this->patchJson($base.'/bookings/'.$id.'/calendar-move', [
+        'checkIn' => '2026-12-15', 'checkOut' => '2026-12-17', 'roomId' => $room->id,
+    ])->assertOk()->assertJsonPath('data.checkOut', '2026-12-17');
+    $this->assertDatabaseHas('reservation_records', [
+        'id' => $id, 'check_in' => '2026-12-15', 'check_out' => '2026-12-17',
+        'assigned_room_id' => $room->id, 'lifecycle_state' => 'confirmed',
+    ]);
+});
