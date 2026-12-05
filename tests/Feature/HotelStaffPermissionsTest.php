@@ -232,7 +232,7 @@ it('lets an admin revoke and restore a staff member’s role-scoped permissions'
     phase15Member($hotel,$worker,'front_desk');
     $base='/api/v1/hotels/'.$hotel->id;
     $role=\App\Http\Middleware\EnsureHotelPermission::forRole('front_desk');
-    $restricted=array_values(array_diff($role,['guest.read','guest.create','finance.read','booking.create','booking.check_out','cashier.write']));
+    $restricted=array_values(array_diff($role,['guest.read','guest.create','finance.read','booking.create','booking.check_out','cashier.write','booking.add_room','finance.collect','finance.incidental','reports.reconciliation']));
     Sanctum::actingAs($admin,['hotel:read','hotel:write']);
     $this->patchJson($base.'/staff/'.$worker->id,[
         'permissions'=>$restricted,
@@ -307,7 +307,7 @@ it('revokes assigned housekeeping actions immediately without losing task owners
 
     Sanctum::actingAs($admin,['hotel:read','hotel:write']);
     $this->patchJson($base.'/staff/'.$cleaner->id,[
-        'permissions'=>['occupancy.read','occupancy.observe','housekeeping.assigned'],
+        'permissions'=>['occupancy.read','occupancy.observe','housekeeping.read','housekeeping.assigned'],
         'expectedRole'=>'housekeeping',
         'expectedPermissions'=>['occupancy.read','occupancy.observe'],
     ])->assertOk();
