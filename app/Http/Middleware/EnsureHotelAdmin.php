@@ -20,7 +20,7 @@ class EnsureHotelAdmin
         if (! $request->user()->tokenCan('hotel:write') ||
             ! $request->user()->memberships()
                 ->where('hotel_id', $hotel->id)
-                ->where('role', 'admin')
+                ->where(fn ($query) => $query->where('role', 'admin')->orWhere('is_owner', true))
                 ->where('is_active', true)->exists()) {
             abort(403, 'An active hotel administrator is required.');
         }
