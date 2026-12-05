@@ -23,12 +23,14 @@ final class ReservationAmendmentService
     {
         $newStay = new StayPeriod($input['checkIn'], $input['checkOut']);
         $reviewFingerprint = $input['reviewFingerprint'] ?? null;
+        $pricingMode = $input['pricingMode'] ?? 'reprice';
+        abort_unless(in_array($pricingMode, ['reprice', 'keep_original'], true), 422, 'Invalid pricing mode.');
         $destinationRoomId = isset($input['roomId']) ? (int) $input['roomId'] : null;
         if ($newStay->nights() > (int) config('booking.maximum_nights', 31)) {
             throw new HttpException(422, 'Requested stay exceeds the maximum nights.');
         }
 
-        return DB::transaction(function () use ($hotel, $actor, $bookingId, $newStay, $preview, $reviewFingerprint, $destinationRoomId): array {
+        return DB::transaction(function () use ($hotel, $actor, $bookingId, $newStay, $preview, $reviewFingerprint, $destinationRoomId, $pricingMode): array {
             app(ReadinessWriteGuard::class)->lockHotel($hotel);
             $snapshot = DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $bookingId)->first();
             abort_unless($snapshot !== null, 404);
@@ -145,9 +147,19 @@ final class ReservationAmendmentService
                 abort_if($entries->isEmpty() || $planIds->count() !== 1 || $planIds->first() === null, 409, 'A single original rate plan is required for automatic repricing.');
                 $snapshot = DB::table('booking_pricing_snapshots')->where('hotel_id', $hotel->id)->where('reservation_record_id', $bookingId)->first();
                 $original = $snapshot === null ? [] : json_decode($snapshot->snapshot, true, 512, JSON_THROW_ON_ERROR);
-                $rate = $snapshot !== null
-                    ? app(BookingDynamicQuoteService::class)->quote($hotel, (int) $booking->room_type_id, (int) $planIds->first(), $newStay, $original['corporateCode'] ?? null, $original['promoCode'] ?? null)
-                    : app(RoomRateQuoteService::class)->quote($hotel, (int) $booking->room_type_id, (int) $planIds->first(), $newStay);
+                $keepOriginal = $pricingMode === 'keep_original';
+                abort_if($keepOriginal && ($taxAware || $entries->count() !== $oldStay->nights() || $newStay->nights() !== $oldStay->nights()), 409, 'Keeping the original price requires an equal-length stay without nightly tax evidence.');
+                if ($keepOriginal) {
+                    $nightlyRates = [];
+                    foreach ($entries as $index => $entry) {
+                        $nightlyRates[] = ['date' => \Carbon\CarbonImmutable::parse($newStay->arrival)->addDays($index)->toDateString(), 'amountMinor' => (int) $entry->amount_minor, 'source' => 'original_rate'];
+                    }
+                    $rate = ['currency' => $folio->currency, 'roomSubtotalMinor' => (int) $entries->sum('amount_minor'), 'nightlyRates' => $nightlyRates];
+                } else {
+                    $rate = $snapshot !== null
+                        ? app(BookingDynamicQuoteService::class)->quote($hotel, (int) $booking->room_type_id, (int) $planIds->first(), $newStay, $original['corporateCode'] ?? null, $original['promoCode'] ?? null)
+                        : app(RoomRateQuoteService::class)->quote($hotel, (int) $booking->room_type_id, (int) $planIds->first(), $newStay);
+                }
                 abort_if($rate['currency'] !== $folio->currency, 409, 'The new rate currency differs from the guest folio.');
                 $taxDelta = null;
                 if ($taxAware) {
@@ -197,6 +209,9 @@ final class ReservationAmendmentService
                         && \Illuminate\Support\Facades\Schema::hasTable('reservation_pricing_revisions')
                         && !DB::table('reservation_pricing_revisions')
                             ->where('hotel_id', $hotel->id)->where('reservation_record_id', $bookingId)->exists(),
+                    'destinationRoomId' => $targetRoomId === null ? null : (string) $targetRoomId,
+                    'pricingMode' => $pricingMode,
+                    'keepOriginalAvailable' => !$taxAware && $entries->count() === $oldStay->nights() && $newStay->nights() === $oldStay->nights(),
                     'previewOnly' => true, 'saved' => false,
                 ];
 
