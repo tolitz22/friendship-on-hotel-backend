@@ -82,6 +82,10 @@ final class CatalogEditController
             }
             if (isset($data['baseOccupancy'])) {
                 $type->base_occupancy = (int) $data['baseOccupancy'];
+            } elseif (isset($data['maxOccupancy'])) {
+                // The simplified catalog uses a fixed rate for all permitted guests.
+                // Keep the legacy field compatible when capacity is edited without it.
+                $type->base_occupancy = (int) $type->max_occupancy;
             }
             if ((int) ($type->base_occupancy ?? $type->max_occupancy) > (int) $type->max_occupancy) {
                 throw ValidationException::withMessages(['baseOccupancy' => ['Base occupancy cannot exceed maximum occupancy.']]);

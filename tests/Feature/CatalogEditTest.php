@@ -389,3 +389,18 @@ it('rejects unauthorized and cross-hotel catalog pricing writes', function (): v
     $this->patchJson($url.'/'.$foreign->id, ['baseNightlyMinor' => 150000])->assertNotFound();
     expect(DB::table('room_rate_plans')->where('hotel_id', $other->id)->count())->toBe(0);
 });
+
+
+it('supports maximum occupancy only without requiring legacy occupancy input', function (): void {
+    $hotel = Hotel::create(['name' => 'Fixed capacity hotel']);
+    editCatalogStaff($hotel);
+    $url = '/api/v1/hotels/'.$hotel->id.'/room-types';
+    $id = $this->postJson($url, ['name' => 'Family', 'maxOccupancy' => 4, 'baseNightlyMinor' => 150000])
+        ->assertCreated()->assertJsonPath('data.baseOccupancy', 4)->json('data.id');
+    $this->patchJson($url.'/'.$id, ['maxOccupancy' => 1])->assertOk()
+        ->assertJsonPath('data.maxOccupancy', 1)->assertJsonPath('data.baseOccupancy', 1);
+    $this->patchJson($url.'/'.$id, ['maxOccupancy' => 5])->assertOk()
+        ->assertJsonPath('data.maxOccupancy', 5)->assertJsonPath('data.baseOccupancy', 5);
+    $this->patchJson($url.'/'.$id, ['maxOccupancy' => 0])->assertUnprocessable();
+    expect((int) DB::table('room_rate_plans')->where('hotel_id', $hotel->id)->where('room_type_id', $id)->value('nightly_minor'))->toBe(150000);
+});
