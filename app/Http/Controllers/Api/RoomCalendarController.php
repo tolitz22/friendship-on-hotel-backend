@@ -101,7 +101,7 @@ final class RoomCalendarController
             $rooms->whereIn('rm.id', $matchingRoomIds);
         }
         $page = $rooms->orderBy('rm.number')->orderBy('rm.id')
-            ->select('rm.id', 'rm.number', 'rm.floor_number', 'rm.room_type_id', 'rt.name as room_type_name')
+            ->select('rm.id', 'rm.number', 'rm.floor_number', 'rm.room_type_id', 'rm.color', 'rt.name as room_type_name')
             ->paginate((int) ($input['per_page'] ?? 30));
 
         $roomIds = $page->getCollection()->pluck('id')->all();
@@ -188,6 +188,7 @@ final class RoomCalendarController
                 'rooms' => $page->getCollection()->map(fn ($r): array => [
                     'id' => (string) $r->id,
                     'number' => $r->number,
+                    'color' => $r->color,
                     'floor' => $r->floor_number === null ? null : (int) $r->floor_number,
                     'roomTypeId' => (string) $r->room_type_id,
                     'roomTypeName' => $r->room_type_name,
