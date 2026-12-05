@@ -23,11 +23,12 @@ final class ReservationAmendmentService
     {
         $newStay = new StayPeriod($input['checkIn'], $input['checkOut']);
         $reviewFingerprint = $input['reviewFingerprint'] ?? null;
+        $destinationRoomId = isset($input['roomId']) ? (int) $input['roomId'] : null;
         if ($newStay->nights() > (int) config('booking.maximum_nights', 31)) {
             throw new HttpException(422, 'Requested stay exceeds the maximum nights.');
         }
 
-        return DB::transaction(function () use ($hotel, $actor, $bookingId, $newStay, $preview, $reviewFingerprint): array {
+        return DB::transaction(function () use ($hotel, $actor, $bookingId, $newStay, $preview, $reviewFingerprint, $destinationRoomId): array {
             app(ReadinessWriteGuard::class)->lockHotel($hotel);
             $snapshot = DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $bookingId)->first();
             abort_unless($snapshot !== null, 404);
@@ -42,6 +43,12 @@ final class ReservationAmendmentService
                 throw new HttpException(409, 'Only confirmed reservations may change stay dates.');
             }
 
+            $targetRoomId = $destinationRoomId ?? $booking->assigned_room_id;
+            if ($destinationRoomId !== null) {
+                abort_unless(DB::table('rooms')->where('hotel_id', $hotel->id)->where('room_type_id', $booking->room_type_id)->where('id', $destinationRoomId)->exists(), 422, 'Choose a room in the same booked category.');
+            }
+            $roomChanged = (string) $targetRoomId !== (string) $booking->assigned_room_id;
+            abort_if($roomChanged && $booking->check_in === $newStay->arrival && $booking->check_out === $newStay->departure, 422, 'Use room assignment for a room-only change.');
             $priced = DB::table('reservation_folios')->where('hotel_id', $hotel->id)
                 ->where('reservation_record_id', $bookingId)->exists();
             $taxAware = $priced && Schema::hasTable('folio_night_tax_charge_evidence')
@@ -78,7 +85,7 @@ final class ReservationAmendmentService
                 throw new HttpException(409, 'A confirmed stay currently in its scheduled arrival window cannot be amended here.');
             }
 
-            if (! $preview && !$pricedCommit && $booking->check_in === $newStay->arrival && $booking->check_out === $newStay->departure) {
+            if (! $preview && !$pricedCommit && !$roomChanged && $booking->check_in === $newStay->arrival && $booking->check_out === $newStay->departure) {
                 return ['id' => (string) $bookingId, 'checkIn' => $booking->check_in,
                     'checkOut' => $booking->check_out, 'unchanged' => true];
             }
@@ -98,16 +105,16 @@ final class ReservationAmendmentService
 
             // An already assigned physical room cannot overlap another assigned
             // reservation or a room block in any of the newly requested nights.
-            if ($booking->assigned_room_id !== null) {
+            if ($targetRoomId !== null) {
                 $blocked = DB::table('room_inventory_blocks')
                     ->where('hotel_id', $hotel->id)
-                    ->where('room_id', $booking->assigned_room_id)
+                    ->where('room_id', $targetRoomId)
                     ->where('is_active', true)
                     ->where('check_in', '<', $newStay->departure)
                     ->where('check_out', '>', $newStay->arrival)->exists();
                 $collision = DB::table('reservation_records')
                     ->where('hotel_id', $hotel->id)
-                    ->where('assigned_room_id', $booking->assigned_room_id)
+                    ->where('assigned_room_id', $targetRoomId)
                     ->where('id', '!=', $bookingId)
                     ->where('check_in', '<', $newStay->departure)
                     ->where('check_out', '>', $newStay->arrival)
@@ -198,6 +205,7 @@ final class ReservationAmendmentService
                 $review['reviewFingerprint'] = hash_hmac('sha256', json_encode([
                     'hotelId' => (string) $hotel->id, 'actorId' => (string) $actor,
                     'bookingVersion' => (string) $booking->updated_at,
+                    'destinationRoomId' => $targetRoomId === null ? null : (string) $targetRoomId,
                     'folioId' => (string) $folio->id, 'review' => $review,
                 ], JSON_THROW_ON_ERROR), (string) config('app.key'));
 
@@ -209,7 +217,7 @@ final class ReservationAmendmentService
                 if ($preview) {
                     return $review;
                 }
-                if ($booking->check_in === $newStay->arrival && $booking->check_out === $newStay->departure) {
+                if (!$roomChanged && $booking->check_in === $newStay->arrival && $booking->check_out === $newStay->departure) {
                     return ['id' => (string) $bookingId, 'checkIn' => $newStay->arrival,
                         'checkOut' => $newStay->departure, 'unchanged' => true, 'saved' => false];
                 }
@@ -218,8 +226,16 @@ final class ReservationAmendmentService
             }
 
             DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $bookingId)->update([
-                'check_in' => $newStay->arrival, 'check_out' => $newStay->departure, 'updated_at' => now(),
+                'check_in' => $newStay->arrival, 'check_out' => $newStay->departure, 'assigned_room_id' => $targetRoomId, 'updated_at' => now(),
             ]);
+            if ($roomChanged) {
+                DB::table('reservation_booking_events')->insert([
+                    'hotel_id' => $hotel->id, 'reservation_record_id' => $bookingId, 'actor_id' => $actor,
+                    'event_type' => 'room_assigned', 'old_state' => 'confirmed', 'new_state' => 'confirmed',
+                    'note' => 'Calendar room change: '.($booking->assigned_room_id ?? 'unassigned').' to '.$targetRoomId,
+                    'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
             DB::table('reservation_date_amendments')->insert([
                 'hotel_id' => $hotel->id,
                 'reservation_record_id' => $bookingId,
