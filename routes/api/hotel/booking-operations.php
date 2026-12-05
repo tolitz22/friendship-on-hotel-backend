@@ -65,3 +65,8 @@ Route::post('/bookings/{booking}/calendar-move/preview', [FrontDeskReservationCo
     ->whereNumber('booking')->middleware(['hotel.permission:booking.extend', 'hotel.permission:booking.assign_room', 'hotel.permission:calendar.read', 'hotel.permission:reservation.read'])->middleware('throttle:30,1');
 Route::patch('/bookings/{booking}/calendar-move', [FrontDeskReservationController::class, 'amend'])
     ->whereNumber('booking')->middleware(['hotel.permission:booking.extend', 'hotel.permission:booking.assign_room', 'hotel.permission:calendar.read', 'hotel.permission:reservation.read'])->middleware('throttle:20,1');
+
+Route::post('/bookings/{booking}/calendar-group-move/preview', [FrontDeskReservationController::class, 'previewGroupCalendarMove'])
+    ->whereNumber('booking')->middleware(['hotel.permission:booking.extend', 'hotel.permission:booking.assign_room', 'hotel.permission:calendar.read', 'hotel.permission:reservation.read'])->middleware('throttle:30,1');
+Route::patch('/bookings/{booking}/calendar-group-move', [FrontDeskReservationController::class, 'saveGroupCalendarMove'])
+    ->whereNumber('booking')->middleware(['hotel.permission:booking.extend', 'hotel.permission:booking.assign_room', 'hotel.permission:calendar.read', 'hotel.permission:reservation.read'])->middleware('throttle:20,1');
