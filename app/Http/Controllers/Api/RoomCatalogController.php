@@ -46,6 +46,12 @@ class RoomCatalogController
             'roomTypeId' => ['required', 'integer'],
             'number' => ['required', 'string', 'max:32', Rule::unique('rooms', 'number')->where('hotel_id', $hotel->id)],
             'floor' => ['nullable', 'integer', 'min:0', 'max:65535'],
+            'notes' => ['sometimes', 'nullable', 'string', 'max:4000'],
+            'areaSqm' => ['sometimes', 'nullable', 'numeric', 'min:0.01', 'max:99999999.99', 'decimal:0,2'],
+            'color' => ['sometimes', 'nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'bedNamingStrategy' => ['required_with:bedNames', 'nullable', Rule::in(['numbers', 'letters', 'custom'])],
+            'bedNames' => ['required_with:bedNamingStrategy', 'nullable', 'array', 'list', 'min:1', 'max:26'],
+            'bedNames.*' => ['required', 'string', 'max:64', 'distinct:ignore_case'],
         ])->validate();
 
         // Serialize changes to physical room capacity with booking/block writers.
@@ -61,6 +67,11 @@ class RoomCatalogController
                 'room_type_id' => $type->id,
                 'number' => $data['number'],
                 'floor_number' => $data['floor'] ?? null,
+                'notes' => $data['notes'] ?? null,
+                'area_sqm' => $data['areaSqm'] ?? null,
+                'color' => $data['color'] ?? null,
+                'bed_naming_strategy' => $data['bedNamingStrategy'] ?? null,
+                'bed_names' => $data['bedNames'] ?? null,
             ]);
 
             return [$room, $type];
@@ -72,6 +83,11 @@ class RoomCatalogController
             'hotelId' => (string) $hotel->id,
             'number' => $room->number,
             'floor' => $room->floor_number,
+            'notes' => $room->notes,
+            'areaSqm' => $room->area_sqm === null ? null : (float) $room->area_sqm,
+            'color' => $room->color,
+            'bedNamingStrategy' => $room->bed_naming_strategy,
+            'bedNames' => $room->bed_names,
             'roomTypeId' => (string) $type->id,
             'roomTypeName' => $type->name,
             'maxOccupancy' => $type->max_occupancy,
@@ -128,6 +144,11 @@ class RoomCatalogController
                 'hotelId' => (string) $room->hotel_id,
                 'number' => $room->number,
                 'floor' => $room->floor_number,
+                'notes' => $room->notes,
+                'areaSqm' => $room->area_sqm === null ? null : (float) $room->area_sqm,
+                'color' => $room->color,
+                'bedNamingStrategy' => $room->bed_naming_strategy,
+                'bedNames' => $room->bed_names,
                 'roomTypeId' => (string) $room->room_type_id,
                 'roomTypeName' => $room->roomType->name,
                 'maxOccupancy' => $room->roomType->max_occupancy,
