@@ -21,6 +21,78 @@ final class ReservationAmendmentService
 {
     public function amend(Hotel $hotel, int $actor, int $bookingId, array $input, bool $preview = false): array
     {
+        return $this->amendOne($hotel, $actor, $bookingId, $input, $preview);
+    }
+
+    /**
+     * Move all confirmed linked rooms with the same original stay together.
+     * Individual reviews are recomputed and committed under one hotel lock.
+     */
+    public function amendGroup(Hotel $hotel, int $actor, int $bookingId, array $input, bool $preview): array
+    {
+        return DB::transaction(function () use ($hotel, $actor, $bookingId, $input, $preview): array {
+            app(ReadinessWriteGuard::class)->lockHotel($hotel);
+            $groupId = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+                ->where('reservation_record_id', $bookingId)->value('group_reservation_id');
+            abort_unless($groupId !== null, 404);
+            $ids = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+                ->where('group_reservation_id', $groupId)->orderBy('reservation_record_id')->pluck('reservation_record_id');
+            abort_unless($ids->count() >= 2 && $ids->count() <= 10, 409, 'Unsupported linked booking size.');
+            $members = DB::table('reservation_records')->where('hotel_id', $hotel->id)
+                ->whereIn('id', $ids)->orderBy('id')->get();
+            abort_unless($members->count() === $ids->count(), 409);
+            $source = $members->firstWhere('id', $bookingId);
+            abort_unless($source !== null, 404);
+            $stay = new StayPeriod($input['checkIn'], $input['checkOut']);
+            $original = new StayPeriod($source->check_in, $source->check_out);
+            abort_if($stay->nights() !== $original->nights() || $stay->arrival === $original->arrival, 422, 'Choose different dates with the same stay length.');
+            foreach ($members as $member) {
+                abort_unless($member->lifecycle_state === 'confirmed' && $member->check_in === $original->arrival
+                    && $member->check_out === $original->departure, 409, 'All linked rooms must be confirmed and share the same dates.');
+            }
+            DB::table('room_types')->where('hotel_id', $hotel->id)->whereIn('id', $members->pluck('room_type_id')->unique())
+                ->orderBy('id')->lockForUpdate()->get();
+            // Validate aggregate demand, excluding existing nights of this group.
+            foreach ($members->groupBy('room_type_id') as $typeId => $rooms) {
+                $inventory = app(RoomInventoryService::class)->availability($hotel, (int) $typeId, $stay);
+                foreach ($inventory['nights'] as $night) {
+                    $own = $original->containsNight($night['date']) ? $rooms->count() : 0;
+                    abort_if($night['reserved'] + $night['blocked'] + $night['groupHeld'] + $night['websiteHeld']
+                        - $own + $rooms->count() > $night['physicalRooms'], 409, 'Insufficient inventory for all linked rooms.');
+                }
+            }
+            $reviews = [];
+            $payloads = [];
+            foreach ($members as $member) {
+                $id = (int) $member->id;
+                $payload = ['checkIn' => $stay->arrival, 'checkOut' => $stay->departure,
+                    'pricingMode' => $input['pricingMode'] ?? 'reprice'];
+                // This first group workflow retains all physical assignments.
+                $review = $this->amendOne($hotel, $actor, $id, $payload, true, true);
+                abort_unless($review['pricedSaveAvailable'] ?? false, 409, 'A linked room requires a separate financial correction.');
+                $reviews[] = $review;
+                $payloads[$id] = [...$payload, 'reviewFingerprint' => $review['reviewFingerprint']];
+            }
+            $fingerprint = hash_hmac('sha256', json_encode([
+                'hotel' => (string) $hotel->id, 'actor' => $actor, 'group' => (string) $groupId,
+                'reviews' => array_column($reviews, 'reviewFingerprint'),
+            ], JSON_THROW_ON_ERROR), (string) config('app.key'));
+            $result = ['groupId' => (string) $groupId, 'checkIn' => $stay->arrival, 'checkOut' => $stay->departure,
+                'rooms' => $reviews, 'reviewFingerprint' => $fingerprint, 'saved' => false];
+            if ($preview) {
+                return $result;
+            }
+            abort_unless(is_string($input['reviewFingerprint'] ?? null) && hash_equals($fingerprint, $input['reviewFingerprint']),
+                409, 'The linked booking review changed. Review all rooms again.');
+            foreach ($payloads as $id => $payload) {
+                $this->amendOne($hotel, $actor, $id, $payload, false, true);
+            }
+            return [...$result, 'saved' => true];
+        }, 3);
+    }
+
+    private function amendOne(Hotel $hotel, int $actor, int $bookingId, array $input, bool $preview = false, bool $linked = false): array
+    {
         $newStay = new StayPeriod($input['checkIn'], $input['checkOut']);
         $reviewFingerprint = $input['reviewFingerprint'] ?? null;
         $pricingMode = $input['pricingMode'] ?? 'reprice';
@@ -30,7 +102,7 @@ final class ReservationAmendmentService
             throw new HttpException(422, 'Requested stay exceeds the maximum nights.');
         }
 
-        return DB::transaction(function () use ($hotel, $actor, $bookingId, $newStay, $preview, $reviewFingerprint, $destinationRoomId, $pricingMode): array {
+        return DB::transaction(function () use ($hotel, $actor, $bookingId, $newStay, $preview, $reviewFingerprint, $destinationRoomId, $pricingMode, $linked): array {
             app(ReadinessWriteGuard::class)->lockHotel($hotel);
             $snapshot = DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $bookingId)->first();
             abort_unless($snapshot !== null, 404);
@@ -48,7 +120,7 @@ final class ReservationAmendmentService
             // A linked reservation cannot be rescheduled independently of its booking.
             $groupId = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
                 ->where('reservation_record_id', $bookingId)->value('group_reservation_id');
-            if ($groupId !== null && ($booking->check_in !== $newStay->arrival || $booking->check_out !== $newStay->departure)) {
+            if (!$linked && $groupId !== null && ($booking->check_in !== $newStay->arrival || $booking->check_out !== $newStay->departure)) {
                 abort_if(DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
                     ->where('group_reservation_id', $groupId)->count() > 1, 409,
                     'Linked booking dates must be moved together. Individual date changes are not supported.');
