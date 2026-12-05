@@ -79,6 +79,12 @@ final class CatalogEditController
                 Rule::unique('rooms', 'number')->where('hotel_id', $hotel->id)->ignore($record->id)],
             'floor' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:65535'],
             'roomTypeId' => ['sometimes', 'required', 'integer'],
+            'notes' => ['sometimes', 'nullable', 'string', 'max:4000'],
+            'areaSqm' => ['sometimes', 'nullable', 'numeric', 'min:0.01', 'max:99999999.99', 'decimal:0,2'],
+            'color' => ['sometimes', 'nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'bedNamingStrategy' => ['present_with:bedNames', 'required_with:bedNames', 'nullable', Rule::in(['numbers', 'letters', 'custom'])],
+            'bedNames' => ['present_with:bedNamingStrategy', 'required_with:bedNamingStrategy', 'nullable', 'array', 'list', 'min:1', 'max:26'],
+            'bedNames.*' => ['required', 'string', 'max:64', 'distinct:ignore_case'],
         ])->validate();
 
         $result = DB::transaction(function () use ($request, $hotel, $record, $data): Room {
@@ -105,6 +111,11 @@ final class CatalogEditController
                 'number' => $room->number,
                 'floor' => $room->floor_number === null ? null : (int) $room->floor_number,
                 'roomTypeId' => (string) $room->room_type_id,
+                'notes' => $room->notes,
+                'areaSqm' => $room->area_sqm === null ? null : (float) $room->area_sqm,
+                'color' => $room->color,
+                'bedNamingStrategy' => $room->bed_naming_strategy,
+                'bedNames' => $room->bed_names === null ? null : json_encode($room->bed_names, JSON_THROW_ON_ERROR),
             ];
 
             if (isset($data['roomTypeId']) && (int) $data['roomTypeId'] !== (int) $room->room_type_id) {
@@ -145,10 +156,21 @@ final class CatalogEditController
                 $room->floor_number = $data['floor'];
             }
 
+            foreach (['notes' => 'notes', 'areaSqm' => 'area_sqm', 'color' => 'color', 'bedNamingStrategy' => 'bed_naming_strategy', 'bedNames' => 'bed_names'] as $field => $column) {
+                if (array_key_exists($field, $data)) {
+                    $room->{$column} = $data[$field];
+                }
+            }
+
             $after = [
                 'number' => $room->number,
                 'floor' => $room->floor_number === null ? null : (int) $room->floor_number,
                 'roomTypeId' => (string) $room->room_type_id,
+                'notes' => $room->notes,
+                'areaSqm' => $room->area_sqm === null ? null : (float) $room->area_sqm,
+                'color' => $room->color,
+                'bedNamingStrategy' => $room->bed_naming_strategy,
+                'bedNames' => $room->bed_names === null ? null : json_encode($room->bed_names, JSON_THROW_ON_ERROR),
             ];
             if ($before !== $after) {
                 $room->save();
@@ -162,6 +184,11 @@ final class CatalogEditController
             'hotelId' => (string) $hotel->id,
             'number' => $result->number,
             'floor' => $result->floor_number,
+            'notes' => $result->notes,
+            'areaSqm' => $result->area_sqm === null ? null : (float) $result->area_sqm,
+            'color' => $result->color,
+            'bedNamingStrategy' => $result->bed_naming_strategy,
+            'bedNames' => $result->bed_names,
             'roomTypeId' => (string) $result->room_type_id,
             'roomTypeName' => $result->roomType->name,
             'maxOccupancy' => (int) $result->roomType->max_occupancy,
