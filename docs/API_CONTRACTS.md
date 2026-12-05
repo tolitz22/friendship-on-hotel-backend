@@ -11,3 +11,7 @@ Source of truth for implemented routes: routes/api.php and routes/api/ domain fi
 - Consolidated billing includes /bookings/{booking}/consolidated-bill, /consolidated-payment-preview and /consolidated-payments. Previews are not settlement; post operations revalidate locked balances.
 - Public endpoints must not expose staff DTOs, guest records or internal inventory details beyond the intended contract.
 - Test API changes against actual frontend callers, update both contracts when necessary, and document migration/compatibility implications.
+
+## Room type metadata and pricing
+
+Room type create/edit accepts `roomKind` (`private` or `shared`, descriptive only), `baseOccupancy` (adults, 1 through `maxOccupancy`), and optional `baseNightlyMinor` (integer minor units). Legacy rows without base occupancy use maximum occupancy. Maximum occupancy remains the booking capacity limit. Initial price creation uses the existing standard rate plan; editing an existing rate requires its ID and expected price. Bathroom type, category and occupancy-based pricing are intentionally excluded. The additive migration does not change existing bookings.

@@ -24,6 +24,8 @@ final class CatalogEditController
             'name' => ['sometimes', 'required', 'string', 'max:120',
                 Rule::unique('room_types', 'name')->where('hotel_id', $hotel->id)->ignore($record->id)],
             'maxOccupancy' => ['sometimes', 'required', 'integer', 'min:1', 'max:65535'],
+            'roomKind' => ['sometimes', 'required', Rule::in(['private', 'shared'])],
+            'baseOccupancy' => ['sometimes', 'required', 'integer', 'min:1', 'max:65535'],
             'photo' => ['sometimes', 'nullable', 'string', 'max:699100'],
             'baseNightlyMinor' => ['sometimes', 'required', 'integer', 'min:0', 'max:100000000000'],
             'baseRateId' => ['nullable', 'integer', 'min:1', 'required_with:expectedNightlyMinor'],
@@ -58,7 +60,7 @@ final class CatalogEditController
                     app(\App\Http\Middleware\EnsureHotelPermission::class)->handle($request, fn () => app(ReservationFinanceController::class)->updateBaseRate($rateRequest, $hotel, (string) $rate->id), 'rates.base_update');
                 }
             }
-            $before = ['name' => $type->name, 'maxOccupancy' => (int) $type->max_occupancy];
+            $before = ['name' => $type->name, 'maxOccupancy' => (int) $type->max_occupancy, 'roomKind' => $type->room_kind ?? 'private', 'baseOccupancy' => (int) ($type->base_occupancy ?? $type->max_occupancy)];
 
             // Guest capacity is room-type metadata, not physical room inventory.
             // Keep the existing reservation IDs, stay dates, assignments and
@@ -75,7 +77,16 @@ final class CatalogEditController
                 $type->max_occupancy = (int) $data['maxOccupancy'];
             }
 
-            $after = ['name' => $type->name, 'maxOccupancy' => (int) $type->max_occupancy];
+            if (isset($data['roomKind'])) {
+                $type->room_kind = $data['roomKind'];
+            }
+            if (isset($data['baseOccupancy'])) {
+                $type->base_occupancy = (int) $data['baseOccupancy'];
+            }
+            if ((int) ($type->base_occupancy ?? $type->max_occupancy) > (int) $type->max_occupancy) {
+                throw ValidationException::withMessages(['baseOccupancy' => ['Base occupancy cannot exceed maximum occupancy.']]);
+            }
+            $after = ['name' => $type->name, 'maxOccupancy' => (int) $type->max_occupancy, 'roomKind' => $type->room_kind ?? 'private', 'baseOccupancy' => (int) ($type->base_occupancy ?? $type->max_occupancy)];
             if (array_key_exists('photo', $data)) {
                 $before['photoHash'] = RoomTypePhoto::hash((int) $type->id);
                 $after['photoHash'] = $photo === null ? null : hash('sha256', $photo);
@@ -94,6 +105,8 @@ final class CatalogEditController
             'hotelId' => (string) $hotel->id,
             'name' => $result->name,
             'maxOccupancy' => (int) $result->max_occupancy,
+            'roomKind' => $result->room_kind ?? 'private',
+            'baseOccupancy' => (int) ($result->base_occupancy ?? $result->max_occupancy),
             'photoHash' => RoomTypePhoto::hash((int) $result->id),
         ]]);
     }

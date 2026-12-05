@@ -318,3 +318,20 @@ it('protects room metadata from unauthorized and cross-property writes', functio
     expect($foreign->fresh()->notes)->toBeNull();
     expect($room->fresh()->color)->toBeNull();
 });
+
+
+it('creates room types with independent base occupancy and an atomic standard rate', function (): void {
+    $hotel = Hotel::create(['name' => 'Room metadata hotel']);
+    editCatalogStaff($hotel);
+    $url = '/api/v1/hotels/'.$hotel->id.'/room-types';
+    $this->postJson($url, ['name' => 'Invalid', 'maxOccupancy' => 2, 'baseOccupancy' => 3, 'baseNightlyMinor' => 150000])->assertUnprocessable();
+    $this->postJson($url, ['name' => 'Invalid price', 'maxOccupancy' => 2, 'baseNightlyMinor' => -1])->assertUnprocessable();
+    $response = $this->postJson($url, ['name' => 'Family', 'roomKind' => 'private', 'maxOccupancy' => 4, 'baseOccupancy' => 2, 'baseNightlyMinor' => 150000])->assertCreated()->assertJsonPath('data.baseOccupancy', 2);
+    $id = $response->json('data.id');
+    $rate = DB::table('room_rate_plans')->where('hotel_id', $hotel->id)->where('room_type_id', $id)->first();
+    expect((int) $rate->nightly_minor)->toBe(150000);
+    $this->patchJson($url.'/'.$id, ['baseOccupancy' => 5])->assertUnprocessable();
+    $this->patchJson($url.'/'.$id, ['baseOccupancy' => 3, 'baseNightlyMinor' => 170000, 'baseRateId' => (string) $rate->id, 'expectedNightlyMinor' => 150000])->assertOk()->assertJsonPath('data.baseOccupancy', 3);
+    expect((int) DB::table('room_rate_plans')->where('id', $rate->id)->value('nightly_minor'))->toBe(170000);
+    $this->patchJson($url.'/'.$id, ['baseNightlyMinor' => 180000, 'baseRateId' => (string) $rate->id, 'expectedNightlyMinor' => 150000])->assertConflict();
+});

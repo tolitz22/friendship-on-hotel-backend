@@ -18,6 +18,8 @@ class RoomCatalogController
         $data = Validator::make($request->all(), [
             'name' => ['required', 'string', 'max:120', Rule::unique('room_types', 'name')->where('hotel_id', $hotel->id)],
             'maxOccupancy' => ['required', 'integer', 'min:1', 'max:65535'],
+            'roomKind' => ['sometimes', 'required', Rule::in(['private', 'shared'])],
+            'baseOccupancy' => ['sometimes', 'required', 'integer', 'min:1', 'lte:maxOccupancy'],
             'photo' => ['sometimes', 'nullable', 'string', 'max:699100'],
             'baseNightlyMinor' => ['sometimes', 'required', 'integer', 'min:0', 'max:100000000000'],
         ])->validate();
@@ -33,6 +35,8 @@ class RoomCatalogController
             $type = $hotel->roomTypes()->create([
                 'name' => $data['name'],
                 'max_occupancy' => $data['maxOccupancy'],
+                'room_kind' => $data['roomKind'] ?? 'private',
+                'base_occupancy' => $data['baseOccupancy'] ?? $data['maxOccupancy'],
             ]);
             if (isset($data['baseNightlyMinor'])) {
                 $rateRequest = clone $request;
@@ -53,6 +57,8 @@ class RoomCatalogController
             'hotelId' => (string) $type->hotel_id,
             'name' => $type->name,
             'maxOccupancy' => $type->max_occupancy,
+            'roomKind' => $type->room_kind ?? 'private',
+            'baseOccupancy' => (int) ($type->base_occupancy ?? $type->max_occupancy),
             'photoHash' => $photo === null ? null : hash('sha256', $photo),
         ]], 201);
     }
@@ -108,6 +114,8 @@ class RoomCatalogController
             'roomTypeId' => (string) $type->id,
             'roomTypeName' => $type->name,
             'maxOccupancy' => $type->max_occupancy,
+            'roomKind' => $type->room_kind ?? 'private',
+            'baseOccupancy' => (int) ($type->base_occupancy ?? $type->max_occupancy),
         ]], 201);
     }
 
@@ -124,6 +132,8 @@ class RoomCatalogController
             'hotelId' => (string) $type->hotel_id,
             'name' => $type->name,
             'maxOccupancy' => $type->max_occupancy,
+            'roomKind' => $type->room_kind ?? 'private',
+            'baseOccupancy' => (int) ($type->base_occupancy ?? $type->max_occupancy),
             'photoHash' => $type->photo_hash,
             'baseRateId' => $type->base_rate_id === null ? null : (string) $type->base_rate_id,
             'baseNightlyMinor' => $type->base_nightly_minor === null ? null : (int) $type->base_nightly_minor,

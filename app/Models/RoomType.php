@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class RoomType extends Model
 {
-    protected $fillable = ['hotel_id', 'name', 'max_occupancy'];
+    protected $fillable = ['hotel_id', 'name', 'max_occupancy', 'room_kind', 'base_occupancy'];
 
     public function hotel(): BelongsTo
     {
