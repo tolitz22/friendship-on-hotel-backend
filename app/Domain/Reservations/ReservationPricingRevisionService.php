@@ -54,6 +54,7 @@ final class ReservationPricingRevisionService
         $expected = hash_hmac('sha256', json_encode([
             'hotelId' => (string) $hotel->id, 'actorId' => (string) $actor,
             'bookingVersion' => (string) $booking->updated_at,
+            'destinationRoomId' => $review['destinationRoomId'] ?? ($booking->assigned_room_id === null ? null : (string) $booking->assigned_room_id),
             'folioId' => (string) $folio->id, 'review' => $signed,
         ], JSON_THROW_ON_ERROR), (string) config('app.key'));
         if (!is_string($fingerprint) || !hash_equals($expected, $fingerprint)
