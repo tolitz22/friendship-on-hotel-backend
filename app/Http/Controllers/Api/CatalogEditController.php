@@ -26,8 +26,8 @@ final class CatalogEditController
             'maxOccupancy' => ['sometimes', 'required', 'integer', 'min:1', 'max:65535'],
             'photo' => ['sometimes', 'nullable', 'string', 'max:699100'],
             'baseNightlyMinor' => ['sometimes', 'required', 'integer', 'min:0', 'max:100000000000'],
-            'baseRateId' => ['required_with:baseNightlyMinor', 'integer', 'min:1'],
-            'expectedNightlyMinor' => ['required_with:baseNightlyMinor', 'integer', 'min:0', 'max:100000000000'],
+            'baseRateId' => ['nullable', 'integer', 'min:1', 'required_with:expectedNightlyMinor'],
+            'expectedNightlyMinor' => ['nullable', 'required_with:baseRateId', 'integer', 'min:0', 'max:100000000000'],
         ])->validate();
 
         $photo = RoomTypePhoto::normalize($data['photo'] ?? null);
@@ -37,13 +37,26 @@ final class CatalogEditController
             if (isset($data['baseNightlyMinor'])) {
                 $rate = DB::table('room_rate_plans')->where('hotel_id', $hotel->id)->where('room_type_id', $type->id)
                     ->where('is_active', true)->orderBy('id')->first();
-                abort_unless($rate && (int) $rate->id === (int) $data['baseRateId'], 409, 'The base rate has changed. Reload and try again.');
-                $rateRequest = Request::create('/', 'PATCH', [
-                    'nightlyMinor' => $data['baseNightlyMinor'],
-                    'expectedNightlyMinor' => $data['expectedNightlyMinor'],
-                ]);
-                $rateRequest->setUserResolver($request->getUserResolver());
-                app(\App\Http\Middleware\EnsureHotelPermission::class)->handle($request, fn () => app(ReservationFinanceController::class)->updateBaseRate($rateRequest, $hotel, (string) $rate->id), 'rates.base_update');
+                if ($rate === null) {
+                    abort_if(isset($data['baseRateId']), 409, 'The base rate has changed. Reload and try again.');
+                    $membership = $request->user()->memberships()->where('hotel_id', $hotel->id)->where('is_active', true)->first();
+                    abort_unless($membership && $membership->role === 'admin' && $request->user()->tokenCan('hotel:write') && in_array('rates.plan_create', \App\Http\Middleware\EnsureHotelPermission::effectiveForMembership($membership), true), 403);
+                    $rateRequest = Request::create('/', 'POST', [
+                        'roomTypeId' => $type->id,
+                        'name' => 'Standard',
+                        'nightlyMinor' => $data['baseNightlyMinor'],
+                    ]);
+                    $rateRequest->setUserResolver($request->getUserResolver());
+                    app(ReservationFinanceController::class)->createRate($rateRequest, $hotel);
+                } else {
+                    abort_unless(isset($data['baseRateId']) && (int) $rate->id === (int) $data['baseRateId'], 409, 'The base rate has changed. Reload and try again.');
+                    $rateRequest = Request::create('/', 'PATCH', [
+                        'nightlyMinor' => $data['baseNightlyMinor'],
+                        'expectedNightlyMinor' => $data['expectedNightlyMinor'],
+                    ]);
+                    $rateRequest->setUserResolver($request->getUserResolver());
+                    app(\App\Http\Middleware\EnsureHotelPermission::class)->handle($request, fn () => app(ReservationFinanceController::class)->updateBaseRate($rateRequest, $hotel, (string) $rate->id), 'rates.base_update');
+                }
             }
             $before = ['name' => $type->name, 'maxOccupancy' => (int) $type->max_occupancy];
 
