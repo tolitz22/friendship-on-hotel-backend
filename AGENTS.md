@@ -22,6 +22,8 @@
 
 ## Architecture and implementation
 
+- Follow the incremental domain organization in docs/ARCHITECTURE.md. Keep existing class namespaces, route names, dependency injection bindings, database contracts and permissions compatible during relocation. Do not advance executable restructuring on a failing baseline without identifying and resolving the relevant failures.
+
 - Follow existing domain boundaries; inspect adjacent services, controllers, models, requests, resources, migrations and tests before introducing abstractions.
 - Keep controllers focused on HTTP orchestration; put transactional business invariants in domain services and reuse existing services rather than duplicating workflows.
 - Validate inputs with Form Requests or existing validators, authorize at the server, use explicit DTO/resource fields, and preserve existing response contracts.
