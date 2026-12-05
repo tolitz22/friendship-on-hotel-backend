@@ -115,6 +115,8 @@ class RoomCatalogController
     {
         $types = $hotel->roomTypes()->select('room_types.*')->addSelect([
             'photo_hash' => DB::table('room_type_photos')->select('photo_hash')->whereColumn('room_type_id', 'room_types.id'),
+            'base_rate_id' => DB::table('room_rate_plans')->select('id')->whereColumn('room_type_id', 'room_types.id')->whereColumn('hotel_id', 'room_types.hotel_id')->where('is_active', true)->orderBy('id')->limit(1),
+            'base_nightly_minor' => DB::table('room_rate_plans')->select('nightly_minor')->whereColumn('room_type_id', 'room_types.id')->whereColumn('hotel_id', 'room_types.hotel_id')->where('is_active', true)->orderBy('id')->limit(1),
         ])->orderBy('name')->get();
 
         return response()->json(['data' => $types->map(fn ($type): array => [
@@ -123,6 +125,8 @@ class RoomCatalogController
             'name' => $type->name,
             'maxOccupancy' => $type->max_occupancy,
             'photoHash' => $type->photo_hash,
+            'baseRateId' => $type->base_rate_id === null ? null : (string) $type->base_rate_id,
+            'baseNightlyMinor' => $type->base_nightly_minor === null ? null : (int) $type->base_nightly_minor,
         ])->values()]);
     }
 
