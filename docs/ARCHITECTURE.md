@@ -25,3 +25,7 @@ Historical architecture snapshots are available in archive and phase documents. 
 ### Booking release orchestration
 
 `App\Domain\Reservations\ReservationReleaseService` owns the existing atomic linked-room cancellation and no-show orchestration. `ReservationBookingController` retains HTTP response adaptation. Existing `ReservationBookingService`, `FolioAccountingService`, `NoShowWorkflow`, and `ReadinessWriteGuard` remain authoritative for per-room status, accounting, policy and locks. Route methods, permissions, retry semantics, audit events, response DTOs and database schema are unchanged. Candidate verification pending; do not infer deployment or database compatibility from the structural extraction.
+
+### Consolidated billing and collection (structural candidate)
+
+`ConsolidatedPaymentPlanner` owns the existing locked allocation preview, shared by the preview endpoint and payment collection. `ConsolidatedPaymentCollectionService` owns the existing idempotent, atomic receipt and child-payment transaction. HTTP validation and response adaptation remain in the controllers; the preview controller retains its previous public `plan` entry point as a forwarding method. The existing folio, cashier, refund, settlement and audit services remain authoritative. No SQL, allocation order, financial policy, configuration, permission or response contract has changed. Candidate validation pending, including the existing isolated real-engine financial suites.
