@@ -114,12 +114,12 @@ it('blocks room type reassignment when the physical room has inventory history',
     expect((int) $room->fresh()->room_type_id)->toBe((int) $type->id);
 });
 
-it('keeps stay transitions and block listings administrative', function (): void {
+it('requires write abilities for stay transitions while allowing delegated block reads', function (): void {
     [$hotel, $type, $room, $otherRoom, $guest] = phase22Fixture();
     $base = '/api/v1/hotels/'.$hotel->id;
     $this->getJson($base.'/inventory-blocks')->assertUnauthorized();
     phase22Admin($hotel, 'front_desk', ['hotel:read']);
-    $this->getJson($base.'/inventory-blocks')->assertForbidden();
+    $this->getJson($base.'/inventory-blocks')->assertOk();
     $this->postJson($base.'/bookings/1/check-in')->assertForbidden();
     phase22Admin($hotel, 'admin', ['hotel:read']);
     $this->postJson($base.'/bookings/1/check-out')->assertForbidden();
