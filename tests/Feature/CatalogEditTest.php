@@ -362,9 +362,20 @@ it('uses catalog pricing for new stays and preserves previously booked room char
         ->assertJsonPath('data.nightlyRates.1.amountMinor', 170000)->assertJsonPath('data.roomSubtotalMinor', 390000);
     expect(DB::table('folio_entries')->where('folio_id', $folio->id)->orderBy('id')->get()->toArray())->toEqual($entries);
 
-    $second = $this->postJson($url.'/bookings', $payload + ['idempotencyKey' => 'catalog-price-second'])->assertCreated()->json('data.id');
-    $secondFolio = DB::table('reservation_folios')->where('hotel_id', $hotel->id)->where('reservation_record_id', $second)->first();
-    expect((int) DB::table('folio_entries')->where('folio_id', $secondFolio->id)->where('entry_type', 'room_night')->sum('amount_minor'))->toBe(340000);
+    config(['booking.dynamic_pricing_enabled' => true]);
+    $quote = $this->postJson($url.'/dynamic-room-quote', array_diff_key($payload, ['guestId' => true]))
+        ->assertOk()->assertJsonPath('data.roomSubtotalMinor', 390000)->json('data.quoteToken');
+    $this->postJson($url.'/bookings/'.$first.'/additional-rooms', [
+        'idempotencyKey' => 'catalog-price-second', 'roomTypeId' => $type, 'ratePlanId' => $plan->id,
+        'checkIn' => $arrival, 'checkOut' => $departure, 'expectedMinor' => 390000,
+        'currency' => 'PHP', 'dynamicQuoteToken' => $quote,
+    ])->assertSuccessful();
+    $this->getJson($url.'/bookings/'.$first.'/consolidated-bill')->assertOk()
+        ->assertJsonPath('data.roomCount', 2)
+        ->assertJsonPath('data.rooms.0.amounts.netRecordedChargesMinor', 300000)
+        ->assertJsonPath('data.rooms.1.amounts.netRecordedChargesMinor', 390000)
+        ->assertJsonPath('data.currencies.0.netRecordedChargesMinor', 690000);
+    expect(DB::table('folio_entries')->where('folio_id', $folio->id)->orderBy('id')->get()->toArray())->toEqual($entries);
 });
 
 it('rejects unauthorized and cross-hotel catalog pricing writes', function (): void {
