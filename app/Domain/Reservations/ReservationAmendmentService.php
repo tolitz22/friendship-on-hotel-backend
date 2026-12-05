@@ -44,6 +44,8 @@ final class ReservationAmendmentService
             $source = $members->firstWhere('id', $bookingId);
             abort_unless($source !== null, 404);
             $stay = new StayPeriod($input['checkIn'], $input['checkOut']);
+            $this->assertPastDateAccess($hotel, $actor, $stay);
+            abort_if($stay->nights() > (int) config('booking.maximum_nights', 31), 422, 'Requested stay exceeds the maximum nights.');
             $original = new StayPeriod($source->check_in, $source->check_out);
             abort_if($stay->nights() !== $original->nights() || $stay->arrival === $original->arrival, 422, 'Choose different dates with the same stay length.');
             foreach ($members as $member) {
@@ -91,6 +93,19 @@ final class ReservationAmendmentService
         }, 3);
     }
 
+    private function assertPastDateAccess(Hotel $hotel, int $actor, StayPeriod $stay): void
+    {
+        if ($stay->arrival >= now($hotel->timezone ?: 'Asia/Manila')->toDateString()) {
+            return;
+        }
+
+        $allowed = DB::table('hotel_memberships')->where('hotel_id', $hotel->id)
+            ->where('user_id', $actor)->where('is_active', true)
+            ->where(fn ($query) => $query->where('role', 'admin')->orWhere('is_owner', true))->exists();
+
+        abort_unless($allowed, 403, 'Only hotel owners and administrators may move a reservation to a past date.');
+    }
+
     private function amendOne(Hotel $hotel, int $actor, int $bookingId, array $input, bool $preview = false, bool $linked = false): array
     {
         $newStay = new StayPeriod($input['checkIn'], $input['checkOut']);
@@ -104,6 +119,7 @@ final class ReservationAmendmentService
 
         return DB::transaction(function () use ($hotel, $actor, $bookingId, $newStay, $preview, $reviewFingerprint, $destinationRoomId, $pricingMode, $linked): array {
             app(ReadinessWriteGuard::class)->lockHotel($hotel);
+            $this->assertPastDateAccess($hotel, $actor, $newStay);
             $snapshot = DB::table('reservation_records')->where('hotel_id', $hotel->id)->where('id', $bookingId)->first();
             abort_unless($snapshot !== null, 404);
 
@@ -157,12 +173,6 @@ final class ReservationAmendmentService
             }
 
             $today = now($hotel->timezone ?: 'Asia/Manila')->toDateString();
-            $canMoveToPast = DB::table('hotel_memberships')->where('hotel_id', $hotel->id)
-                ->where('user_id', $actor)->where('is_active', true)
-                ->where(fn ($query) => $query->where('role', 'admin')->orWhere('is_owner', true))->exists();
-            if ($newStay->arrival < $today && ! $canMoveToPast) {
-                throw new HttpException(403, 'Only hotel owners and administrators may move a reservation to a past date.');
-            }
             if ($today >= $booking->check_in && $today < $booking->check_out) {
                 throw new HttpException(409, 'A confirmed stay currently in its scheduled arrival window cannot be amended here.');
             }
