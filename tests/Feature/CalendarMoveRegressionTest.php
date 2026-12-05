@@ -124,3 +124,88 @@ it('allows a receptionist with booking write authority to move an unpriced futur
         'assigned_room_id' => $room->id, 'lifecycle_state' => 'confirmed',
     ]);
 });
+
+function calendarMoveRate(Hotel $hotel, RoomType $type, User $actor): int
+{
+    return DB::table('room_rate_plans')->insertGetId([
+        'hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'name' => 'Calendar BAR',
+        'nightly_minor' => 250000, 'currency' => 'PHP', 'is_active' => true,
+        'created_by' => $actor->id, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+}
+
+it('preserves original priced charges when an owner or admin moves a stay into an open historical period', function (bool $owner): void {
+    $this->travelTo(new DateTimeImmutable('2026-12-05 12:00:00 Asia/Manila'));
+    config(['booking.priced_amendments_enabled' => true]);
+    [$hotel, $type, $room, $other, $guest, $base] = calendarMoveFixture();
+    $actor = calendarMoveActor($hotel, 'admin', ['hotel:read', 'hotel:write'], $owner);
+    $rate = calendarMoveRate($hotel, $type, $actor);
+    $id = $this->postJson($base.'/bookings', [
+        'idempotencyKey' => 'calendar-priced-past-01', 'guestId' => $guest->id,
+        'roomTypeId' => $type->id, 'ratePlanId' => $rate,
+        'checkIn' => '2026-12-10', 'checkOut' => '2026-12-12',
+    ])->assertCreated()->json('data.id');
+    $url = $base.'/bookings/'.$id.'/calendar-move';
+    $payload = ['checkIn' => '2026-12-03', 'checkOut' => '2026-12-05',
+        'roomId' => $other->id, 'pricingMode' => 'keep_original'];
+    $review = $this->postJson($url.'/preview', $payload)->assertOk()
+        ->assertJsonPath('data.pricedSaveAvailable', true)
+        ->assertJsonPath('data.originalRoomSubtotalMinor', 500000)
+        ->assertJsonPath('data.proposedRoomSubtotalMinor', 500000)
+        ->assertJsonPath('data.differenceMinor', 0)->json('data');
+    $this->patchJson($url, [...$payload, 'reviewFingerprint' => $review['reviewFingerprint']])
+        ->assertOk()->assertJsonPath('data.saved', true);
+    $this->assertDatabaseHas('reservation_records', ['id' => $id, 'check_in' => '2026-12-03',
+        'check_out' => '2026-12-05', 'assigned_room_id' => $other->id]);
+    $this->assertDatabaseHas('reservation_pricing_revisions', ['reservation_record_id' => $id,
+        'original_subtotal_minor' => 500000, 'replacement_subtotal_minor' => 500000]);
+    $this->getJson($base.'/bookings/'.$id.'/folio-ledger')->assertOk()
+        ->assertJsonPath('data.summary.roomSubtotalMinor', 500000);
+})->with([false, true]);
+
+it('rolls back the first linked room and its financial writes when the second save fails', function (): void {
+    $this->travelTo(new DateTimeImmutable('2026-12-05 12:00:00 Asia/Manila'));
+    config(['booking.priced_amendments_enabled' => true]);
+    [$hotel, $type, $room, $other, $guest, $base] = calendarMoveFixture();
+    $actor = calendarMoveActor($hotel, 'admin', ['hotel:read', 'hotel:write']);
+    $rate = calendarMoveRate($hotel, $type, $actor);
+    $second = $hotel->guests()->create(['first_name' => 'Second', 'last_name' => 'Guest']);
+    $group = $this->postJson($base.'/group-reservations', [
+        'idempotencyKey' => 'calendar-rollback-priced-01', 'name' => 'Rollback group',
+        'checkIn' => '2026-12-10', 'checkOut' => '2026-12-12',
+        'rooms' => array_map(fn ($g) => ['guestId' => $g->id, 'roomTypeId' => $type->id, 'ratePlanId' => $rate], [$guest, $second]),
+    ])->assertCreated()->json('data.id');
+    $ids = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+        ->where('group_reservation_id', $group)->orderBy('reservation_record_id')->pluck('reservation_record_id');
+    $url = $base.'/bookings/'.$ids->first().'/calendar-group-move';
+    $payload = ['checkIn' => '2026-12-15', 'checkOut' => '2026-12-17', 'pricingMode' => 'keep_original'];
+    $review = $this->postJson($url.'/preview', $payload)->assertOk()->assertJsonCount(2, 'data.rooms')->json('data');
+    $folioIds = DB::table('reservation_folios')->whereIn('reservation_record_id', $ids)->pluck('id');
+    $entryCount = DB::table('folio_entries')->whereIn('folio_id', $folioIds)->count();
+    $eventCount = DB::table('reservation_booking_events')->whereIn('reservation_record_id', $ids)->count();
+    $updates = 0;
+    $armed = true;
+    DB::listen(function (\Illuminate\Database\Events\QueryExecuted $query) use (&$updates, &$armed): void {
+        if ($armed && preg_match('/^update\s+["`]?reservation_records["`]?\s/i', $query->sql) && ++$updates === 2) {
+            throw new \Symfony\Component\HttpKernel\Exception\HttpException(409, 'Injected second room failure');
+        }
+    });
+    try {
+        $this->patchJson($url, [...$payload, 'reviewFingerprint' => $review['reviewFingerprint']])
+            ->assertStatus(409)->assertJsonPath('message', 'Injected second room failure');
+    } finally {
+        $armed = false;
+    }
+    expect($updates)->toBe(2);
+    expect(DB::table('reservation_records')->whereIn('id', $ids)->where('check_in', '2026-12-10')
+        ->where('check_out', '2026-12-12')->count())->toBe(2);
+    expect(DB::table('reservation_pricing_revisions')->whereIn('reservation_record_id', $ids)->count())->toBe(0);
+    expect(DB::table('reservation_date_amendments')->whereIn('reservation_record_id', $ids)->count())->toBe(0);
+    expect(DB::table('folio_entries')->whereIn('folio_id', $folioIds)->count())->toBe($entryCount);
+    expect(DB::table('reservation_booking_events')->whereIn('reservation_record_id', $ids)->count())->toBe($eventCount);
+    // A retry of the same valid review succeeds once the injected failure is removed.
+    $this->patchJson($url, [...$payload, 'reviewFingerprint' => $review['reviewFingerprint']])
+        ->assertOk()->assertJsonPath('data.saved', true);
+    expect(DB::table('reservation_records')->whereIn('id', $ids)->where('check_in', '2026-12-15')->count())->toBe(2);
+    expect(DB::table('reservation_pricing_revisions')->whereIn('reservation_record_id', $ids)->count())->toBe(2);
+});
