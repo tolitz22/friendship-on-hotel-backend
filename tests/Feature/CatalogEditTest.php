@@ -335,3 +335,46 @@ it('creates room types with independent base occupancy and an atomic standard ra
     expect((int) DB::table('room_rate_plans')->where('id', $rate->id)->value('nightly_minor'))->toBe(170000);
     $this->patchJson($url.'/'.$id, ['baseNightlyMinor' => 180000, 'baseRateId' => (string) $rate->id, 'expectedNightlyMinor' => 150000])->assertConflict();
 });
+
+
+it('uses catalog pricing for new stays and preserves previously booked room charges', function (): void {
+    $hotel = Hotel::create(['name' => 'Pricing integration hotel']);
+    editCatalogStaff($hotel);
+    $url = '/api/v1/hotels/'.$hotel->id;
+    $type = $this->postJson($url.'/room-types', ['name' => 'Family', 'maxOccupancy' => 4, 'baseOccupancy' => 2, 'baseNightlyMinor' => 150000])
+        ->assertCreated()->json('data.id');
+    $this->postJson($url.'/rooms', ['roomTypeId' => $type, 'number' => '201'])->assertCreated();
+    $this->postJson($url.'/rooms', ['roomTypeId' => $type, 'number' => '202'])->assertCreated();
+    $plan = DB::table('room_rate_plans')->where('hotel_id', $hotel->id)->where('room_type_id', $type)->first();
+    $guest = DB::table('guests')->insertGetId(['hotel_id' => $hotel->id, 'first_name' => 'Test', 'last_name' => 'Guest', 'created_at' => now(), 'updated_at' => now()]);
+    $arrival = now()->addDays(10)->toDateString();
+    $departure = now()->addDays(12)->toDateString();
+    $payload = ['guestId' => $guest, 'roomTypeId' => $type, 'ratePlanId' => $plan->id, 'checkIn' => $arrival, 'checkOut' => $departure];
+    $first = $this->postJson($url.'/bookings', $payload + ['idempotencyKey' => 'catalog-price-first'])->assertCreated()->json('data.id');
+    $folio = DB::table('reservation_folios')->where('hotel_id', $hotel->id)->where('reservation_record_id', $first)->first();
+    $entries = DB::table('folio_entries')->where('folio_id', $folio->id)->orderBy('id')->get()->toArray();
+    expect((int) DB::table('folio_entries')->where('folio_id', $folio->id)->where('entry_type', 'room_night')->sum('amount_minor'))->toBe(300000);
+
+    $this->postJson($url.'/rate-plans/'.$plan->id.'/rules', ['name' => 'Special night', 'kind' => 'date_override', 'startsOn' => $arrival, 'endsOn' => $arrival, 'nightlyMinor' => 220000])->assertCreated();
+    $this->patchJson($url.'/room-types/'.$type, ['baseNightlyMinor' => 170000, 'baseRateId' => $plan->id, 'expectedNightlyMinor' => 150000])->assertOk();
+    $preview = $url.'/rate-plans/'.$plan->id.'/seasonal-preview?'.http_build_query(['roomTypeId' => $type, 'checkIn' => $arrival, 'checkOut' => $departure]);
+    $this->getJson($preview)->assertOk()->assertJsonPath('data.nightlyRates.0.amountMinor', 220000)
+        ->assertJsonPath('data.nightlyRates.1.amountMinor', 170000)->assertJsonPath('data.roomSubtotalMinor', 390000);
+    expect(DB::table('folio_entries')->where('folio_id', $folio->id)->orderBy('id')->get()->toArray())->toEqual($entries);
+
+    $second = $this->postJson($url.'/bookings', $payload + ['idempotencyKey' => 'catalog-price-second'])->assertCreated()->json('data.id');
+    $secondFolio = DB::table('reservation_folios')->where('hotel_id', $hotel->id)->where('reservation_record_id', $second)->first();
+    expect((int) DB::table('folio_entries')->where('folio_id', $secondFolio->id)->where('entry_type', 'room_night')->sum('amount_minor'))->toBe(340000);
+});
+
+it('rejects unauthorized and cross-hotel catalog pricing writes', function (): void {
+    $hotel = Hotel::create(['name' => 'Pricing scope A']);
+    $other = Hotel::create(['name' => 'Pricing scope B']);
+    [$foreign] = editCatalogSeed($other);
+    editCatalogStaff($hotel, 'front_desk', ['hotel:read', 'booking:write']);
+    $url = '/api/v1/hotels/'.$hotel->id.'/room-types';
+    $this->postJson($url, ['name' => 'Forbidden', 'maxOccupancy' => 2, 'baseNightlyMinor' => 150000])->assertForbidden();
+    editCatalogStaff($hotel);
+    $this->patchJson($url.'/'.$foreign->id, ['baseNightlyMinor' => 150000])->assertNotFound();
+    expect(DB::table('room_rate_plans')->where('hotel_id', $other->id)->count())->toBe(0);
+});
