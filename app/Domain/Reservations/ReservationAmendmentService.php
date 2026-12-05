@@ -68,8 +68,14 @@ final class ReservationAmendmentService
             }
 
             $today = now($hotel->timezone ?: 'Asia/Manila')->toDateString();
-            if ($newStay->arrival < $today || ($today >= $booking->check_in && $today < $booking->check_out)) {
-                throw new HttpException(409, 'Choose dates on or after today. A confirmed stay currently in its scheduled arrival window cannot be amended here.');
+            $canMoveToPast = DB::table('hotel_memberships')->where('hotel_id', $hotel->id)
+                ->where('user_id', $actor)->where('is_active', true)
+                ->where(fn ($query) => $query->where('role', 'admin')->orWhere('is_owner', true))->exists();
+            if ($newStay->arrival < $today && ! $canMoveToPast) {
+                throw new HttpException(403, 'Only hotel owners and administrators may move a reservation to a past date.');
+            }
+            if ($today >= $booking->check_in && $today < $booking->check_out) {
+                throw new HttpException(409, 'A confirmed stay currently in its scheduled arrival window cannot be amended here.');
             }
 
             if (! $preview && !$pricedCommit && $booking->check_in === $newStay->arrival && $booking->check_out === $newStay->departure) {
