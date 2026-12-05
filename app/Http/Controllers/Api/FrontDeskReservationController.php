@@ -147,6 +147,7 @@ final class FrontDeskReservationController
         $data = $request->validate([
             'checkIn' => ['required', 'date_format:Y-m-d'],
             'checkOut' => ['required', 'date_format:Y-m-d', 'after:checkIn'],
+            'roomId' => ['sometimes', 'required', 'integer', 'min:1'],
             'reviewFingerprint' => ['sometimes', 'required', 'string', 'regex:/^[a-f0-9]{64}$/'],
         ]);
         return response()->json(['data' => $amendments->amend(
@@ -159,6 +160,7 @@ final class FrontDeskReservationController
         $data = $request->validate([
             'checkIn' => ['required', 'date_format:Y-m-d'],
             'checkOut' => ['required', 'date_format:Y-m-d', 'after:checkIn'],
+            'roomId' => ['sometimes', 'required', 'integer', 'min:1'],
             'reviewFingerprint' => ['sometimes', 'required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
         ]);
         return response()->json(['data' => $amendments->amend(
