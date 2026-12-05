@@ -45,6 +45,14 @@ final class ReservationAmendmentService
                 throw new HttpException(409, 'Only confirmed reservations may change stay dates.');
             }
 
+            // A linked reservation cannot be rescheduled independently of its booking.
+            $groupId = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+                ->where('reservation_record_id', $bookingId)->value('group_reservation_id');
+            if ($groupId !== null && ($booking->check_in !== $newStay->arrival || $booking->check_out !== $newStay->departure)) {
+                abort_if(DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+                    ->where('group_reservation_id', $groupId)->count() > 1, 409,
+                    'Linked booking dates must be moved together. Individual date changes are not supported.');
+            }
             $targetRoomId = $destinationRoomId ?? $booking->assigned_room_id;
             if ($destinationRoomId !== null) {
                 abort_unless(DB::table('rooms')->where('hotel_id', $hotel->id)->where('room_type_id', $booking->room_type_id)->where('id', $destinationRoomId)->exists(), 422, 'Choose a room in the same booked category.');
