@@ -21,3 +21,7 @@ Historical architecture snapshots are available in archive and phase documents. 
 - Preserve transaction boundaries, hotel-first lock order, tenant scope, idempotency and financial semantics. Keep existing test entry points and CI coverage; move test organization only after verifying test discovery and isolated engine scripts.
 - Use one atomic commit per small slice. Record baseline failures first, verify focused tests and appropriate PostgreSQL/MySQL suites plus route/config checks, and stop on newly failing checks. Roll back via a normal revert commit if necessary; never force-push or run destructive database commands on deployed environments.
 - Initial migration stage is documentation-only for the backend until the existing validation failures are understood; no schema, config, dependency or runtime changes are required for this stage.
+
+### Booking release orchestration
+
+`App\Domain\Reservations\ReservationReleaseService` owns the existing atomic linked-room cancellation and no-show orchestration. `ReservationBookingController` retains HTTP response adaptation. Existing `ReservationBookingService`, `FolioAccountingService`, `NoShowWorkflow`, and `ReadinessWriteGuard` remain authoritative for per-room status, accounting, policy and locks. Route methods, permissions, retry semantics, audit events, response DTOs and database schema are unchanged. Candidate verification pending; do not infer deployment or database compatibility from the structural extraction.
