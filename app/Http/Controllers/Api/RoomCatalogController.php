@@ -19,14 +19,31 @@ class RoomCatalogController
             'name' => ['required', 'string', 'max:120', Rule::unique('room_types', 'name')->where('hotel_id', $hotel->id)],
             'maxOccupancy' => ['required', 'integer', 'min:1', 'max:65535'],
             'photo' => ['sometimes', 'nullable', 'string', 'max:699100'],
+            'baseNightlyMinor' => ['sometimes', 'required', 'integer', 'min:0', 'max:100000000000'],
         ])->validate();
 
+        if (isset($data['baseNightlyMinor'])) {
+            $membership = $request->user()->memberships()->where('hotel_id', $hotel->id)->where('is_active', true)->first();
+            abort_unless($membership && $membership->role === 'admin' && $request->user()->tokenCan('hotel:write') && in_array('rates.plan_create', \App\Http\Middleware\EnsureHotelPermission::effectiveForMembership($membership), true), 403);
+        }
+
         $photo = RoomTypePhoto::normalize($data['photo'] ?? null);
-        $type = DB::transaction(function () use ($hotel, $data, $photo) {
+        $type = DB::transaction(function () use ($hotel, $data, $photo, $request) {
+            app(\App\Domain\Reservations\ReadinessWriteGuard::class)->lockHotel($hotel);
             $type = $hotel->roomTypes()->create([
                 'name' => $data['name'],
                 'max_occupancy' => $data['maxOccupancy'],
             ]);
+            if (isset($data['baseNightlyMinor'])) {
+                $rateRequest = clone $request;
+                $rateRequest->replace([
+                    'roomTypeId' => $type->id,
+                    'name' => 'Standard',
+                    'nightlyMinor' => $data['baseNightlyMinor'],
+                ]);
+                $rateRequest->setUserResolver($request->getUserResolver());
+                app(ReservationFinanceController::class)->createRate($rateRequest, $hotel);
+            }
             if ($photo !== null) RoomTypePhoto::save((int) $type->id, $photo);
             return $type;
         });
