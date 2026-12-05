@@ -56,7 +56,7 @@ it('creates a new property and dedicated owner atomically without granting platf
         ->assertJsonPath('data.0.currency', 'PHP')->assertDontSee('new-manager@example.test');
     $this->getJson('/api/v1/platform/hotels?search=%25')->assertOk()->assertJsonPath('meta.total', 0);
     $admin->update(['must_change_password' => false]);
-    Sanctum::actingAs($admin);
+    Sanctum::actingAs($admin, ['hotel:read', 'hotel:write']);
     $this->getJson('/api/v1/platform/hotels')->assertForbidden();
     $this->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.hotels.0.isOwner', true);
     $this->getJson('/api/v1/hotels/'.$result['id'].'/staff')->assertOk()->assertJsonPath('data.0.isOwner', true);
