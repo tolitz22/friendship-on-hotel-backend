@@ -25,12 +25,26 @@ final class CatalogEditController
                 Rule::unique('room_types', 'name')->where('hotel_id', $hotel->id)->ignore($record->id)],
             'maxOccupancy' => ['sometimes', 'required', 'integer', 'min:1', 'max:65535'],
             'photo' => ['sometimes', 'nullable', 'string', 'max:699100'],
+            'baseNightlyMinor' => ['sometimes', 'required', 'integer', 'min:0', 'max:100000000000'],
+            'baseRateId' => ['required_with:baseNightlyMinor', 'integer', 'min:1'],
+            'expectedNightlyMinor' => ['required_with:baseNightlyMinor', 'integer', 'min:0', 'max:100000000000'],
         ])->validate();
 
         $photo = RoomTypePhoto::normalize($data['photo'] ?? null);
         $result = DB::transaction(function () use ($request, $hotel, $record, $data, $photo): RoomType {
             app(\App\Domain\Reservations\ReadinessWriteGuard::class)->lockHotel($hotel);
             $type = $hotel->roomTypes()->lockForUpdate()->findOrFail($record->id);
+            if (isset($data['baseNightlyMinor'])) {
+                $rate = DB::table('room_rate_plans')->where('hotel_id', $hotel->id)->where('room_type_id', $type->id)
+                    ->where('is_active', true)->orderBy('id')->first();
+                abort_unless($rate && (int) $rate->id === (int) $data['baseRateId'], 409, 'The base rate has changed. Reload and try again.');
+                $rateRequest = Request::create('/', 'PATCH', [
+                    'nightlyMinor' => $data['baseNightlyMinor'],
+                    'expectedNightlyMinor' => $data['expectedNightlyMinor'],
+                ]);
+                $rateRequest->setUserResolver($request->getUserResolver());
+                app(\App\Http\Middleware\EnsureHotelPermission::class)->handle($request, fn () => app(ReservationFinanceController::class)->updateBaseRate($rateRequest, $hotel, (string) $rate->id), 'rates.base_update');
+            }
             $before = ['name' => $type->name, 'maxOccupancy' => (int) $type->max_occupancy];
 
             // Guest capacity is room-type metadata, not physical room inventory.
