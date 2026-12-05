@@ -13,6 +13,8 @@ use Laravel\Sanctum\Sanctum;
 
 it('applies a website-only discount before tax and reserves capacity through conversion', function (): void {
     $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+    // Evening Manila bookings fall outside an incorrectly UTC-shifted reporting window.
+    $this->travelTo(now('Asia/Manila')->setTime(20, 30));
     $hotel = Hotel::create(['name' => 'Promo hotel', 'currency' => 'PHP', 'timezone' => 'Asia/Manila']);
     $other = Hotel::create(['name' => 'Other hotel']);
     $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Deluxe', 'max_occupancy' => 2]);
@@ -88,5 +90,13 @@ it('applies a website-only discount before tax and reserves capacity through con
     $this->getJson($base.'/website-promotions?from='.$day.'&to='.$day)->assertOk()
         ->assertJsonPath('data.promotions.0.capacityUsed', 1)->assertJsonPath('data.promotions.0.confirmedBookings', 1)
         ->assertJsonPath('data.promotions.0.originalDiscountMinor', 25000)->assertJsonPath('data.promotions.0.originalBookedValueMinor', 252000);
+    // Date filters must exclude the booking on both adjacent hotel-local days,
+    // while the lifetime capacity claim remains consumed.
+    foreach ([now('Asia/Manila')->subDay()->toDateString(), now('Asia/Manila')->addDay()->toDateString()] as $outsideDay) {
+        $this->getJson($base.'/website-promotions?from='.$outsideDay.'&to='.$outsideDay)->assertOk()
+            ->assertJsonPath('data.promotions.0.capacityUsed', 1)->assertJsonPath('data.promotions.0.confirmedBookings', 0)
+            ->assertJsonPath('data.promotions.0.originalDiscountMinor', 0)->assertJsonPath('data.promotions.0.originalBookedValueMinor', 0);
+    }
     $this->getJson('/api/v1/hotels/'.$other->id.'/website-promotions?from='.$day.'&to='.$day)->assertNotFound();
+    $this->travelBack();
 });

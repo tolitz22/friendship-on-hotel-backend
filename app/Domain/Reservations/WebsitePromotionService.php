@@ -173,8 +173,11 @@ final class WebsitePromotionService
     public function report(Hotel $hotel, string $from, string $to): array
     {
         $zone = $hotel->timezone ?: 'Asia/Manila';
-        $start = \Carbon\CarbonImmutable::parse($from, $zone)->startOfDay()->utc()->toDateTimeString();
-        $end = \Carbon\CarbonImmutable::parse($to, $zone)->startOfDay()->addDay()->utc()->toDateTimeString();
+        // Query-builder timestamps use the configured application timezone.
+        // Convert hotel-local boundaries into the same storage timezone.
+        $storageZone = config('app.timezone', 'UTC');
+        $start = \Carbon\CarbonImmutable::parse($from, $zone)->startOfDay()->setTimezone($storageZone)->toDateTimeString();
+        $end = \Carbon\CarbonImmutable::parse($to, $zone)->startOfDay()->addDay()->setTimezone($storageZone)->toDateTimeString();
         $promotions = DB::table('website_promotions')->where('hotel_id', $hotel->id)->orderByDesc('id')->limit(201)->get();
         // Actual ROOM_REV movements, by posting business date; original
         // promotion claim provides booking attribution, not a payment receipt.
