@@ -231,3 +231,90 @@ it('keeps legacy room pictures readable and stores new pictures on a private con
     \Illuminate\Support\Facades\Storage::disk('room-type-bucket')->put($row->object_key, 'corrupt bytes');
     $this->getJson($base.'/'.$id.'/photo')->assertStatus(503);
 });
+
+
+it('persists room metadata on creation and exposes it through the catalog and calendar', function (): void {
+    $hotel = Hotel::create(['name' => 'Metadata Hotel']);
+    [$type] = editCatalogSeed($hotel);
+    editCatalogStaff($hotel);
+    $url = '/api/v1/hotels/'.$hotel->id;
+    $metadata = [
+        'notes' => 'Near the elevator',
+        'areaSqm' => 24.5,
+        'color' => '#509AF3',
+        'bedNamingStrategy' => 'custom',
+        'bedNames' => ['Window bed', 'Door bed'],
+    ];
+    $id = $this->postJson($url.'/rooms', $metadata + [
+        'roomTypeId' => (string) $type->id, 'number' => '202', 'floor' => 2,
+    ])->assertCreated()->assertJsonPath('data.bedNames', $metadata['bedNames'])->json('data.id');
+    $this->getJson($url.'/rooms?search=202')->assertOk()
+        ->assertJsonPath('data.0.notes', $metadata['notes'])
+        ->assertJsonPath('data.0.areaSqm', 24.5)
+        ->assertJsonPath('data.0.color', '#509AF3')
+        ->assertJsonPath('data.0.bedNamingStrategy', 'custom')
+        ->assertJsonPath('data.0.bedNames', $metadata['bedNames']);
+    $this->getJson($url.'/room-calendar?start=2026-12-05&end=2026-12-12&search=202')
+        ->assertOk()->assertJsonPath('data.rooms.0.id', $id)
+        ->assertJsonPath('data.rooms.0.color', '#509AF3')
+        ->assertJsonCount(0, 'data.bookings');
+    expect(Room::findOrFail($id)->bed_names)->toBe($metadata['bedNames']);
+    expect($hotel->rooms()->count())->toBe(2);
+});
+
+it('audits metadata updates and preserves omitted fields and existing stays', function (): void {
+    $hotel = Hotel::create(['name' => 'Metadata Audit Hotel']);
+    [$type, $room] = editCatalogSeed($hotel);
+    editReservation($hotel, $type, $room, 'META-STAY');
+    editCatalogStaff($hotel);
+    $url = '/api/v1/hotels/'.$hotel->id;
+    $before = DB::table('reservation_records')->where('hotel_id', $hotel->id)->get()->toArray();
+    $payload = ['notes' => 'Updated', 'areaSqm' => 30.25, 'color' => '#FF626B', 'bedNamingStrategy' => 'letters', 'bedNames' => ['Bed A', 'Bed B']];
+    $this->patchJson($url.'/rooms/'.$room->id, $payload)->assertOk()->assertJsonPath('data.bedNames', ['Bed A', 'Bed B']);
+    $this->patchJson($url.'/rooms/'.$room->id, $payload)->assertOk();
+    $this->patchJson($url.'/rooms/'.$room->id, ['color' => null])->assertOk()
+        ->assertJsonPath('data.color', null)->assertJsonPath('data.notes', 'Updated')->assertJsonPath('data.bedNames', ['Bed A', 'Bed B']);
+    $this->getJson($url.'/catalog-audit?subjectType=room&subjectId='.$room->id)->assertOk()
+        ->assertJsonCount(2, 'data')->assertJsonPath('data.0.before.color', '#FF626B')->assertJsonPath('data.0.after.color', null);
+    expect(DB::table('reservation_records')->where('hotel_id', $hotel->id)->get()->toArray())->toEqual($before);
+});
+
+it('rejects invalid room metadata without changing stored values', function (): void {
+    $hotel = Hotel::create(['name' => 'Metadata Validation Hotel']);
+    [$type, $room] = editCatalogSeed($hotel);
+    editCatalogStaff($hotel);
+    $url = '/api/v1/hotels/'.$hotel->id.'/rooms';
+    $invalid = [
+        ['color' => 'red'],
+        ['areaSqm' => -1],
+        ['areaSqm' => 2.123],
+        ['notes' => str_repeat('x', 4001)],
+        ['bedNamingStrategy' => 'invalid', 'bedNames' => ['Bed A']],
+        ['bedNamingStrategy' => 'custom', 'bedNames' => ['Same', 'same']],
+        ['bedNamingStrategy' => 'custom', 'bedNames' => array_map(fn ($i) => 'Bed '.$i, range(1, 27))],
+        ['bedNames' => ['Bed A']],
+    ];
+    foreach ($invalid as $payload) {
+        $this->patchJson($url.'/'.$room->id, $payload)->assertUnprocessable();
+        $this->postJson($url, $payload + ['roomTypeId' => (string) $type->id, 'number' => '202'])->assertUnprocessable();
+    }
+    expect($room->fresh()->color)->toBeNull();
+    expect($room->fresh()->bed_names)->toBeNull();
+    expect($hotel->rooms()->count())->toBe(1);
+    expect(DB::table('catalog_audit_logs')->where('hotel_id', $hotel->id)->count())->toBe(0);
+});
+
+it('protects room metadata from unauthorized and cross-property writes', function (): void {
+    $hotel = Hotel::create(['name' => 'Metadata Property A']);
+    $other = Hotel::create(['name' => 'Metadata Property B']);
+    [, $room] = editCatalogSeed($hotel);
+    [, $foreign] = editCatalogSeed($other);
+    $url = '/api/v1/hotels/'.$hotel->id.'/rooms/';
+    $this->patchJson($url.$room->id, ['color' => '#509AF3'])->assertUnauthorized();
+    editCatalogStaff($hotel, 'front_desk');
+    $this->patchJson($url.$room->id, ['color' => '#509AF3'])->assertForbidden();
+    editCatalogStaff($hotel);
+    $this->patchJson($url.$foreign->id, ['notes' => 'Forbidden'])->assertNotFound();
+    expect($foreign->fresh()->notes)->toBeNull();
+    expect($room->fresh()->color)->toBeNull();
+});
