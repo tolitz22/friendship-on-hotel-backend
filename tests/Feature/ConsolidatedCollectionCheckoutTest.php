@@ -53,6 +53,15 @@ it('collects one shiftless cash receipt for multiple rooms and checks out atomic
     $this->postJson($path.'/consolidated-payments', $payment)->assertCreated()
         ->assertJsonPath('data.amountMinor', 300000)->assertJsonCount(2, 'data.roomPayments');
     $this->postJson($path.'/consolidated-payments', $payment)->assertOk()->assertJsonPath('data.replayed', true);
+    // The service boundary must preserve the response contract and reject
+    // conflicting retries before attempting another allocation.
+    $this->postJson($path.'/consolidated-payments', array_replace($payment, ['amountMinor' => 299999]))
+        ->assertConflict();
+    $this->assertDatabaseCount('folio_payment_records', 2);
+    $this->assertDatabaseCount('consolidated_payment_receipts', 1);
+    expect(DB::table('reservation_booking_events')->where('hotel_id', $hotel->id)
+        ->where('event_type', 'consolidated_payment_recorded')->count())->toBe(1);
+
     $this->postJson($path.'/consolidated-payments', array_replace($payment, ['requestKey' => 'cb-test-stale-two', 'reference' => 'CB-QA-STALE']))->assertConflict();
     $this->postJson($path.'/consolidated-payments', array_replace($payment, ['requestKey' => 'cb-test-duplicate']))->assertConflict();
     $this->assertDatabaseCount('cashier_shifts', 0);
