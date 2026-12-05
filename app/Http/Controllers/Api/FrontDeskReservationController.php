@@ -142,6 +142,33 @@ final class FrontDeskReservationController
         return response()->json(['data' => $service->extend($hotel, (int) $request->user()->id, (int) $booking, $input)]);
     }
 
+    public function previewGroupCalendarMove(Request $request, Hotel $hotel, string $booking, ReservationAmendmentService $amendments): JsonResponse
+    {
+        $data = $request->validate([
+            'checkIn' => ['required', 'date_format:Y-m-d'],
+            'checkOut' => ['required', 'date_format:Y-m-d', 'after:checkIn'],
+            'pricingMode' => ['sometimes', 'required', 'in:reprice,keep_original'],
+        ]);
+
+        return response()->json(['data' => $amendments->amendGroup(
+            $hotel, (int) $request->user()->id, (int) $booking, $data, true
+        )]);
+    }
+
+    public function saveGroupCalendarMove(Request $request, Hotel $hotel, string $booking, ReservationAmendmentService $amendments): JsonResponse
+    {
+        $data = $request->validate([
+            'checkIn' => ['required', 'date_format:Y-m-d'],
+            'checkOut' => ['required', 'date_format:Y-m-d', 'after:checkIn'],
+            'pricingMode' => ['sometimes', 'required', 'in:reprice,keep_original'],
+            'reviewFingerprint' => ['required', 'string', 'regex:/^[a-f0-9]{64}$/D'],
+        ]);
+
+        return response()->json(['data' => $amendments->amendGroup(
+            $hotel, (int) $request->user()->id, (int) $booking, $data, false
+        )]);
+    }
+
     public function previewAmendment(Request $request, Hotel $hotel, string $booking, ReservationAmendmentService $amendments): JsonResponse
     {
         $data = $request->validate([
