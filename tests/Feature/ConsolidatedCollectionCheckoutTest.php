@@ -144,3 +144,51 @@ it('records, voids and replaces a single-room shift-free cash receipt before che
     $this->assertDatabaseCount('folio_payment_voids', 1);
     $this->assertDatabaseCount('consolidated_checkout_audits', 1);
 });
+
+it('allows granted reception to collect a bank transfer without routine manager confirmation and rejects revoked access', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-12-02 09:00:00', 'Asia/Manila'));
+    config(['booking.tax_charge_writes_enabled' => false, 'booking.dynamic_pricing_enabled' => false,
+        'financial_accounting.enable_live_folio_tax' => false,
+        'financial_accounting.enable_verified_settlement' => true,
+        'financial_accounting.cashier_shifts_enabled' => false,
+        'financial_accounting.simplified_cashier_mode' => false]);
+    $hotel = Hotel::create(['name' => 'Consolidated QA', 'timezone' => 'Asia/Manila', 'currency' => 'PHP']);
+    DB::table('hotels')->where('id', $hotel->id)->update(['require_independent_payment_review' => false]);
+    $user = User::create(['name' => 'QA Admin', 'email' => uniqid('cb-', true).'@example.test', 'password' => 'SyntheticPassword123!']);
+    HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $user->id, 'role' => 'admin', 'is_active' => true]);
+    Sanctum::actingAs($user, ['hotel:read', 'hotel:write', 'booking:write']);
+    $base = '/api/v1/hotels/'.$hotel->id;
+    $type = RoomType::create(['hotel_id' => $hotel->id, 'name' => 'Standard', 'max_occupancy' => 2]);
+    $first = Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'number' => '101']);
+    $second = Room::create(['hotel_id' => $hotel->id, 'room_type_id' => $type->id, 'number' => '102']);
+    $guest = $this->postJson($base.'/guests', ['firstName' => 'Synthetic', 'lastName' => 'Guest'])->assertCreated()->json('data.id');
+    $rate = $this->postJson($base.'/rate-plans', ['roomTypeId' => $type->id, 'name' => 'QA', 'nightlyMinor' => 250000])->assertCreated()->json('data.id');
+    $dates = ['checkIn' => '2026-12-02', 'checkOut' => '2026-12-03'];
+    $id = $this->postJson($base.'/bookings', $dates + [
+        'idempotencyKey' => 'cb-test-parent', 'guestId' => $guest, 'roomTypeId' => $type->id,
+        'ratePlanId' => $rate, 'assignedRoomId' => $first->id,
+    ])->assertCreated()->json('data.id');
+    $path = $base.'/bookings/'.$id;
+    $staff = User::create(['name' => 'QA Reception', 'email' => uniqid('cb-desk-', true).'@example.test', 'password' => 'SyntheticPassword123!']);
+    $membership = HotelMembership::create(['hotel_id' => $hotel->id, 'user_id' => $staff->id, 'role' => 'front_desk', 'is_active' => true, 'permission_overrides' => ['finance.read']]);
+    Sanctum::actingAs($staff, ['hotel:read', 'booking:write']);
+    $quote = ['amountMinor' => 100000, 'currency' => 'PHP'];
+    $this->postJson($path.'/consolidated-payment-preview', $quote)->assertForbidden();
+    $membership->update(['permission_overrides' => ['finance.read', 'finance.collect']]);
+    $preview = $this->postJson($path.'/consolidated-payment-preview', $quote)
+        ->assertOk()->assertJsonPath('data.canCollect', true)->json('data.previewFingerprint');
+    $input = $quote + ['requestKey' => 'cb-bank-partial-one', 'method' => 'bank_transfer',
+        'reference' => 'QA-BANK-PARTIAL', 'previewFingerprint' => $preview];
+    $this->postJson($path.'/consolidated-payments', $input)->assertCreated()
+        ->assertJsonPath('data.roomPayments.0.status', 'staff_confirmed')
+        ->assertJsonPath('data.independentVerificationClaimed', false)
+        ->assertJsonPath('data.shiftId', null);
+    $this->postJson($path.'/consolidated-payments', $input)->assertOk()->assertJsonPath('data.replayed', true);
+    $this->getJson($path.'/consolidated-bill')->assertOk()
+        ->assertJsonPath('data.currencies.0.outstandingRecordedChargesMinor', 150000);
+    $membership->update(['permission_overrides' => ['finance.read']]);
+    $this->postJson($path.'/consolidated-payments', $input)->assertForbidden();
+    $this->assertDatabaseCount('consolidated_payment_receipts', 1);
+    $this->assertDatabaseCount('cashier_shifts', 0);
+    $this->travelBack();
+});

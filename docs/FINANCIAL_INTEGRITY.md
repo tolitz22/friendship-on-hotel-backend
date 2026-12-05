@@ -10,3 +10,5 @@
 - Supplier payments, employee reimbursement and cash payouts must reconcile to their actual source records; avoid double counting report revenue.
 - Business-date close and financial reports must preserve historical snapshots and explain coverage, date basis and tax treatment. Do not restore obsolete UI approval steps.
 - Verify both MySQL and PostgreSQL real-engine concurrent collection, refund, allocation and checkout tests. Validate fiscal compliance separately before public launch.
+
+- Follow-up billing candidate adds explicit coverage of delegated reception bank-transfer collection, revocation, partial balances and exact receipt replay. This is existing consolidated endpoint behavior, not a new permission or evidence policy. Verification pending on isolated databases.
