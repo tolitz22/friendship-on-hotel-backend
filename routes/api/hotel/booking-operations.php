@@ -59,3 +59,9 @@ Route::post('/bookings/{booking}/additional-rooms', [GroupReservationController:
 // Routine cancellation uses the existing delegated booking-write permission.
 Route::post('/bookings/{booking}/cancel-direct', [ReservationBookingController::class, 'cancelDirect'])
     ->whereNumber('booking')->middleware('hotel.permission:booking.cancel')->middleware('throttle:20,1');
+
+// Calendar date changes use explicit booking permissions; the service separately protects past dates.
+Route::post('/bookings/{booking}/calendar-move/preview', [FrontDeskReservationController::class, 'previewAmendment'])
+    ->whereNumber('booking')->middleware(['hotel.permission:booking.extend', 'hotel.permission:booking.assign_room', 'hotel.permission:calendar.read', 'hotel.permission:reservation.read'])->middleware('throttle:30,1');
+Route::patch('/bookings/{booking}/calendar-move', [FrontDeskReservationController::class, 'amend'])
+    ->whereNumber('booking')->middleware(['hotel.permission:booking.extend', 'hotel.permission:booking.assign_room', 'hotel.permission:calendar.read', 'hotel.permission:reservation.read'])->middleware('throttle:20,1');
