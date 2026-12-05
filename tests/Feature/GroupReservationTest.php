@@ -365,3 +365,41 @@ it('rolls back linked no-show transitions if a later room has not reached its cu
             ->where('event_type', 'no_show')->count())->toBe(2);
     $this->travelBack();
 });
+
+
+it('returns the same scoped history for each linked booking with explicit member identifiers', function (): void {
+    [$hotel, $type, $guests, $staff] = groupFixture(3);
+    $base = '/api/v1/hotels/'.$hotel->id;
+    $group = $this->postJson($base.'/group-reservations', groupPayload($type, $guests))
+        ->assertCreated()->json('data.id');
+    $ids = DB::table('group_reservation_members')->where('hotel_id', $hotel->id)
+        ->where('group_reservation_id', $group)->orderBy('reservation_record_id')
+        ->pluck('reservation_record_id')->map(fn ($id): string => (string) $id)->all();
+    expect($ids)->toHaveCount(2);
+    $dates = groupPayload($type, $guests);
+    $unrelated = $this->postJson($base.'/bookings', [
+        'idempotencyKey' => 'history-unrelated-booking',
+        'guestId' => $guests[2], 'roomTypeId' => $type->id,
+        'checkIn' => $dates['checkIn'], 'checkOut' => $dates['checkOut'],
+    ])->assertCreated()->json('data.id');
+
+    foreach ($ids as $id) {
+        $url = $base.'/bookings/'.$id.'/history';
+        $response = $this->getJson($url)->assertOk()
+            ->assertJsonPath('meta.reservationId', $id)
+            ->assertJsonPath('meta.groupId', (string) $group)
+            ->assertJsonPath('meta.memberBookingIds', $ids);
+        $events = collect($response->json('data'));
+        expect($events->pluck('reservationId')->unique()->sort()->values()->all())
+            ->toBe(collect($ids)->sort()->values()->all());
+        expect($events->pluck('reservationId')->all())->not->toContain($unrelated);
+        expect($events->where('eventType', 'created')->pluck('actorName')->unique()->values()->all())
+            ->toBe(['Reception Staff']);
+        $first = $this->getJson($url.'?per_page=1')->assertOk()->assertJsonCount(1, 'data');
+        $second = $this->getJson($url.'?per_page=1&page=2')->assertOk()->assertJsonCount(1, 'data');
+        expect($first->json('data.0.id'))->not->toBe($second->json('data.0.id'));
+    }
+    HotelMembership::query()->where('hotel_id', $hotel->id)->where('user_id', $staff->id)
+        ->firstOrFail()->update(['permission_overrides' => []]);
+    $this->getJson($base.'/bookings/'.$ids[0].'/history')->assertForbidden();
+});
